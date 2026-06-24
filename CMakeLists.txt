@@ -12,20 +12,20 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
   cmake_policy(SET CMP0135 NEW)
 endif()
 
-set(KALYPSSO_APP_PUB_VERSION "0.0.0")
+set(CANOP_VERSION "0.0.0")
 
-# deduce KALYPSSO_APP_PUB_SHORT_VERSION using regex
-string(REGEX MATCH "^[0-9]+\.[0-9]+\.[0-9]+" KALYPSSO_APP_PUB_SHORT_VERSION
-             ${KALYPSSO_APP_PUB_VERSION})
-if("${KALYPSSO_APP_PUB_SHORT_VERSION}" STREQUAL "")
+# deduce CANOP_SHORT_VERSION using regex
+string(REGEX MATCH "^[0-9]+\.[0-9]+\.[0-9]+" CANOP_SHORT_VERSION
+             ${CANOP_VERSION})
+if("${CANOP_SHORT_VERSION}" STREQUAL "")
   message(
     FATAL_ERROR
-      "Unable to compute short version from KALYPSSO_APP_PUB_VERSION=${KALYPSSO_APP_PUB_VERSION}")
+      "Unable to compute short version from CANOP_VERSION=${CANOP_VERSION}")
 endif()
 
 project(
-  kalypsso-app-pub
-  VERSION ${KALYPSSO_APP_PUB_SHORT_VERSION}
+  canoP
+  VERSION ${CANOP_SHORT_VERSION}
   LANGUAGES C CXX Fortran)
 
 # project_name in small caps
@@ -51,7 +51,7 @@ include(cmake/initBuildType.cmake)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 #
-# kalypsso options
+# canoP options
 #
 include(cmake/options.cmake)
 
@@ -73,26 +73,26 @@ include(cmake/generate_config_h.cmake)
 
 # ##################################################################################################
 # ##################################################################################################
-# now we build kalypsso-app-pub
+# now we build canoP
 # ##################################################################################################
 # ##################################################################################################
 
 include(cmake/build_or_find_kalypsso_core.cmake)
 
-# build kalypsso-app-pub
+# build canoP
 add_subdirectory(src)
 
 # include(CTest)
 
 # add_subdirectory(test)
 
-# add target kalypsso-test if(KALYPSSO_APP_PUB_ENABLE_UNIT_TESTING) add_subdirectory(unit_test)
-# endif(KALYPSSO_APP_PUB_ENABLE_UNIT_TESTING)
+# add target canop-test if(CANOP_ENABLE_UNIT_TESTING) add_subdirectory(unit_test)
+# endif(CANOP_ENABLE_UNIT_TESTING)
 
-# add target kalypsso-app-pub-doc
-if(KALYPSSO_APP_PUB_BUILD_DOC)
+# add target canop-doc
+if(CANOP_BUILD_DOC)
   add_subdirectory(doc)
-endif(KALYPSSO_APP_PUB_BUILD_DOC)
+endif(CANOP_BUILD_DOC)
 
 # ##################################################################################################
 # Install ####
@@ -101,14 +101,11 @@ include(cmake/setup_install.cmake)
 
 set(TARGETS_LIST)
 
-# if (KALYPSSO_APP_PUB_ENABLE_SOLVER_GODUNOV_HYDRO) list(APPEND TARGETS_LIST godunov_hydro)
-# endif(KALYPSSO_APP_PUB_ENABLE_SOLVER_GODUNOV_HYDRO)
-
 # Use a namespace because CMake provides better diagnostics for namespaced imported targets. export(
 # TARGETS ${TARGETS_LIST} NAMESPACE ${PROJECT_NAME_SC}:: FILE
-# ${PROJECT_BINARY_DIR}/kalypsso-app-pub-targets.cmake)
+# ${PROJECT_BINARY_DIR}/canop-targets.cmake)
 
-# install( EXPORT kalypsso-app-pub-targets NAMESPACE kalypsso:: FILE kalypsso-app-pub-targets.cmake
+# install( EXPORT canop-targets NAMESPACE kalypsso:: FILE canop-targets.cmake
 # DESTINATION ${INSTALL_CMAKE_DIR})
 
 #

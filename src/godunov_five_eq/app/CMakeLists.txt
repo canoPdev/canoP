@@ -1,7 +1,7 @@
 #
 # Kalypsso two-fluid hydrodynamics solver
 #
-set(EXE_NAME "canoP")
+set(EXE_NAME "canoP-godunov_five_eq")
 add_executable(${EXE_NAME} solver_godunov_five_eq.cpp)
 
 target_include_directories(${EXE_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src

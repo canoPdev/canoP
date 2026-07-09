@@ -15,12 +15,9 @@ endif()
 set(CANOP_VERSION "0.0.0")
 
 # deduce CANOP_SHORT_VERSION using regex
-string(REGEX MATCH "^[0-9]+\.[0-9]+\.[0-9]+" CANOP_SHORT_VERSION
-             ${CANOP_VERSION})
+string(REGEX MATCH "^[0-9]+\.[0-9]+\.[0-9]+" CANOP_SHORT_VERSION ${CANOP_VERSION})
 if("${CANOP_SHORT_VERSION}" STREQUAL "")
-  message(
-    FATAL_ERROR
-      "Unable to compute short version from CANOP_VERSION=${CANOP_VERSION}")
+  message(FATAL_ERROR "Unable to compute short version from CANOP_VERSION=${CANOP_VERSION}")
 endif()
 
 project(
@@ -105,8 +102,8 @@ set(TARGETS_LIST)
 # TARGETS ${TARGETS_LIST} NAMESPACE ${PROJECT_NAME_SC}:: FILE
 # ${PROJECT_BINARY_DIR}/canop-targets.cmake)
 
-# install( EXPORT canop-targets NAMESPACE kalypsso:: FILE canop-targets.cmake
-# DESTINATION ${INSTALL_CMAKE_DIR})
+# install( EXPORT canop-targets NAMESPACE kalypsso:: FILE canop-targets.cmake DESTINATION
+# ${INSTALL_CMAKE_DIR})
 
 #
 # Install cmake related files (targets, exports, ...)

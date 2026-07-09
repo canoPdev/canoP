@@ -21,7 +21,7 @@ SPDX-License-Identifier = "Unlicense"
 
 [[annotations]]
 path = [
-    "**/CMakeLists.txt", "**/*.cmake", "canop-config.cmake.in"
+    "**/CMakeLists.txt", "**/*.cmake", "canop-config.cmake.in", "**/*.pvsm"
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "canoP authors"

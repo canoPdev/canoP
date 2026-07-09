@@ -8,8 +8,7 @@
 #
 # Does canoP builds kalypsso-core ?
 #
-option(CANOP_KALYPSSO_CORE_BUILD "Turn ON if you want to build kalpysso-core (default: OFF)"
-       OFF)
+option(CANOP_KALYPSSO_CORE_BUILD "Turn ON if you want to build kalpysso-core (default: OFF)" OFF)
 
 #
 # Option to use git (instead of tarball release) for downloading kalypsso-core
@@ -27,8 +26,7 @@ if(CANOP_KALYPSSO_CORE_BUILD)
   # kalypsso-core default build options
 
   # set install path
-  list(APPEND CANOP_KALYPSSO_CORE_CMAKE_ARGS
-       -DCMAKE_INSTALL_PREFIX=${KALYPSSO_CORE_INSTALL_DIR})
+  list(APPEND CANOP_KALYPSSO_CORE_CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=${KALYPSSO_CORE_INSTALL_DIR})
 
   # find_package(Git REQUIRED)
   include(FetchContent)

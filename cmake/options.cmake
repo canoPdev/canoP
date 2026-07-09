@@ -7,8 +7,8 @@
 #
 option(CANOP_ENABLE_SOLVER_GODUNOV_HYDRO
        "build canoP with Godunov hydro solver using MUSCL-Hancock" ON)
-option(CANOP_ENABLE_SOLVER_GODUNOV_FIVE_EQ
-       "build canoP with Godunov bifluid (5-equations) solver" ON)
+option(CANOP_ENABLE_SOLVER_GODUNOV_FIVE_EQ "build canoP with Godunov bifluid (5-equations) solver"
+       ON)
 
 #
 # documentation related options
@@ -23,4 +23,4 @@ if(NOT CANOP_DOC)
   set_property(CACHE CANOP_DOC PROPERTY STRINGS "doxygen" "mkdocs")
 endif()
 
-#option(CANOP_ENABLE_UNIT_TESTING "Enable unit testing" OFF)
+# option(CANOP_ENABLE_UNIT_TESTING "Enable unit testing" OFF)

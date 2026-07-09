@@ -54,10 +54,10 @@ module load gcc/15.1.0/gcc-15.1.0
 module load cmake/3.31.9/gcc-15.1.0
 module load openmpi/4.1.8/gcc-15.1.0-cuda
 module load  hdf5/1.12.1/gcc-15.1.0-openmpi-cuda
-module load cuda/13.0.2/none-none 
+module load cuda/13.0.2/none-none
 ```
 
-The code is version controled with git on the
+The code is version controlled with git on the
 [Gitlab](https://gitlab.maisondelasimulation.fr) of Maison de la Simulation.
 To clone the project and its submodules:
 
@@ -86,7 +86,7 @@ Build:
 cmake --build _build/ --parallel 4
 ```
 
-This will produce an executable in ``_build/src/model-to-use/app/canoP`` 
+This will produce an executable in ``_build/src/model-to-use/app/canoP``
 
 Running
 =======
@@ -97,4 +97,3 @@ the desired options. A couple of commented examples are available in ``_build/sr
 To run it, go:
 
     $ srun -ntasks 4 ./canoP test-to-use.ini
-

@@ -30,6 +30,9 @@
 #include <scheme/Update.h>
 #include <scheme/RungeKutta.h>
 #include <physics/CppPhysics.h>
+#ifdef CANOP_ENABLE_PYKOKKOS
+#  include <physics/PykokkosPhysics.h>
+#endif
 #include <io/Fields.h>
 
 namespace canop
@@ -86,9 +89,18 @@ SolverFiniteVolume<dim, Model, device_t>::SolverFiniteVolume(ParallelEnv const &
   const std::string physics = settings.getString("simulation", "physics", "cpp");
   if (physics == "cpp")
     m_physics = std::make_unique<CppPhysics<dim, Model, device_t>>(settings, mesh_context(false));
+#ifdef CANOP_ENABLE_PYKOKKOS
+  else if (physics == "pykokkos")
+    m_physics = std::make_unique<PykokkosPhysics<dim, Model, device_t>>(settings, mesh_context(false));
+#endif
   else
   {
-    throw std::runtime_error("simulation.physics = " + physics + " is unknown (valid values: cpp)");
+#ifdef CANOP_ENABLE_PYKOKKOS
+    const std::string valid = "cpp, pykokkos";
+#else
+    const std::string valid = "cpp; pykokkos needs the CMake option CANOP_ENABLE_PYKOKKOS";
+#endif
+    throw std::runtime_error("simulation.physics = " + physics + " is unknown (valid values: " + valid + ")");
   }
 
   const auto gs2 = ghosted_size<dim, device_t>(m_block_sizes, 2);

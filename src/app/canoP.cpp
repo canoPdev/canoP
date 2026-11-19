@@ -29,6 +29,9 @@
 #include <settings/LegacySettings.h>
 #include <settings/Settings.h>
 #include <SolverFiniteVolume.h>
+#ifdef CANOP_ENABLE_PYKOKKOS
+#  include <physics/PythonInterpreter.h>
+#endif
 #include <init/BoundaryConditions.h>
 #include <init/InitialConditions.h>
 #include <models/Monofluid.h>
@@ -146,7 +149,11 @@ list_options(std::ostream & os)
   os << "Options of canoP (" << CANOP_DIM << "D), see settings/ for examples:\n"
      << "  simulation.space_order: 1, 2 (MUSCL)\n"
      << "  simulation.time_order: 1 (Euler), 2 (Runge-Kutta 2, SSP)\n"
-     << "  simulation.physics: cpp\n"
+#ifdef CANOP_ENABLE_PYKOKKOS
+     << "  simulation.physics: cpp, pykokkos (kernels of python/canop/pykokkos)\n"
+#else
+     << "  simulation.physics: cpp (pykokkos: CMake option CANOP_ENABLE_PYKOKKOS)\n"
+#endif
      << "  callback.scalar_limiter: " << names(LIMITERS, all) << "\n"
      << "  callback.viscosity_flux, callback.conductivity_flux: " << names(DIFFUSION_FLUXES, all) << "\n"
      << "  callback.gravity_term, callback.pressure_relaxation_term, callback.velocity_relaxation_term: "
@@ -221,6 +228,10 @@ main(int argc, char * argv[])
         std::cerr << "canoP: error: " << e.what() << "\n";
       status = EXIT_FAILURE;
     }
+#ifdef CANOP_ENABLE_PYKOKKOS
+    // the interpreter of the physics written with pykokkos, before Kokkos::finalize (par_env)
+    canop::python::finalize();
+#endif
   }
   return status;
 }

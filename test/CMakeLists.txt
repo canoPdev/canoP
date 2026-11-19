@@ -3,7 +3,9 @@
 # * unit tests of the models, limiters and settings (label "unit"),
 # * regression tests: short runs compared with stored reference outputs of canoP-legacy or canoP
 #   (label "regression", and "3d" for the 3D cases), see regression/regression.py,
-# * physical properties without reference outputs (label "physics"), see physics/physics.py.
+# * physical properties without reference outputs (label "physics"), see physics/physics.py,
+# * with CANOP_ENABLE_PYKOKKOS, the regression cases with the physics written with pykokkos (label
+#   "pykokkos", same references).
 
 add_subdirectory(unit)
 
@@ -47,4 +49,19 @@ foreach(CASE_DIM ${REGRESSION_CASES})
     list(APPEND LABELS 3d)
   endif()
   set_tests_properties(regression_${CASE} PROPERTIES LABELS "${LABELS}" SKIP_RETURN_CODE 77)
+
+  # the same case with the physics written with pykokkos (label "pykokkos"), compared with the same
+  # reference
+  if(CANOP_ENABLE_PYKOKKOS)
+    add_test(
+      NAME pykokkos_${CASE}
+      COMMAND ${Python3_EXECUTABLE} ${REGRESSION_SCRIPT} run ${CASE} --physics pykokkos --exe-2d
+              $<TARGET_FILE:canoP_2d> --exe-3d $<TARGET_FILE:canoP_3d> --workdir
+              ${CMAKE_CURRENT_BINARY_DIR}/pykokkos_runs)
+    set(PK_LABELS pykokkos)
+    if(DIM EQUAL 3)
+      list(APPEND PK_LABELS 3d)
+    endif()
+    set_tests_properties(pykokkos_${CASE} PROPERTIES LABELS "${PK_LABELS}" SKIP_RETURN_CODE 77)
+  endif()
 endforeach()

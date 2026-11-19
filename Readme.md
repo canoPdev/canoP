@@ -54,7 +54,9 @@ The code is organized as follows:
   states, for every model);
 * ``src/settings``: the parameters of a run and the translation of the canoP-legacy settings;
 * ``src/physics``: the physics of a model as seen by the solver (``Physics.h``): the C++ kernels
-  above (``CppPhysics.h``);
+  above (``CppPhysics.h``) or kernels written in Python with pykokkos (``PykokkosPhysics.h``);
+* ``python/canop/pykokkos``: the physics of each model written with pykokkos (one file of kernels
+  per model, ``<model>_kernels.py``, and its host side, ``<model>.py``);
 * ``src/SolverFiniteVolume*``: the solver, compiled once per model and dimension: mesh, ghost
   cells of the blocks (AMR, MPI), slopes, update of the cells, time integration; the kernels that
   know the model go through ``src/physics``.
@@ -139,7 +141,38 @@ Options:
   Tests below;
 * ``-DCANOP_BLOCK_TEAM_POLICY=ON``: the kernels over the cells use one Kokkos team per block
   instead of a flat range over all the cells (same results; about 5% faster with OpenMP, to be
-  benchmarked on GPU).
+  benchmarked on GPU);
+* ``-DCANOP_ENABLE_PYKOKKOS=ON``: the physics written in Python with pykokkos, see below.
+
+Physics written with pykokkos
+-----------------------------
+
+With ``simulation.physics = pykokkos`` the kernels that know the model (initial and boundary
+conditions, primitive variables and equations of state, stable time step, hyperbolic and diffusion
+fluxes, source terms, relaxations, refinement criteria) are those of ``python/canop/pykokkos``,
+written in Python with [pykokkos](https://github.com/kokkos/pykokkos); the solver (mesh, AMR, MPI,
+slopes, update, Runge-Kutta) stays in C++. canoP embeds the Python interpreter, gives its arrays to
+the kernels without copy, and pykokkos runs them with the Kokkos runtime of canoP. The kernels are
+ports of the C++ ones with the same operations: the results are identical, bit for bit. pykokkos
+compiles a kernel at its first use (about 30 s each, the first run of a model takes a few minutes)
+and keeps it in ``<build>/pykokkos_cache`` (or ``$CANOP_PYKOKKOS_CACHE``).
+
+It needs the pykokkos version that uses Kokkos 4.7.1 (commit ``a1878c9``, the next ones use
+Kokkos 5), Python 3.11 to 3.13 with pybind11 3.1.0, numpy and h5py, and one shared Kokkos library
+for canoP and pykokkos:
+
+    $ cmake -S kokkos -B build-kokkos -DBUILD_SHARED_LIBS=ON -DKokkos_ENABLE_OPENMP=ON \
+        -DKokkos_ENABLE_SERIAL=ON -DCMAKE_INSTALL_PREFIX=<kokkos>   # external/kalypsso-core/external/kokkos
+    $ cd pykokkos && python install_base.py install -- -DENABLE_INTERNAL_KOKKOS=OFF \
+        -DKokkos_ROOT=<kokkos> -DENABLE_LAYOUTS=ON -DENABLE_MEMORY_TRAITS=OFF -DENABLE_VIEW_RANKS=3 \
+        -DENABLE_OPENMP=ON -DENABLE_SERIAL=ON -DENABLE_CUDA=OFF -DENABLE_THREADS=OFF
+    $ pip install --no-deps -e pykokkos
+    $ cmake -S . -B _build_pk -DCANOP_ENABLE_PYKOKKOS=ON -DCANOP_KALYPSSO_CORE_BUILD=ON \
+        -DKALYPSSO_CORE_KOKKOS_BUILD=OFF -DKALYPSSO_CORE_KOKKOS_BACKEND=OpenMP -DKokkos_ROOT=<kokkos> \
+        -DPython3_EXECUTABLE=<python> -DPython3_LIBRARY=<libpython3.x.so> -DPython3_INCLUDE_DIR=<...>
+
+The arrays are given to Python as numpy arrays: host memory only for now (OpenMP). The random
+perturbation of the Rayleigh-Taylor problem (``rayleigh_taylor.randomEnabled``) is not available.
 
 Running
 =======
@@ -172,6 +205,7 @@ With ``-DCANOP_ENABLE_TESTING=ON``:
     $ cd _build && ctest -L unit          # unit tests of the models, limiters and settings
     $ cd _build && ctest -L regression    # short runs compared with reference outputs
     $ cd _build && ctest -L physics       # physical properties (symmetry, conservation)
+    $ cd _build && ctest -L pykokkos      # regression cases with simulation.physics = pykokkos
 
 The regression tests (``test/regression``, they need python3 with numpy and h5py) compare
 short runs, cell by cell, with stored outputs of canoP-legacy (uniform meshes) or of canoP itself

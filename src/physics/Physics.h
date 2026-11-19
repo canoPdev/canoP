@@ -10,7 +10,9 @@
  * slopes of the primitive variables, the update of the cells with the fluxes (conservative at the
  * coarse/fine faces) and the time integration. Everything that knows the equations of the model
  * goes through this interface (simulation.physics):
- * - cpp (CppPhysics.h): the kernels of src/scheme and src/init, compiled with the model.
+ * - cpp (CppPhysics.h): the kernels of src/scheme and src/init, compiled with the model;
+ * - pykokkos (PykokkosPhysics.h, CMake option CANOP_ENABLE_PYKOKKOS): kernels written in Python
+ *   with pykokkos (python/canop/pykokkos), compiled at run time.
  *
  * Arrays: U, Uin, Uout are blocks without ghost cells (owned, MPI ghost and outside octants),
  * Ug, Qg the conservative and primitive states with 2 ghost cells per side (owned and MPI ghost

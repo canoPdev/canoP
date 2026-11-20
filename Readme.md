@@ -145,8 +145,10 @@ This will produce two executables, ``_build/src/canoP_2d`` and
 
 canoP embeds the Python interpreter, gives its arrays to the kernels of
 ``physics`` without copy, and pykokkos runs them with the Kokkos runtime of canoP.
-pykokkos compiles a kernel at its first use (about 30 s each, the first run with new options takes a
-few minutes) and keeps it in ``<build>/pykokkos_cache`` (or ``$CANOP_PYKOKKOS_CACHE``). The arrays
+pykokkos compiles a kernel at its first use and keeps it in ``<build>/pykokkos_cache`` (or
+``$CANOP_PYKOKKOS_CACHE``): about 10 s per kernel, a line ``pykokkos: <model>/<kernel> compiled`` in
+the log, and about 1 min more the first time for a compiler and Kokkos (``physics/jit.py``: CMake
+configured once, a precompiled header, the compiler called directly). The arrays
 are given to Python as numpy arrays: host memory only for now (OpenMP, no GPU). The random
 perturbation of the Rayleigh-Taylor problem (``rayleigh_taylor.randomEnabled``) is not available.
 

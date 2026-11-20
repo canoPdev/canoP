@@ -56,9 +56,10 @@ canoP embeds the Python of pykokkos and shares its Kokkos, a shared library
 - **Dimension**: one executable per dimension, `<build>/src/canoP_2d` and
   `canoP_3d`; the build makes the one of the settings. The model of the
   physics (`physics/<model>/`) is chosen in the ini, `simulation.model`.
-- **First run of a model**: pykokkos compiles its kernels (several minutes,
-  little output), kept in `<build>/pykokkos_cache`; again after a change of
-  a file of its physics.
+- **First run of a model**: pykokkos compiles its kernels (about 10 s each,
+  a `pykokkos: ... compiled` line in the log; about 1 min more the first
+  time for a compiler and Kokkos), kept in `<build>/pykokkos_cache`; again
+  after a change of a file of its physics.
 - **Parameters**: the keys of the physics are often computed
   (`get_real(name, a + "_c", 0.5) for a in AXES`), so the studio runs the
   `params(dim)` functions of each model and option in a subprocess

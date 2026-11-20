@@ -67,7 +67,8 @@ There is one executable per dimension, canoP_2d and canoP_3d (setting dim). The 
 ini (callback.initial_condition, callback.boundary_condition, callback.hydrodynamics_flux, ...)
 name files of physics/<model>/<category>/; get_parameters gives their valid values (choices) and
 the parameters the physics reads (with their defaults). The first run of a model after a change of
-its physics files compiles its kernels with pykokkos (several minutes with little output, kept in
+its physics files compiles its kernels with pykokkos (about 10 s per kernel, a line 'pykokkos: ...
+compiled' each in the log, about 1 min more the first time for a compiler and Kokkos; kept in
 <build>/pykokkos_cache): do not take it for a hang. The physics runs on the host (OpenMP), not
 on GPUs. Through the tools you can read and edit the ini parameter file shown in the
 editor, build the code, run it, read the logs, and look at the results shown in the view

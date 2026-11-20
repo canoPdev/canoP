@@ -15,7 +15,9 @@ methods of the returned object with numpy arrays on its memory (no copy):
 - loops.py: the loops over the cells, faces and octants (the kernels launched by canoP), written
   once for every model;
 - common.py: options and parameters of a run, files of the kernels (assembled from model.py, the
-  files of the options and the loop), launch of the kernels.
+  files of the options and the loop), launch of the kernels;
+- jit.py: compilation of the kernels by pykokkos without CMake for each kernel, with a
+  precompiled header (about 10 s per kernel instead of 3 min on a shared file system).
 
 pykokkos uses the Kokkos runtime of canoP (same shared library): canoP initializes and finalizes
 Kokkos, pykokkos must not finalize it at the exit of the interpreter.
@@ -29,6 +31,11 @@ import pykokkos.core.module_setup as _module_setup
 
 # the kernels compiled by pykokkos, shared by the runs (instead of ./.pykokkos)
 _module_setup.BASE_DIR = os.environ.get("CANOP_PYKOKKOS_CACHE", os.path.abspath(".pykokkos"))
+
+# faster compilation of the kernels (jit.py: compiler called directly, precompiled header)
+from physics import jit as _jit  # noqa: E402
+
+_jit.install()
 
 atexit.unregister(pk.finalize)
 atexit.unregister(pk.cleanup)

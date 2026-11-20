@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+#include <csignal>
 #include <cstdlib>
 #include <memory>
 #include <stdexcept>
@@ -52,6 +53,15 @@ start()
 {
   if (g_interpreter)
     return;
+
+  // pykokkos compiles the kernels with cmake in child processes, which inherit the signal mask of
+  // this thread. cmake (libuv) learns the end of its own children from SIGCHLD only: with SIGCHLD
+  // blocked here, it waits forever (no CPU used) at its first command (seen in a Slurm job)
+  sigset_t chld, previous;
+  sigemptyset(&chld);
+  sigaddset(&chld, SIGCHLD);
+  if (pthread_sigmask(SIG_UNBLOCK, &chld, &previous) == 0 && sigismember(&previous, SIGCHLD) == 1)
+    setenv("CANOP_SIGCHLD_UNBLOCKED", "1", 1); // reported by physics/jit.py when it runs CMake
 
   PyConfig config;
   PyConfig_InitPythonConfig(&config);

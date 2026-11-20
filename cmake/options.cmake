@@ -26,10 +26,3 @@ option(CANOP_ENABLE_TESTING "Build the unit tests and declare the regression tes
 # (see src/scheme/KernelUtils.h, to be benchmarked on GPU)
 #
 option(CANOP_BLOCK_TEAM_POLICY "Kernels over the cells with one Kokkos team per block" OFF)
-
-#
-# physics written in Python with pykokkos (simulation.physics = pykokkos, see src/physics): needs
-# Python >= 3.11 with pykokkos and pybind11 3.1.0, and the shared Kokkos library of pykokkos-base
-# (-DKALYPSSO_CORE_KOKKOS_BUILD=OFF -DKokkos_ROOT=<install of Kokkos>)
-#
-option(CANOP_ENABLE_PYKOKKOS "Physics kernels written in Python with pykokkos (simulation.physics = pykokkos)" OFF)

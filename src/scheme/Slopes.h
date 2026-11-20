@@ -19,7 +19,7 @@ namespace canop
  * first ghost layer. They are the MUSCL slopes (space_order = 2) and, divided by the cell length,
  * the gradients of the diffusion fluxes; they are zero when neither is needed.
  */
-template <size_t dim, typename Model, typename device_t>
+template <size_t dim, typename device_t>
 struct SlopesFunctor
 {
   using T = KernelTypes<dim, device_t>;
@@ -27,6 +27,7 @@ struct SlopesFunctor
   typename T::DataArrayGhostedBlock_t S[3];
   Limiter                             limiter;
   bool                                enabled;
+  int                                 nvar; //!< number of primitive variables
 
   static void
   apply(typename T::DataArrayGhostedBlock_t Qg,
@@ -34,14 +35,15 @@ struct SlopesFunctor
         typename T::DataArrayGhostedBlock_t Sy,
         typename T::DataArrayGhostedBlock_t Sz,
         int32_t                             num_octants,
-        SchemeOptions const &               opt)
+        Limiter                             limiter,
+        bool                                enabled)
   {
     for_each_cell<dim, typename T::exec_space>("canop::Slopes",
                                                0,
                                                num_octants,
                                                to_icoord<dim>(Sx.ghosted_block_size()),
                                                to_icoord<dim>(Sx.shift()),
-                                               SlopesFunctor{ Qg, { Sx, Sy, Sz }, opt.limiter, opt.need_slopes() });
+                                               SlopesFunctor{ Qg, { Sx, Sy, Sz }, limiter, enabled, static_cast<int>(Qg.num_vars()) });
   }
 
   KOKKOS_INLINE_FUNCTION void
@@ -51,7 +53,7 @@ struct SlopesFunctor
     {
       const auto cm = shifted<dim>(c, dir, -1);
       const auto cp = shifted<dim>(c, dir, +1);
-      for (int ivar = 0; ivar < Model::NPRIM; ++ivar)
+      for (int ivar = 0; ivar < nvar; ++ivar)
       {
         real_t s = 0;
         if (enabled)

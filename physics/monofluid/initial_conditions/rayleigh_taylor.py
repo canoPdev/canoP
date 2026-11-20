@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2025 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""rayleigh_taylor: heavy fluid m_up above light fluid m_down (interface x0, pressure P0 at
+the interface, hydrostatic with param.gravity_x), velocity perturbation of the interface
+
+initial_state: the primitive state at x, y, z; ip: the parameters of params (ICParameters, the
+names of the dictionary)."""
+import math
+
+import pykokkos as pk
+
+from physics.common import AXES, get_int, get_real  # noqa: F401
+from ..model import *  # noqa: F401,F403 (states and physics of the model)
+
+
+def params(dim):
+    """the parameters, read in the input file"""
+    name = "rayleigh_taylor"
+    if get_int(name, "randomEnabled", 0):
+        raise ValueError("rayleigh_taylor.randomEnabled = 1 is not available with pykokkos")
+    get_int(name, "rand_seed", 12)
+    return {"m_down": get_real(name, "m_down", 1.0), "m_up": get_real(name, "m_up", 2.0),
+            "gravity_x": get_real("param", "gravity_x", -0.1), "x0": get_real(name, "x0", 1.5),
+            "P0": get_real(name, "P0", 1.0), "amplitude": get_real(name, "amplitude", 0.01),
+            "mode": float(get_int(name, "perturb_mode", 1)), "width": get_real(name, "perturb_width", 0.05)}
+
+
+@pk.function
+def initial_state(x: float, y: float, z: float, ip: ICParameters, domain: pk.View1D[pk.double],
+                  dim: int) -> Prim:
+    q: Prim = Prim(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    if x < ip.x0:
+        q.m = ip.m_down
+    else:
+        q.m = ip.m_up
+    zz: float = 0.0
+    if dim == 3:
+        zz = z
+    q.vx = (ip.amplitude * pk.cos(ip.mode * 2 * math.pi * y / domain[4])
+            * pk.cos(ip.mode * 2 * math.pi * zz / domain[5])
+            * pk.exp(-(x - ip.x0) * (x - ip.x0) / 2 / ip.width / ip.width))
+    q.P = ip.P0 + q.m * ip.gravity_x * (x - ip.x0)
+    return q

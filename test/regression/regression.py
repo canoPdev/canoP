@@ -21,7 +21,6 @@ round-off errors of the conservative variables.
 Exit code 77 (CTest SKIP_RETURN_CODE) when numpy or h5py is missing.
 """
 import argparse
-import copy
 import configparser
 import glob
 import os
@@ -281,9 +280,6 @@ def cmd_list(args):
 def cmd_run(args):
     case = CASES_BY_NAME[args.case]
     workdir = os.path.join(args.workdir, case.name)
-    if args.physics != "cpp":
-        case = copy.copy(case)
-        case.overrides = dict(case.overrides, **{"simulation.physics": args.physics})
     reference = os.path.join(REFERENCE_DIR, case.name + ".h5")
     try:
         output = run_canop(case, exe_for(case, args), workdir)
@@ -336,8 +332,6 @@ def main():
     pl.add_argument("--dim", type=int)
     pr = sub.add_parser("run")
     pr.add_argument("case", choices=sorted(CASES_BY_NAME))
-    pr.add_argument("--physics", default="cpp",
-                    help="simulation.physics: cpp, or pykokkos (the kernels written in Python, same references)")
     pf = sub.add_parser("reference")
     pf.add_argument("cases", nargs="*")
     pf.add_argument("--legacy-root")

@@ -14,13 +14,8 @@ add_executable(
   canop_unit_tests
   main.cpp
   test_utils.h
-  test_eos.cpp
   test_limiters.cpp
-  test_models.cpp
-  test_relaxations.cpp
-  test_settings.cpp
-  test_variables.cpp
-  test_boundaries.cpp)
+  test_settings.cpp)
 target_link_libraries(canop_unit_tests PRIVATE canop::canop kalypsso::config gtest)
 
 add_test(

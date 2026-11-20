@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2025 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""dirichlet: imposed state m, P, V of each face (face0.m, ...)
+
+Cells outside the domain: ghost_state (face of the domain, xout the abscissa of the outside cell,
+xa, ya, za and h the centre and size of the inside cell adjacent to the face, uadj its state,
+umirror the state of the inside cell mirrored through the face). Faces of the domain: wall_kind,
+the treatment of the face of the inside cell (x, y, z, h) (model.py wall_face_state). bp: the
+parameters of params (BCParameters, the names of the dictionary).
+"""
+import pykokkos as pk
+
+from physics.common import AXES, get_int, get_real  # noqa: F401
+from ..model import *  # noqa: F401,F403 (states and physics of the model)
+
+
+def params(dim):
+    """the parameters, read in the input file"""
+    res = {}
+    for face in range(6):
+        fs = "face%d" % face
+        res[fs + "_m"] = get_real("dirichlet", fs + ".m", 1.0)
+        res[fs + "_P"] = get_real("dirichlet", fs + ".P", 1.0)
+        for d in range(3):
+            res[fs + "_V" + AXES[d]] = get_real("dirichlet", fs + ".V" + AXES[d], 0.0) if d < dim else 0.0
+    return res
+
+
+@pk.function
+def dirichlet_state(bp: BCParameters, face: int, dim: int) -> Prim:
+    """the state of the face: m, P, V"""
+    q: Prim = zero_prim()
+    if face == 0:
+        q = Prim(bp.face0_m, bp.face0_P, 0.0, bp.face0_Vx, bp.face0_Vy, bp.face0_Vz)
+    elif face == 1:
+        q = Prim(bp.face1_m, bp.face1_P, 0.0, bp.face1_Vx, bp.face1_Vy, bp.face1_Vz)
+    elif face == 2:
+        q = Prim(bp.face2_m, bp.face2_P, 0.0, bp.face2_Vx, bp.face2_Vy, bp.face2_Vz)
+    elif face == 3:
+        q = Prim(bp.face3_m, bp.face3_P, 0.0, bp.face3_Vx, bp.face3_Vy, bp.face3_Vz)
+    elif face == 4:
+        q = Prim(bp.face4_m, bp.face4_P, 0.0, bp.face4_Vx, bp.face4_Vy, bp.face4_Vz)
+    elif face == 5:
+        q = Prim(bp.face5_m, bp.face5_P, 0.0, bp.face5_Vx, bp.face5_Vy, bp.face5_Vz)
+    return q
+
+
+@pk.function
+def ghost_state(face: int, xout: float, xa: float, ya: float, za: float, h: float, uadj: Cons, umirror: Cons,
+                bp: BCParameters, p: Params, dim: int) -> Cons:
+    q: Prim = dirichlet_state(bp, face, dim)
+    u: Cons = prim_to_cons(q, p, dim)
+    return u
+
+
+@pk.function
+def wall_kind(face: int, x: float, y: float, z: float, h: float, bp: BCParameters, dim: int) -> int:
+    return 4

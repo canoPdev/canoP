@@ -1,0 +1,418 @@
+# SPDX-FileCopyrightText: 2025 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""The loops of canoP written with pykokkos: the kernels over the cells, faces and octants launched
+by canoP, written once for every model. The physics is in physics/<model>/: model.py (states,
+equation of state, reconstruction, walls) and one file per option of the input file (initial and
+boundary condition, refinement criterion, hyperbolic and diffusion fluxes, sources, relaxations).
+
+pykokkos compiles a kernel with the functions and classes of its file only: the file of a kernel
+of a model is assembled from model.py, every file of the options of the categories it uses and its
+loop (common.kernel_module); the options of the run are integers of the kernel (initial, boundary,
+hyperbolic, diffusion0, diffusion1, source0..2, relaxation0..2, criterion: index of the file, 0 for
+none with the options which may be none, the others from 1). A kernel is compiled once per model,
+again when a file of its categories changes.
+
+Arrays given by canoP: [octant][variable][cell], cell = i + n (j + n k), n = bx (blocks), bx + 4
+(ghosted blocks Ug, Qg: two ghost cells per side), bx + 2 (slopes, one ghost cell), bx + 1 along the
+direction of the faces (fluxes). Parameters: par, ppar and bpar, the values of the parameters of
+the model (params of <model>/__init__.py), of the initial and of the boundary condition (params
+of their files), read by the classes ModelParameters, ICParameters_<name> and BCParameters_<name>
+written from the names of the parameters (common.parameters_class); domain: 0-2 xmin, 3-5 length.
+
+Functions called by the loops:
+- model.py: Prim, Cons, Params, make_params (from ModelParameters), zero_prim, zero_cons,
+  load_cons, store_cons, load_prim, store_prim, cons_to_prim, prim_to_cons, face_state (MUSCL),
+  gradient, wall_face_state and wall_gradient (faces of the domain), rotate_prim, rotate_cons,
+  add_cons, store_flux, derived_field;
+- __init__.py of the model, variables: nonconservative (written by common.kernel_module);
+- the files of the options, through the functions written by common.kernel_module which call the
+  file of the option of the run: initial_state (initial_conditions), ghost_state and wall_kind
+  (boundary_conditions), riemann (hyperbolic_fluxes), diffusion_flux and inv_dt
+  (diffusion_fluxes), sources (sources), relaxations (relaxations), indicator (refine_conditions).
+"""
+import math
+
+import pykokkos as pk
+
+
+# =============================================================================
+# cells of a block
+# =============================================================================
+@pk.function
+def cell_index(i: int, j: int, k: int, n: int, g: int, dim: int) -> int:
+    """index of cell (i, j, k) of a block of n cells per side, g of them ghost cells on each side"""
+    if dim == 3:
+        return (i + g) + n * ((j + g) + n * (k + g))
+    return (i + g) + n * (j + g)
+
+
+@pk.function
+def bit(mask: int, b: int) -> int:
+    p2: int = 1
+    for t in range(b):
+        p2 = p2 * 2
+    return (mask // p2) % 2
+
+
+# =============================================================================
+# primitive variables, time step, sources, relaxations
+# =============================================================================
+@pk.workunit
+def cons_to_prim_kernel(i: int, U: pk.View3D[pk.double], Q: pk.View3D[pk.double], par: pk.View1D[pk.double],
+                        ncells: int, dim: int) -> None:
+    iOct: int = i // ncells
+    ic: int = i % ncells
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    # (pykokkos passes the classes by reference: arguments are variables, not temporaries)
+    u: Cons = load_cons(U, iOct, ic, dim)
+    q: Prim = cons_to_prim(u, p, dim)
+    store_prim(Q, iOct, ic, dim, q)
+
+
+@pk.workunit
+def inv_dt_kernel(i: int, acc: pk.Acc[pk.double], U: pk.View3D[pk.double], dx: pk.View1D[pk.double],
+                  par: pk.View1D[pk.double], first: int, ncells: int, dim: int, hyperbolic: int, diffusion0: int,
+                  diffusion1: int) -> None:
+    iOct: int = first + i // ncells
+    ic: int = i % ncells
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    u: Cons = load_cons(U, iOct, ic, dim)
+    q: Prim = cons_to_prim(u, p, dim)
+    invdt: float = inv_dt(hyperbolic, diffusion0, diffusion1, q, p, dx[iOct], dim)
+    if invdt > acc:
+        acc = invdt
+
+
+@pk.workunit
+def sources_kernel(i: int, Uin: pk.View3D[pk.double], Uout: pk.View3D[pk.double], par: pk.View1D[pk.double],
+                   ncells: int, dim: int, dt: float, source0: int, source1: int, source2: int) -> None:
+    """rate sources of a stage: Uout += dt S(Uin)"""
+    iOct: int = i // ncells
+    ic: int = i % ncells
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    uin: Cons = load_cons(Uin, iOct, ic, dim)
+    q: Prim = cons_to_prim(uin, p, dim)
+    w: Cons = load_cons(Uout, iOct, ic, dim)
+    sources(source0, source1, source2, w, q, p, dt, dim)
+    store_cons(Uout, iOct, ic, dim, w)
+
+
+@pk.workunit
+def relaxations_kernel(i: int, Unew: pk.View3D[pk.double], par: pk.View1D[pk.double], ncells: int, dim: int,
+                       relaxation0: int, relaxation1: int, relaxation2: int) -> None:
+    """instantaneous relaxations after the time step"""
+    iOct: int = i // ncells
+    ic: int = i % ncells
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    w: Cons = load_cons(Unew, iOct, ic, dim)
+    relaxations(relaxation0, relaxation1, relaxation2, w, p, dim)
+    store_cons(Unew, iOct, ic, dim, w)
+
+
+@pk.workunit
+def fields_kernel(i: int, U: pk.View3D[pk.double], Q: pk.View3D[pk.double], out: pk.View3D[pk.double],
+                  kinds: pk.View1D[pk.int32], indices: pk.View1D[pk.int32], par: pk.View1D[pk.double], nfields: int,
+                  ncells: int, dim: int) -> None:
+    """output fields: out[k] a conservative variable (kind 0), a primitive one (1) or a derived one
+    (2, model.py derived_field), of index indices[k]"""
+    iOct: int = i // ncells
+    ic: int = i % ncells
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    u: Cons = load_cons(U, iOct, ic, dim)
+    q: Prim = load_prim(Q, iOct, ic, dim)
+    for k in range(nfields):
+        v: float = 0.0
+        if kinds[k] == 0:
+            v = U[iOct][indices[k]][ic]
+        elif kinds[k] == 1:
+            v = Q[iOct][indices[k]][ic]
+        else:
+            v = derived_field(indices[k], u, q, p, dim)
+        out[iOct][k][ic] = v
+
+
+# =============================================================================
+# initial condition
+# =============================================================================
+@pk.workunit
+def initial_condition_kernel(i: int, U: pk.View3D[pk.double], centers: pk.View3D[pk.double],
+                             par: pk.View1D[pk.double], ppar: pk.View1D[pk.double], domain: pk.View1D[pk.double],
+                             initial: int, ncells: int, dim: int) -> None:
+    iOct: int = i // ncells
+    ic: int = i % ncells
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    z: float = 0.0
+    if dim == 3:
+        z = centers[iOct][2][ic]
+    q: Prim = initial_state(initial, centers[iOct][0][ic], centers[iOct][1][ic], z, ppar, domain, dim)
+    u: Cons = prim_to_cons(q, p, dim)
+    store_cons(U, iOct, ic, dim, u)
+
+
+# =============================================================================
+# boundary condition: cells of the octants outside the domain
+# =============================================================================
+@pk.workunit
+def boundary_kernel(i: int, U: pk.View3D[pk.double], centers: pk.View3D[pk.double], dx: pk.View1D[pk.double],
+                    bc_in: pk.View1D[pk.int32], bc_faces: pk.View1D[pk.int32], par: pk.View1D[pk.double],
+                    bpar: pk.View1D[pk.double], domain: pk.View1D[pk.double], boundary: int, first_out: int, bx: int,
+                    dim: int) -> None:
+    ncells: int = bx * bx
+    if dim == 3:
+        ncells = bx * bx * bx
+    j: int = i // ncells
+    ic: int = i % ncells
+    iOct_out: int = first_out + j
+    iOct_in: int = bc_in[j]
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    c0: int = ic % bx
+    c1: int = (ic // bx) % bx
+    c2: int = 0
+    if dim == 3:
+        c2 = ic // (bx * bx)
+    for face in range(2 * dim):
+        if bit(bc_faces[j], face) == 1:
+            d: int = face // 2
+            left: int = 1 - face % 2
+            # cell of the inside octant mirrored through the face, and adjacent to the face
+            m0: int = c0
+            m1: int = c1
+            m2: int = c2
+            a0: int = c0
+            a1: int = c1
+            a2: int = c2
+            adj: int = bx - 1
+            if left == 1:
+                adj = 0
+            if d == 0:
+                m0 = bx - 1 - c0
+                a0 = adj
+            elif d == 1:
+                m1 = bx - 1 - c1
+                a1 = adj
+            else:
+                m2 = bx - 1 - c2
+                a2 = adj
+            icm: int = cell_index(m0, m1, m2, bx, 0, dim)
+            ica: int = cell_index(a0, a1, a2, bx, 0, dim)
+            xface: float = domain[d] + domain[3 + d]
+            if left == 1:
+                xface = domain[d]
+            xout: float = centers[iOct_in][0][icm]
+            if d == 0:
+                xout = 2 * xface - xout
+            za: float = 0.0
+            if dim == 3:
+                za = centers[iOct_in][2][ica]
+            uadj: Cons = load_cons(U, iOct_in, ica, dim)
+            umirror: Cons = load_cons(U, iOct_in, icm, dim)
+            u: Cons = ghost_state(boundary, face, xout, centers[iOct_in][0][ica], centers[iOct_in][1][ica], za,
+                                  dx[iOct_in], uadj, umirror, bpar, p, dim)
+            store_cons(U, iOct_out, ic, dim, u)
+
+
+# =============================================================================
+# numerical fluxes of the faces, with the faces of the domain
+# =============================================================================
+@pk.workunit
+def fluxes_kernel(i: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], Sx: pk.View3D[pk.double],
+                  Sy: pk.View3D[pk.double], Sz: pk.View3D[pk.double], FL: pk.View3D[pk.double],
+                  FR: pk.View3D[pk.double], centers: pk.View3D[pk.double], par: pk.View1D[pk.double],
+                  bpar: pk.View1D[pk.double], dx: pk.View1D[pk.double], border: pk.View1D[pk.int32],
+                  periodic: pk.View1D[pk.int32], dr: int, dim: int, bx: int, so2: int, boundary: int,
+                  hyperbolic: int, diffusion0: int, diffusion1: int, dt: float) -> None:
+    # box of the faces of a block: bx + 1 faces along dr, bx cells along the other directions; face
+    # between the cells cL = cR - 1 and cR along dr
+    n0: int = bx
+    n1: int = bx
+    n2: int = bx
+    if dr == 0:
+        n0 = bx + 1
+    elif dr == 1:
+        n1 = bx + 1
+    else:
+        n2 = bx + 1
+    nf: int = n0 * n1 * n2
+    if dim == 2:
+        nf = n0 * n1
+    iOct: int = i // nf
+    f: int = i % nf
+    r0: int = f % n0
+    r1: int = (f // n0) % n1
+    r2: int = 0
+    if dim == 3:
+        r2 = f // (n0 * n1)
+    l0: int = r0
+    l1: int = r1
+    l2: int = r2
+    rc: int = r0
+    if dr == 0:
+        l0 = r0 - 1
+    elif dr == 1:
+        l1 = r1 - 1
+        rc = r1
+    else:
+        l2 = r2 - 1
+        rc = r2
+    h: float = dx[iOct]
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    diffusion: int = 0
+    if diffusion0 != 0 or diffusion1 != 0:
+        diffusion = 1
+
+    qL: Prim = zero_prim()
+    qR: Prim = zero_prim()
+    if dr == 0:
+        qL = face_state(Qg, Sx, iOct, l0, l1, l2, 1, so2, bx, dim)
+        qR = face_state(Qg, Sx, iOct, r0, r1, r2, -1, so2, bx, dim)
+    elif dr == 1:
+        qL = face_state(Qg, Sy, iOct, l0, l1, l2, 1, so2, bx, dim)
+        qR = face_state(Qg, Sy, iOct, r0, r1, r2, -1, so2, bx, dim)
+    else:
+        qL = face_state(Qg, Sz, iOct, l0, l1, l2, 1, so2, bx, dim)
+        qR = face_state(Qg, Sz, iOct, r0, r1, r2, -1, so2, bx, dim)
+    gL0: Prim = zero_prim()
+    gL1: Prim = zero_prim()
+    gL2: Prim = zero_prim()
+    gR0: Prim = zero_prim()
+    gR1: Prim = zero_prim()
+    gR2: Prim = zero_prim()
+    if diffusion != 0:
+        gL0 = gradient(Sx, iOct, l0, l1, l2, h, bx, dim)
+        gR0 = gradient(Sx, iOct, r0, r1, r2, h, bx, dim)
+        gL1 = gradient(Sy, iOct, l0, l1, l2, h, bx, dim)
+        gR1 = gradient(Sy, iOct, r0, r1, r2, h, bx, dim)
+        if dim == 3:
+            gL2 = gradient(Sz, iOct, l0, l1, l2, h, bx, dim)
+            gR2 = gradient(Sz, iOct, r0, r1, r2, h, bx, dim)
+
+    # faces of the domain: ghost face state and gradients of the boundary condition
+    upper: int = -1
+    if rc == 0:
+        upper = 0
+    elif rc == bx:
+        upper = 1
+    if upper >= 0:
+        face: int = 2 * dr + upper
+        if periodic[dr] == 0 and bit(border[iOct], face) == 1:
+            # inside cell
+            i0: int = r0
+            i1: int = r1
+            i2: int = r2
+            if upper == 1:
+                i0 = l0
+                i1 = l1
+                i2 = l2
+            ici: int = cell_index(i0, i1, i2, bx, 0, dim)
+            zc: float = 0.0
+            if dim == 3:
+                zc = centers[iOct][2][ici]
+            kind: int = wall_kind(boundary, face, centers[iOct][0][ici], centers[iOct][1][ici], zc, h, bpar, dim)
+            if kind != 0:
+                qc: Prim = load_prim(Qg, iOct, cell_index(i0, i1, i2, bx + 4, 2, dim), dim)
+                if upper == 1:
+                    qghost: Prim = load_prim(Qg, iOct, cell_index(r0, r1, r2, bx + 4, 2, dim), dim)
+                    qR = wall_face_state(kind, dr, qL, qghost, qR, dim)
+                    if diffusion != 0:
+                        gR0 = wall_gradient(kind, dr, 0, 1, h, gL0, qc, dim)
+                        gR1 = wall_gradient(kind, dr, 1, 1, h, gL1, qc, dim)
+                        gR2 = wall_gradient(kind, dr, 2, 1, h, gL2, qc, dim)
+                else:
+                    qghost2: Prim = load_prim(Qg, iOct, cell_index(l0, l1, l2, bx + 4, 2, dim), dim)
+                    qL = wall_face_state(kind, dr, qR, qghost2, qL, dim)
+                    if diffusion != 0:
+                        gL0 = wall_gradient(kind, dr, 0, 0, h, gR0, qc, dim)
+                        gL1 = wall_gradient(kind, dr, 1, 0, h, gR1, qc, dim)
+                        gL2 = wall_gradient(kind, dr, 2, 0, h, gR2, qc, dim)
+
+    # hyperbolic flux: left and right fluxes of the face (non-conservative products of the states
+    # of the two cells, rotated)
+    rotate_prim(qL, dr)
+    rotate_prim(qR, dr)
+    uL: Cons = zero_cons()
+    uR: Cons = zero_cons()
+    if nonconservative() == 1:
+        uL = load_cons(Ug, iOct, cell_index(l0, l1, l2, bx + 4, 2, dim), dim)
+        uR = load_cons(Ug, iOct, cell_index(r0, r1, r2, bx + 4, 2, dim), dim)
+        rotate_cons(uL, dr)
+        rotate_cons(uR, dr)
+    GL: Cons = zero_cons()
+    GR: Cons = zero_cons()
+    riemann(hyperbolic, qL, qR, uL, uR, p, dim, GL, GR)
+
+    if diffusion != 0:
+        # gradients rotated: components, then directions
+        rotate_prim(gL0, dr)
+        rotate_prim(gL1, dr)
+        rotate_prim(gL2, dr)
+        rotate_prim(gR0, dr)
+        rotate_prim(gR1, dr)
+        rotate_prim(gR2, dr)
+        if dr == 1:
+            tl: Prim = gL0
+            gL0 = gL1
+            gL1 = tl
+            tr: Prim = gR0
+            gR0 = gR1
+            gR1 = tr
+        elif dr == 2:
+            tl2: Prim = gL0
+            gL0 = gL2
+            gL2 = tl2
+            tr2: Prim = gR0
+            gR0 = gR2
+            gR2 = tr2
+        D: Cons = zero_cons()
+        diffusion_flux(diffusion0, p, qL, qR, gL0, gL1, gL2, gR0, gR1, gR2, dim, D)
+        diffusion_flux(diffusion1, p, qL, qR, gL0, gL1, gL2, gR0, gR1, gR2, dim, D)
+        add_cons(GL, D)
+        add_cons(GR, D)
+
+    rotate_cons(GL, dr)
+    dtdx: float = dt / h
+    store_flux(FL, iOct, f, dim, GL, dtdx)
+    if nonconservative() == 1:
+        rotate_cons(GR, dr)
+        store_flux(FR, iOct, f, dim, GR, dtdx)
+
+
+# =============================================================================
+# refinement flags: max over the cells of the relative jumps with the neighbor cells
+# =============================================================================
+@pk.workunit
+def refine_kernel(iOct: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], flags: pk.View1D[pk.int32],
+                  level: pk.View1D[pk.int32], level_min: int, level_max: int, eps_refine: float, eps_coarsen: float,
+                  criterion: int, bx: int, dim: int) -> None:
+    n: int = bx + 4
+    nz: int = bx
+    if dim == 2:
+        nz = 1
+    eps_max: float = -1.0
+    for c2 in range(nz):
+        for c1 in range(bx):
+            for c0 in range(bx):
+                ia: int = cell_index(c0, c1, c2, n, 2, dim)
+                for d in range(dim):
+                    for s in range(2):
+                        sh: int = 2 * s - 1
+                        ib: int = ia + sh
+                        if d == 1:
+                            ib = ia + sh * n
+                        elif d == 2:
+                            ib = ia + sh * n * n
+                        eps_max = pk.fmax(eps_max, indicator(criterion, Ug, Qg, iOct, ia, ib, dim))
+    flag: int = 0
+    if level[iOct] > level_min and eps_max < eps_coarsen:
+        flag = -1
+    elif level[iOct] < level_max and eps_max > eps_refine:
+        flag = 1
+    flags[iOct] = flag

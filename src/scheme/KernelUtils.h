@@ -21,7 +21,7 @@
 #include <kalypsso/core/StencilHelper.h>
 #include <kalypsso/core/AMRContext.h>
 
-#include <models/common.h>
+#include <scheme/SchemeOptions.h>
 
 namespace canop
 {
@@ -62,23 +62,23 @@ shifted(ICoord<dim> c, int dir, int s)
   return c;
 }
 
-//! state of cell c of octant iOct
-template <typename State, size_t dim, typename A>
+//! the nvar variables of cell c of octant iOct
+template <size_t dim, typename A>
 KOKKOS_INLINE_FUNCTION State
-load(A const & a, ICoord<dim> const & c, int32_t iOct)
+load(A const & a, ICoord<dim> const & c, int32_t iOct, int nvar)
 {
   State s;
-  for (size_t ivar = 0; ivar < s.size(); ++ivar)
-    s[ivar] = at<dim>(a, c, int(ivar), iOct);
+  for (int ivar = 0; ivar < nvar; ++ivar)
+    s[ivar] = at<dim>(a, c, ivar, iOct);
   return s;
 }
 
-template <typename State, size_t dim, typename A>
+template <size_t dim, typename A>
 KOKKOS_INLINE_FUNCTION void
-store(A const & a, ICoord<dim> const & c, int32_t iOct, State const & s)
+store(A const & a, ICoord<dim> const & c, int32_t iOct, State const & s, int nvar)
 {
-  for (size_t ivar = 0; ivar < s.size(); ++ivar)
-    at<dim>(a, c, int(ivar), iOct) = s[ivar];
+  for (int ivar = 0; ivar < nvar; ++ivar)
+    at<dim>(a, c, ivar, iOct) = s[ivar];
 }
 
 template <size_t dim, typename device_t>
@@ -154,26 +154,6 @@ for_each_cell(std::string const & name,
       f(iOct, c);
     });
 #endif
-}
-
-//! max over the cells of the blocks first .. first + nblocks - 1 of f(iOct, c) (-1 if there is no cell)
-template <size_t dim, typename exec_space, typename F>
-real_t
-max_over_cells(std::string const & name, int32_t first, int32_t nblocks, ICoord<dim> const & n, F const & f)
-{
-  const int32_t ncells = num_cells<dim>(n);
-  real_t        res = -1;
-  if (nblocks <= 0 or ncells <= 0)
-    return res;
-  Kokkos::parallel_reduce(
-    name,
-    Kokkos::RangePolicy<exec_space>(first * ncells, (first + nblocks) * ncells),
-    KOKKOS_LAMBDA(int32_t index, real_t & m) {
-      const int32_t iOct = index / ncells;
-      m = Kokkos::fmax(m, f(iOct, unravel<dim>(index - iOct * ncells, n)));
-    },
-    Kokkos::Max<real_t>(res));
-  return res;
 }
 
 //! cell length of octant iOct (block of bx cells)

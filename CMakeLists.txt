@@ -63,11 +63,6 @@ endif()
 
 include(cmake/setup_install.cmake)
 
-#
-# Generate kalypsso_config.h and kalypsso_version.h (with git info and build date)
-#
-include(cmake/generate_config_h.cmake)
-
 # ##################################################################################################
 # ##################################################################################################
 # now we build canoP

@@ -21,11 +21,10 @@ namespace canop
  * parts of FL and FR common to both sides (all the conservative variables) are exchanged
  * conservatively.
  */
-template <size_t dim, typename Model, typename device_t>
+template <size_t dim, typename device_t>
 struct UpdateFunctor
 {
   using T = KernelTypes<dim, device_t>;
-  using Cons = typename Model::Cons;
 
   typename T::StencilHelper_t            stencil;
   typename T::orchard_key_view_t         keys;
@@ -34,6 +33,7 @@ struct UpdateFunctor
   //! left and right fluxes of each direction (FluxesR = FluxesL for a conservative model)
   typename T::DataArrayBlock_t FluxesL[3], FluxesR[3];
   ICoord<dim>                  bsize;
+  int                          nvar; //!< number of conservative variables
 
   static void
   apply(UpdateFunctor const & f, int32_t num_owned)
@@ -70,7 +70,7 @@ struct UpdateFunctor
    * upper faces of the fine cells), above it is on their left (FL at their lower faces).
    */
   KOKKOS_INLINE_FUNCTION void
-  fine_flux(int32_t iOct, ICoord<dim> const & c, int dir, int side, Cons & F) const
+  fine_flux(int32_t iOct, ICoord<dim> const & c, int dir, int side, State & F) const
   {
     constexpr real_t       volume_ratio = 1 << dim;
     kalypsso::shift_t<dim> shift;
@@ -84,34 +84,34 @@ struct UpdateFunctor
     const auto                        neigh = stencil.getNeighLocFinerNearer(loc, shift);
     const bool                        use_upper_faces = side < 0;
     auto const &                      fluxes = side < 0 ? FluxesR[dir] : FluxesL[dir];
-    for (int ivar = 0; ivar < Model::NCONS; ++ivar)
+    for (int ivar = 0; ivar < nvar; ++ivar)
       F[ivar] = stencil.compute_face_siblings_sum(neigh, ivar, fluxes, use_upper_faces) / volume_ratio;
   }
 
   KOKKOS_INLINE_FUNCTION void
   operator()(int32_t iOct, ICoord<dim> const & c) const
   {
-    Cons u = load<Cons>(Uout, c, iOct);
+    State u = load<dim>(Uout, c, iOct, nvar);
     for (size_t dir = 0; dir < dim; ++dir)
     {
       // lower face: the cell is on the right of the face
-      Cons Flower;
+      State Flower;
       if (c[dir] == 0 and neighbor_is_finer(iOct, dir, -1))
         fine_flux(iOct, c, dir, -1, Flower);
       else
-        Flower = load<Cons>(FluxesR[dir], c, iOct);
+        Flower = load<dim>(FluxesR[dir], c, iOct, nvar);
 
       // upper face: the cell is on the left of the face
-      Cons Fupper;
+      State Fupper;
       if (c[dir] == bsize[dir] - 1 and neighbor_is_finer(iOct, dir, +1))
         fine_flux(iOct, c, dir, +1, Fupper);
       else
-        Fupper = load<Cons>(FluxesL[dir], shifted<dim>(c, dir, +1), iOct);
+        Fupper = load<dim>(FluxesL[dir], shifted<dim>(c, dir, +1), iOct, nvar);
 
-      for (int ivar = 0; ivar < Model::NCONS; ++ivar)
+      for (int ivar = 0; ivar < nvar; ++ivar)
         u[ivar] += Flower[ivar] - Fupper[ivar];
     }
-    store(Uout, c, iOct, u);
+    store<dim>(Uout, c, iOct, u, nvar);
   }
 };
 

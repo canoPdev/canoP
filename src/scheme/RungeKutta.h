@@ -15,14 +15,14 @@
 namespace canop
 {
 
-template <size_t dim, typename Model, typename device_t>
+template <size_t dim, typename device_t>
 struct RungeKutta2Functor
 {
   using T = KernelTypes<dim, device_t>;
-  using Cons = typename Model::Cons;
 
   typename T::DataArrayBlock_t Un; //!< state at t^n
   typename T::DataArrayBlock_t U2; //!< state after the second stage, replaced by U^{n+1}
+  int                          nvar;
 
   //! U2 = (Un + U2) / 2 on the owned cells
   static void
@@ -32,17 +32,17 @@ struct RungeKutta2Functor
     for (size_t d = 0; d < dim; ++d)
       zero[d] = 0;
     for_each_cell<dim, typename T::exec_space>(
-      "canop::RungeKutta2", 0, num_owned, to_icoord<dim>(Un.block_size()), zero, RungeKutta2Functor{ Un, U2 });
+      "canop::RungeKutta2", 0, num_owned, to_icoord<dim>(Un.block_size()), zero, RungeKutta2Functor{ Un, U2, static_cast<int>(Un.num_vars()) });
   }
 
   KOKKOS_INLINE_FUNCTION void
   operator()(int32_t iOct, ICoord<dim> const & c) const
   {
-    const Cons un = load<Cons>(Un, c, iOct);
-    Cons       u = load<Cons>(U2, c, iOct);
-    for (int ivar = 0; ivar < Model::NCONS; ++ivar)
+    const State un = load<dim>(Un, c, iOct, nvar);
+    State       u = load<dim>(U2, c, iOct, nvar);
+    for (int ivar = 0; ivar < nvar; ++ivar)
       u[ivar] = 0.5 * (un[ivar] + u[ivar]);
-    store(U2, c, iOct, u);
+    store<dim>(U2, c, iOct, u, nvar);
   }
 };
 

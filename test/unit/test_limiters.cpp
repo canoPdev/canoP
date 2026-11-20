@@ -3,8 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 /**
- * Scalar limiters (models/common.h).
+ * Scalar limiters (scheme/SchemeOptions.h).
  */
+#include <algorithm>
+#include <cmath>
+
 #include "test_utils.h"
 
 namespace canop

@@ -20,9 +20,10 @@ library for adaptive mesh refinement (with [p4est](https://github.com/cburstedde
 * a bifluid7eq model: for two phases with the so-called 7 equations
   Baer-Nunziato model (see [Chen 2019](https://www.theses.fr/2019AIXM0380)).
 
-The three models share one finite volume solver (``src/``) with the
+The three models share one finite volume solver (``src/``, C++ with Kokkos) with the
 schemes of canoP-legacy (canoP corrects a few inconsistencies of canoP-legacy, see
-``test/regression/README.md``):
+``test/regression/README.md``); the physics of the models is written in Python with
+[pykokkos](https://github.com/kokkos/pykokkos) (``physics``):
 
 * hyperbolic fluxes: HLL (monofluid, bifluid7eq), HLLC and all-regime with
   optional low Mach correction (monofluid, bifluid5eq); as in canoP-legacy each
@@ -44,28 +45,27 @@ schemes of canoP-legacy (canoP corrects a few inconsistencies of canoP-legacy, s
 
 The code is organized as follows:
 
-* ``src/models``: the models (one class each, see ``Monofluid.h`` for the interface), with the
-  registry of their variables (``Variables.h``: names, vectors, output fields, refinement
-  criteria, compile time checks of the interface);
-* ``src/scheme``: the finite volume kernels (one file each: slopes, fluxes, fluxes of the domain
-  faces, update, Runge-Kutta, sources, time step, refinement flags);
-* ``src/init``: the initial conditions of each model (``<Model>Problems.h``, one class per
-  problem) and the boundary conditions (``BoundaryConditions.h``: ghost cells and ghost face
-  states, for every model);
+* ``src/scheme``: the finite volume kernels of the solver (slopes, update, Runge-Kutta), the scheme
+  options and the limiters (``SchemeOptions.h``);
+* ``src/python``: the model as seen by the simulation (``Physics.h``: its variables, its kernels
+  of ``physics`` run by the embedded Python interpreter, ``PythonInterpreter.h``);
+* ``physics``: the models, written in Python with pykokkos: one directory per model
+  (``simulation.model``), with its variables and parameters (``__init__.py``), its physics
+  (``model.py``: states, equation of state, conversions, reconstruction, walls) and one directory per
+  kind of option of the input file, with one file per value (see Physics of a model below); the
+  loops over the cells, faces and octants, written once for every model (``loops.py``). A new model
+  is a new directory, without changing nor compiling canoP again;
 * ``src/settings``: the parameters of a run and the translation of the canoP-legacy settings;
-* ``src/physics``: the physics of a model as seen by the solver (``Physics.h``): the C++ kernels
-  above (``CppPhysics.h``) or kernels written in Python with pykokkos (``PykokkosPhysics.h``);
-* ``python/canop/pykokkos``: the physics of each model written with pykokkos (one file of kernels
-  per model, ``<model>_kernels.py``, and its host side, ``<model>.py``);
-* ``src/SolverFiniteVolume*``: the solver, compiled once per model and dimension: mesh, ghost
-  cells of the blocks (AMR, MPI), slopes, update of the cells, time integration; the kernels that
-  know the model go through ``src/physics``.
+* ``src/Simulation*.h``: the simulation, independent of the model (its variables are known at run
+  time): mesh, ghost cells of the blocks (AMR, MPI), slopes, update of the cells, time integration;
+* ``src/canoP.cpp``: the main program, compiled once per dimension (``canoP_2d``, ``canoP_3d``).
 
 Dependencies
 ============
 
 The code relies on the kalypsso library that is integrated as a git
-submodule. The only other dependencies are MPI, HDF5, CMake, and cuda/rocM for GPUs.
+submodule. The other dependencies are MPI, HDF5, CMake, and for the physics Python 3.11 to 3.13
+with pybind11 3.1.0, numpy, h5py and pykokkos (see Compilation).
 
 On MacOS  with [HomeBrew](https://brew.sh):
 
@@ -86,14 +86,14 @@ spack install hdf5+hl
 ```
 #load the corresponding modules
 
-On Ruche mesocentre (Paris-Saclay) for GPU:
+On Ruche mesocentre (Paris-Saclay):
 
 ```bash
 module load gcc/15.1.0/gcc-15.1.0
 module load cmake/3.31.9/gcc-15.1.0
 module load openmpi/4.1.8/gcc-15.1.0-cuda
 module load  hdf5/1.12.1/gcc-15.1.0-openmpi-cuda
-module load cuda/13.0.2/none-none
+module load miniforge3/25.3.0-3/none-none   # Python environment of pykokkos
 ```
 
 The code is version controlled with git on the
@@ -104,27 +104,35 @@ To clone the project and its submodules:
 git clone --recurse-submodules https://gitlab.maisondelasimulation.fr/canoP/canoP.git
 ```
 
-Compilation (GPU example)
-=========================
+Compilation
+===========
 
-Configure the project:
+canoP and pykokkos share one Kokkos runtime: a shared Kokkos library, used by pykokkos-base,
+by the kernels compiled by pykokkos and by canoP. canoP needs the pykokkos version that uses
+Kokkos 4.7.1 (commit ``a1878c9``, the next ones use Kokkos 5), installed in a Python environment
+with pybind11 3.1.0, numpy and h5py:
+
+    $ cmake -S external/kalypsso-core/external/kokkos -B build-kokkos -DBUILD_SHARED_LIBS=ON \
+        -DKokkos_ENABLE_OPENMP=ON -DKokkos_ENABLE_SERIAL=ON -DCMAKE_INSTALL_PREFIX=<kokkos>
+    $ cmake --build build-kokkos --target install
+    $ git clone https://github.com/kokkos/pykokkos && git -C pykokkos checkout a1878c9
+    $ cd pykokkos && python install_base.py install -- -DENABLE_INTERNAL_KOKKOS=OFF \
+        -DKokkos_ROOT=<kokkos> -DENABLE_LAYOUTS=ON -DENABLE_MEMORY_TRAITS=OFF -DENABLE_VIEW_RANKS=3 \
+        -DENABLE_OPENMP=ON -DENABLE_SERIAL=ON -DENABLE_CUDA=OFF -DENABLE_THREADS=OFF
+    $ pip install --no-deps -e pykokkos
+
+Configure canoP with this Kokkos (not the one of kalypsso-core) and this Python:
 
 ```bash
 cmake -B _build/ -S . \
-  -DCMAKE_CXX_COMPILER=$PWD/external/kalypsso-core/external/kokkos/bin/nvcc_wrapper \
   -DCANOP_KALYPSSO_CORE_BUILD=ON \
-  -DKALYPSSO_CORE_KOKKOS_BUILD=ON \
-  -DKALYPSSO_CORE_KOKKOS_BACKEND=Cuda \
+  -DKALYPSSO_CORE_KOKKOS_BUILD=OFF \
+  -DKALYPSSO_CORE_KOKKOS_BACKEND=OpenMP \
   -DKALYPSSO_CORE_BUILD_P4EST=ON \
   -DKALYPSSO_CORE_BUILD_SPDLOG=ON \
-  -DKokkos_ARCH_AMPERE80=ON
+  -DKokkos_ROOT=<kokkos> \
+  -DPython3_EXECUTABLE=<python> -DPython3_LIBRARY=<libpython3.x.so> -DPython3_INCLUDE_DIR=<...>
 ```
-
-With Cuda, Kokkos needs its ``nvcc_wrapper`` as the C++ compiler (nvcc for the device code, the
-``g++`` of the environment for the rest). kalypsso-core builds Kokkos as a static library with
-relocatable device code (its device functions are compiled in its own files). On Ruche, CUDA 13
-accepts gcc 15 and compiles for the A100 (``Kokkos_ARCH_AMPERE80``, partition ``gpua100``), not for
-the V100 of the partitions ``gpu`` and ``gpu_test``.
 
 Build:
 
@@ -135,44 +143,53 @@ cmake --build _build/ --parallel 4
 This will produce two executables, ``_build/src/canoP_2d`` and
 ``_build/src/canoP_3d``.
 
+canoP embeds the Python interpreter, gives its arrays to the kernels of
+``physics`` without copy, and pykokkos runs them with the Kokkos runtime of canoP.
+pykokkos compiles a kernel at its first use (about 30 s each, the first run with new options takes a
+few minutes) and keeps it in ``<build>/pykokkos_cache`` (or ``$CANOP_PYKOKKOS_CACHE``). The arrays
+are given to Python as numpy arrays: host memory only for now (OpenMP, no GPU). The random
+perturbation of the Rayleigh-Taylor problem (``rayleigh_taylor.randomEnabled``) is not available.
+
 Options:
 
 * ``-DCANOP_ENABLE_TESTING=ON``: unit tests (googletest is downloaded) and regression tests, see
   Tests below;
 * ``-DCANOP_BLOCK_TEAM_POLICY=ON``: the kernels over the cells use one Kokkos team per block
-  instead of a flat range over all the cells (same results; about 5% faster with OpenMP, to be
-  benchmarked on GPU);
-* ``-DCANOP_ENABLE_PYKOKKOS=ON``: the physics written in Python with pykokkos, see below.
+  instead of a flat range over all the cells (same results; about 5% faster with OpenMP).
 
-Physics written with pykokkos
------------------------------
+Physics of a model
+------------------
 
-With ``simulation.physics = pykokkos`` the kernels that know the model (initial and boundary
-conditions, primitive variables and equations of state, stable time step, hyperbolic and diffusion
-fluxes, source terms, relaxations, refinement criteria) are those of ``python/canop/pykokkos``,
-written in Python with [pykokkos](https://github.com/kokkos/pykokkos); the solver (mesh, AMR, MPI,
-slopes, update, Runge-Kutta) stays in C++. canoP embeds the Python interpreter, gives its arrays to
-the kernels without copy, and pykokkos runs them with the Kokkos runtime of canoP. The kernels are
-ports of the C++ ones with the same operations: the results are identical, bit for bit. pykokkos
-compiles a kernel at its first use (about 30 s each, the first run of a model takes a few minutes)
-and keeps it in ``<build>/pykokkos_cache`` (or ``$CANOP_PYKOKKOS_CACHE``).
+A model is a directory ``physics/<model>/``: ``__init__.py`` gives its variables
+(``variables(dim)``: names of the conservative and primitive variables, derived output fields,
+non-conservative products) and parameters (``params(dim)``), ``model.py`` its physics. The options of
+the input file name files of the directory:
 
-It needs the pykokkos version that uses Kokkos 4.7.1 (commit ``a1878c9``, the next ones use
-Kokkos 5), Python 3.11 to 3.13 with pybind11 3.1.0, numpy and h5py, and one shared Kokkos library
-for canoP and pykokkos:
+| option (section ``callback``) | directory | functions of the file |
+|---|---|---|
+| ``initial_condition`` | ``initial_conditions/`` | ``initial_state``, ``params`` |
+| ``boundary_condition`` | ``boundary_conditions/`` | ``ghost_state``, ``wall_kind``, ``params`` |
+| ``refine_condition`` | ``refine_conditions/`` | ``indicator``, ``NEEDS_PRIMITIVE`` |
+| ``hydrodynamics_flux`` | ``hyperbolic_fluxes/`` | ``riemann`` |
+| ``viscosity_flux``, ``conductivity_flux`` | ``diffusion_fluxes/`` | ``diffusion_flux``, ``inv_dt`` |
+| ``gravity_term``, ``pressure_relaxation_term``, ``velocity_relaxation_term`` | ``sources/``, ``relaxations/`` | ``source``, ``relaxation`` |
 
-    $ cmake -S kokkos -B build-kokkos -DBUILD_SHARED_LIBS=ON -DKokkos_ENABLE_OPENMP=ON \
-        -DKokkos_ENABLE_SERIAL=ON -DCMAKE_INSTALL_PREFIX=<kokkos>   # external/kalypsso-core/external/kokkos
-    $ cd pykokkos && python install_base.py install -- -DENABLE_INTERNAL_KOKKOS=OFF \
-        -DKokkos_ROOT=<kokkos> -DENABLE_LAYOUTS=ON -DENABLE_MEMORY_TRAITS=OFF -DENABLE_VIEW_RANKS=3 \
-        -DENABLE_OPENMP=ON -DENABLE_SERIAL=ON -DENABLE_CUDA=OFF -DENABLE_THREADS=OFF
-    $ pip install --no-deps -e pykokkos
-    $ cmake -S . -B _build_pk -DCANOP_ENABLE_PYKOKKOS=ON -DCANOP_KALYPSSO_CORE_BUILD=ON \
-        -DKALYPSSO_CORE_KOKKOS_BUILD=OFF -DKALYPSSO_CORE_KOKKOS_BACKEND=OpenMP -DKokkos_ROOT=<kokkos> \
-        -DPython3_EXECUTABLE=<python> -DPython3_LIBRARY=<libpython3.x.so> -DPython3_INCLUDE_DIR=<...>
+``callback.initial_condition = blast`` is ``initial_conditions/blast.py``; the names of
+canoP-legacy ending in ``_enabled`` are the file without it (``hllc_enabled``: ``hllc.py``). A new
+file is a new value of the option, nothing else to change (``canoP_2d --list`` lists the files).
+The functions written with pykokkos (``@pk.function``) are those of ``model.py`` and of the file.
+``params(dim)`` reads the parameters in the input file (``get_real``, ...) and returns them by name,
+``{"radius": ..., "P0": ...}``: the kernels read them with these names (``ip.radius`` in
+``initial_state``, ``bp.P0`` in ``ghost_state``), as those of the model (``params`` of
+``physics/<model>/__init__.py``, ``make_params`` of ``model.py``).
 
-The arrays are given to Python as numpy arrays: host memory only for now (OpenMP). The random
-perturbation of the Rayleigh-Taylor problem (``rayleigh_taylor.randomEnabled``) is not available.
+pykokkos compiles a kernel with the functions of its file only: canoP assembles the file of each
+kernel of a model from ``model.py``, every file of the categories of options it uses and its loop, in
+``<build>/pykokkos_cache/sources/<model>/<kernel>_<hash>.py``; the functions of the files are renamed
+(``initial_state`` of ``blast.py``: ``initial_state_ic_blast``) and the kernel calls the option of
+the run by its index. pykokkos compiles each kernel once per model, at its first use (8 kernels per
+model, 1 to 3 min each): a new file, or a change of a file, compiles again the kernels of its
+category only.
 
 Running
 =======
@@ -202,10 +219,9 @@ Tests
 
 With ``-DCANOP_ENABLE_TESTING=ON``:
 
-    $ cd _build && ctest -L unit          # unit tests of the models, limiters and settings
+    $ cd _build && ctest -L unit          # unit tests of the variables, limiters and settings
     $ cd _build && ctest -L regression    # short runs compared with reference outputs
     $ cd _build && ctest -L physics       # physical properties (symmetry, conservation)
-    $ cd _build && ctest -L pykokkos      # regression cases with simulation.physics = pykokkos
 
 The regression tests (``test/regression``, they need python3 with numpy and h5py) compare
 short runs, cell by cell, with stored outputs of canoP-legacy (uniform meshes) or of canoP itself

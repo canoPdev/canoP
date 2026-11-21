@@ -1002,13 +1002,16 @@ def settings_panel():
                               hide_details=True, classes="mb-2")
                 v3.VSelect(label="Dimension (exécutable)", v_model=("s_dim",), items=("dims",), density="compact",
                            hide_details=True, classes="mb-2")
-                html.Div("Le modèle de la physique (src/models, tous dans chaque exécutable) se choisit dans "
+                html.Div("Le modèle de la physique (physics/<modèle>/, en Python avec pykokkos) se choisit dans "
                          "l'ini : simulation.model.", classes="text-caption mb-2")
                 v3.VSelect(label="Backend Kokkos", v_model=("s_kokkos_backend",), items=("kokkos_backends",),
                            density="compact", hide_details=True, classes="mb-2")
                 v3.VAutocomplete(label="Architecture CPU (Kokkos_ARCH)", v_model=("s_kokkos_arch_host",),
                                  items=("kokkos_arch_host_items",), density="compact", hide_details=True,
-                                 classes="mb-2")
+                                 classes="mb-2", v_if="kokkos_arch_host_items.length > 1")
+                html.Div("Kokkos : la bibliothèque partagée de pykokkos (Kokkos_ROOT de l'environnement), "
+                         "architecture fixée à son installation ; la physique Python tourne sur l'hôte (pas de GPU).",
+                         classes="text-caption mb-2")
                 v3.VAutocomplete(label="Architecture GPU (Kokkos_ARCH)", v_model=("s_kokkos_arch_gpu",),
                                  items=("kokkos_arch_gpu_items[s_kokkos_backend] || []",), density="compact",
                                  hide_details=True, classes="mb-2", v_if="kokkos_is_gpu")

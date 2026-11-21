@@ -54,15 +54,11 @@ Change only the run or campaign you were asked about, and keep the functions the
 
 ## The physics of canoP
 
-The physics is written in C++: the models in `src/models`, their initial and boundary conditions in
-`src/init`. Each executable (`canoP_2d`, `canoP_3d`) has every model; the ini chooses the model
-(`simulation.model`) and its options (`callback.initial_condition = blast`, ...). `get_parameters`
-gives the valid values of the options and the parameters the code reads.
-
-canoP runs on CPUs (OpenMP) or on GPUs (Kokkos backend Cuda, HIP or SYCL with the architecture of the
-GPU, setting `kokkos_backend` and `kokkos_arch_gpu`). Each backend and architecture has its own build
-directory: build it before running. The GPU environment (modules) and the Slurm partition are set by
-the user.
+The physics is written in Python with pykokkos, one directory per model in `physics/` (see
+`Readme.md`, "Physics of a model"). The ini chooses the model (`simulation.model`) and its options:
+`callback.initial_condition = blast` is the file `physics/<model>/initial_conditions/blast.py`.
+`get_parameters` gives the valid values of the options and the parameters of the physics. A change of
+a file of the physics recompiles the kernels of that model at its next run (several minutes).
 
 ## Developing canoP studio itself
 
@@ -77,9 +73,8 @@ only when the user asks for a change of the studio.
   first, because it interrupts their page.
 - Changes of `tools/trame/campaign_template/` apply to new campaigns. Existing campaigns keep their
   own copies.
-- The parameters are found by scanning the C++ sources (`scan_code_parameters` in
-  `tools/canop_core.py`): the getters of the ConfigMap with a literal key or a key per axis, and the
-  tables of names of the options (`from_name`).
+- The parameters of the physics are found by `tools/canop_physics.py`, run in a subprocess: it runs
+  the `params(dim)` functions of the models and options with stand-ins for pykokkos and `canop_cpp`.
 
 ## Git
 

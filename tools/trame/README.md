@@ -11,10 +11,10 @@ to prepare, build, run and look at canoP simulations from a browser:
 
 - **Paramètres**: load one of the ini files shipped with the code
   (`settings/`), edit it section by section or as text, and save it. Each key
-  shows its type and its default value found in the C++ sources, and, for the
-  options of the model (`callback.initial_condition`, ...), their valid
-  values. Keys that the code never reads are flagged, which usually means a
-  typo.
+  shows its type and its default value found in the C++ sources and in the
+  physics written in Python (`physics/`), and, for the options of the model
+  (`callback.initial_condition`, ...), their valid values. Keys that the code
+  never reads are flagged, which usually means a typo.
 - **Journal**: follow the build and run logs while they are written.
 - **Visualisation**: show the results of the current run and follow them
   while it runs. The view offers fields and color maps, the AMR mesh,
@@ -29,27 +29,41 @@ The settings panel on the left holds the build settings (sources, build
 directory, dimension, modules, cmake options) and the run settings (run
 directory, launcher, MPI processes, OpenMP threads, Slurm options).
 
-## canoP on CPUs and GPUs
+## canoP with its physics in Python
 
+canoP embeds the Python of pykokkos and shares its Kokkos, a shared library
+(see the Compilation section of the main `Readme.md`):
+
+- **Environment** (settings panel, user only): it must put the `python3` of
+  the pykokkos environment first in the `PATH` and give the Kokkos install,
+  for the build and for the runs:
+
+  ```bash
+  export PATH=<environment of pykokkos>/bin:$PATH
+  export Kokkos_ROOT=<install of the shared Kokkos>
+  export CXX=g++ CC=gcc
+  ```
+
+  (`conda activate` works too, but can take minutes on a shared file
+  system, before each build and each run.) The build gives that `python3`,
+  its shared library and its headers to cmake, unless the CMake options name
+  a `-DPython3_EXECUTABLE`. The runs need the compiler and cmake as well:
+  pykokkos compiles the kernels of the physics at their first use.
+- **CMake options**: the studio always adds `-DKALYPSSO_CORE_KOKKOS_BUILD=OFF`
+  (canoP never uses the Kokkos built by kalypsso-core). The backend is OpenMP,
+  without Kokkos architecture (that of the Kokkos install): the physics
+  written with pykokkos runs on the host, the GPU settings are not offered.
 - **Dimension**: one executable per dimension, `<build>/src/canoP_2d` and
-  `canoP_3d`, with every model of the physics (`src/models`); the build makes
-  the one of the settings. The model is chosen in the ini, `simulation.model`.
-- **Kokkos backend**: OpenMP, or a GPU backend (Cuda, HIP, SYCL) with the
-  architecture of the GPU (`Kokkos_ARCH_AMPERE80` for an A100, ...), from the
-  Kokkos built by kalypsso-core. Each backend and architecture has its own
-  build directory (`<build>_cuda_ampere80`, ...): switching back and forth
-  rebuilds nothing. With Cuda the studio gives cmake the `nvcc_wrapper` of
-  that Kokkos as the C++ compiler, unless the CMake options name one
-  (`-DCMAKE_CXX_COMPILER=...`).
-- **GPU environment** (user only): shell lines added to the environment for
-  the GPU backends; on Ruche `module load cuda/13.0.2/none-none` by default
-  (CUDA 13 with gcc 15: A100, not the V100 of the partitions gpu and
-  gpu_test). The
-  Slurm lines must give a GPU partition (`#SBATCH --partition=gpua100`); the
-  GPUs are requested by `--gpus-per-task` or `--gres=gpu:G` (setting).
-- **Parameters**: the keys read by the C++ sources, those computed per axis
-  as well (`std::string(AXES[d]) + "_c"`: `blast.x_c`, ...); the valid values
-  of the options come from the tables of names of the code (`from_name`).
+  `canoP_3d`; the build makes the one of the settings. The model of the
+  physics (`physics/<model>/`) is chosen in the ini, `simulation.model`.
+- **First run of a model**: pykokkos compiles its kernels (several minutes,
+  little output), kept in `<build>/pykokkos_cache`; again after a change of
+  a file of its physics.
+- **Parameters**: the keys of the physics are often computed
+  (`get_real(name, a + "_c", 0.5) for a in AXES`), so the studio runs the
+  `params(dim)` functions of each model and option in a subprocess
+  (`tools/canop_physics.py`), with stand-ins for pykokkos and for the module
+  that canoP embeds: nothing is compiled.
 - **Outputs**: `<io.output_prefix>_main.xmf` and `_iter*.xmf` (prefix
   `output` by default); the runs of the older canoP named by
   `output.outputPrefix` are still found.

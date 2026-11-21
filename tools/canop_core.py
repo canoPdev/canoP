@@ -8,6 +8,7 @@ Used by the ParaView plugin (tools/paraview) and the trame application
 """
 
 import glob
+import json
 import os
 import re
 import shlex
@@ -21,13 +22,24 @@ from dataclasses import asdict, dataclass, fields
 # this file lives in <canoP>/tools
 DEFAULT_SOURCE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# one executable per dimension (<build>/src/canoP_2d, canoP_3d) with every model of the physics
-# (src/models, in C++); the model is chosen in the ini: simulation.model
+# one executable per dimension (<build>/src/canoP_2d, canoP_3d); the model of the physics
+# (physics/<model>/, written in Python with pykokkos) is chosen in the ini: simulation.model
 DIMS = [2, 3]
 LAUNCHERS = ["direct", "mpirun", "srun", "sbatch"]
 GPU_BACKENDS = ("Cuda", "HIP", "SYCL")
+# the physics written with pykokkos runs on the host only for now (numpy arrays): no GPU backend
+HOST_BACKENDS = ("OpenMP",)
 GPU_REQUESTS = ("gpus-per-task", "gres")  # Slurm: --gpus-per-task=G, or --gres=gpu:G (per node)
 
+# canoP embeds the Python of pykokkos and shares its Kokkos (a shared library): the environment
+# must give that python (first python3 of the PATH) and the Kokkos install (Readme.md, Compilation)
+PYKOKKOS_ENV_LINES = [
+    "# canoP needs the Python environment of pykokkos and its shared Kokkos (Readme.md):",
+    "# export PATH=<environment of pykokkos>/bin:$PATH   (its python3 is given to cmake;",
+    "#   conda activate works too, but can take minutes on a shared file system)",
+    "# export Kokkos_ROOT=<install of the shared Kokkos>",
+    "# export CXX=g++ CC=gcc   (compilers of the kernels that pykokkos compiles during the runs)",
+]
 # shell lines run before cmake and before the solver: the modules of the
 # Ruche cluster when a module system is there, nothing otherwise (a laptop,
 # where the compilers, MPI and HDF5 are found in the PATH)
@@ -36,6 +48,7 @@ DEFAULT_ENV_PLAIN = "\n".join(
         "# shell lines run before cmake and before the solver, e.g.",
         "# module load cmake hdf5   or   export CC=gcc-15 CXX=g++-15",
     ]
+    + PYKOKKOS_ENV_LINES
 )
 DEFAULT_ENV_MODULES = "\n".join(
     [
@@ -47,25 +60,15 @@ DEFAULT_ENV_MODULES = "\n".join(
         "module load openmpi/4.1.8/gcc-15.1.0-cuda",
         "module load hdf5/1.12.1/gcc-15.1.0-openmpi-cuda",
     ]
+    + PYKOKKOS_ENV_LINES
 )
-_MODULES = bool(os.environ.get("LMOD_CMD") or os.environ.get("MODULESHOME"))
-DEFAULT_ENV = DEFAULT_ENV_MODULES if _MODULES else DEFAULT_ENV_PLAIN
-# shell lines added for the GPU backends: CUDA 13 of Ruche (it accepts gcc 15; it compiles for the
-# A100 of the partition gpua100, not for the V100 of the partitions gpu and gpu_test)
-DEFAULT_GPU_ENV_MODULES = "\n".join(
-    [
-        "# shell lines added for the GPU backends",
-        "module load cuda/13.0.2/none-none",
-    ]
-)
-DEFAULT_GPU_ENV = DEFAULT_GPU_ENV_MODULES if _MODULES else ""
+DEFAULT_ENV = DEFAULT_ENV_MODULES if (os.environ.get("LMOD_CMD") or os.environ.get("MODULESHOME")) else DEFAULT_ENV_PLAIN
 
 DEFAULT_CMAKE = " ".join(
     [
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCANOP_KALYPSSO_CORE_BUILD=ON",
-        "-DKALYPSSO_CORE_KOKKOS_BUILD=ON",
-        "-DKALYPSSO_CORE_KOKKOS_BACKEND=OpenMP",
+        "-DKALYPSSO_CORE_KOKKOS_BUILD=OFF",
         "-DKALYPSSO_CORE_BUILD_P4EST=ON",
         "-DKALYPSSO_CORE_BUILD_SPDLOG=ON",
     ]
@@ -78,6 +81,24 @@ DEFAULT_SLURM = "\n".join(
         "#SBATCH --nodes=1",
     ]
 )
+
+# the python of the environment, its shared library and its headers, for cmake (Settings.python_args;
+# conda gives LDLIBRARY = libpython3.x.a without installing it)
+_PYTHON_CMAKE_ARGS = """\
+import os, sys, sysconfig as s
+d, v, a = s.get_config_var("LIBDIR") or "", s.get_config_var("VERSION"), getattr(sys, "abiflags", "")
+names = ["libpython%s%s.so" % (v, a), "libpython%s%s.dylib" % (v, a), s.get_config_var("INSTSONAME"),
+         s.get_config_var("LDLIBRARY")]
+lib = next((os.path.join(d, n) for n in names if n and os.path.isfile(os.path.join(d, n))), None)
+print("-DPython3_EXECUTABLE=" + sys.executable)
+if lib:
+    print("-DPython3_LIBRARY=" + lib)
+print("-DPython3_INCLUDE_DIR=" + s.get_path("include"))"""
+PYTHON_SETUP = [
+    'CANOP_PYTHON=$(command -v python3) || { echo "canoP needs the python3 of pykokkos in the environment"; exit 1; }',
+    'mapfile -t CANOP_PYTHON_ARGS < <("$CANOP_PYTHON" -c %s)' % shlex.quote(_PYTHON_CMAKE_ARGS),
+]
+PYTHON_ARGS = '"${CANOP_PYTHON_ARGS[@]}"'
 
 BUILD_LOG = "canoP_build.log"
 RUN_LOG = "canoP.log"
@@ -197,16 +218,13 @@ def ini_model(text):
 
 
 def physics_models(source_dir):
-    """Models of the physics: the names (Model::NAME, the values of simulation.model) of the models of
-    src/models."""
-    names = set()
-    for path in glob.glob(os.path.join(glob.escape(source_dir), "src", "models", "*.h")):
-        try:
-            with open(path, errors="replace") as fd:
-                names.update(re.findall(r'static\s+constexpr\s+const\s+char\s*\*\s*NAME\s*=\s*"([^"]+)"', fd.read()))
-        except OSError:
-            continue
-    return sorted(names)
+    """Models of the physics: the directories of <source>/physics with a model.py."""
+    root = os.path.join(source_dir, "physics")
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    return sorted(m for m in names if os.path.isfile(os.path.join(root, m, "model.py")))
 
 
 def example_inis(source_dir, model=None):
@@ -358,12 +376,42 @@ def scan_code_parameters(source_dir):
                     tables[m.group(1)] = re.findall(r'\{\s*"([^"]+)"\s*,', m.group(2))
                 for m in _FROM_NAME_RE.finditer(src):
                     links.append((m.group(1), m.group(2).lower(), m.group(3).lower()))
-    # the values of the options read with a table of names (the same for every model: a model
-    # refuses those it does not have when the run starts)
+    # the values of the options read with a table of names
     for table, section, key in links:
         if tables.get(table) and (section, key) in params:
             params[(section, key)]["choices"] = {"*": tables[table]}
+    # the physics in Python: its defaults and types win over those of the examples of kalypsso-core
+    # (its problems read keys of the same names: blast.radius, ...)
+    physics, _ = scan_physics_parameters(source_dir)
+    for (section, key), p in physics.items():
+        entry = params.setdefault((section, key), {"type": p["type"], "default": "", "files": set()})
+        entry["files"] = {f for f in entry["files"] if not f.startswith("external" + os.sep)} | p["files"]
+        if p["default"]:
+            entry["default"] = p["default"]
+            entry["type"] = p["type"]
+        if p["choices"]:
+            entry["choices"] = p["choices"]
     return params
+
+
+def scan_physics_parameters(source_dir, timeout=180):
+    """Parameters read by the physics written in Python (<source>/physics): ({(section, key): {"type",
+    "default", "files", "choices"}}, errors). Its params(dim) functions are run by canop_physics.py in
+    a subprocess (computed keys, see there); choices: {model or "*": [values]} of the options."""
+    if not os.path.isfile(os.path.join(source_dir, "physics", "__init__.py")):
+        return {}, []
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "canop_physics.py")
+    try:
+        res = subprocess.run([sys.executable, "-I", script, source_dir], capture_output=True, text=True,
+                             timeout=timeout, stdin=subprocess.DEVNULL)
+        data = json.loads(res.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as err:
+        return {}, ["physics: %s" % (getattr(err, "stderr", None) or err)]
+    out = {}
+    for p in data.get("parameters", []):
+        out[(p["section"], p["key"])] = {"type": p["type"], "default": p["default"], "files": set(p["files"]),
+                                         "choices": p["choices"]}
+    return out, data.get("errors", [])
 
 
 def choices_for(entry, model):
@@ -434,7 +482,7 @@ class Settings:
     kokkos_backend: str = "OpenMP"
     kokkos_arch_host: str = ""  # Kokkos_ARCH_<name>, empty: none (compiler default)
     kokkos_arch_gpu: str = ""  # GPU backends only
-    gpu_env_setup: str = DEFAULT_GPU_ENV  # shell lines added for the GPU backends (e.g. module load cuda/...)
+    gpu_env_setup: str = ""  # shell lines added for the GPU backends (e.g. module load cuda/...)
     gpus_per_task: int = 1  # GPU backends: GPUs per MPI process (gres: per node)
     gpu_request: str = GPU_REQUESTS[0]
     # limits of the campaigns driven by an agent (MCP tools), editable by the user only
@@ -453,6 +501,11 @@ class Settings:
             self.dim = DIMS[0]
         if self.dim not in DIMS:
             self.dim = DIMS[0]
+        # the shared Kokkos of pykokkos sets the backend and the architectures
+        if self.kokkos_backend not in HOST_BACKENDS:
+            self.kokkos_backend = HOST_BACKENDS[0]
+        self.kokkos_arch_host = ""
+        self.kokkos_arch_gpu = ""
 
     @classmethod
     def from_dict(cls, data):
@@ -488,26 +541,23 @@ class Settings:
         return base if self.variant == "openmp" else base + "_" + self.variant
 
     def cmake_args(self):
-        """CMake options with the backend and architectures of the settings (replacing those written there)."""
+        """CMake options with the backend of the settings (replacing those written there). canoP uses
+        the shared Kokkos of pykokkos: never the Kokkos built by kalypsso-core, whose architectures
+        (Kokkos_ARCH_*) are those of that install."""
         args = [a for a in shlex.split(self.cmake_options)
-                if not a.startswith(("-DKALYPSSO_CORE_KOKKOS_BACKEND=", "-DKokkos_ARCH_"))]
+                if not a.startswith(("-DKALYPSSO_CORE_KOKKOS_BACKEND=", "-DKokkos_ARCH_",
+                                     "-DKALYPSSO_CORE_KOKKOS_BUILD="))]
+        args.append("-DKALYPSSO_CORE_KOKKOS_BUILD=OFF")
         args.append("-DKALYPSSO_CORE_KOKKOS_BACKEND=%s" % self.kokkos_backend)
-        if self.kokkos_arch_host:
-            args.append("-DKokkos_ARCH_%s=ON" % self.kokkos_arch_host)
-        if self.gpu and self.kokkos_arch_gpu:
-            args.append("-DKokkos_ARCH_%s=ON" % self.kokkos_arch_gpu)
-        wrapper = self.nvcc_wrapper()
-        if wrapper and not any(a.startswith("-DCMAKE_CXX_COMPILER=") for a in args):
-            args.append("-DCMAKE_CXX_COMPILER=%s" % wrapper)
         return " ".join(shlex.quote(a) for a in args)
 
-    def nvcc_wrapper(self):
-        """The compiler of a Cuda build with the Kokkos built by kalypsso-core: its nvcc_wrapper (nvcc
-        for the device code, the host compiler of the environment for the rest), which Kokkos requires
-        as the C++ compiler with Cuda; None otherwise (another backend, or an installed Kokkos)."""
-        if self.kokkos_backend != "Cuda" or "-DKALYPSSO_CORE_KOKKOS_BUILD=OFF" in shlex.split(self.cmake_options):
-            return None
-        return os.path.join(self.source, "external", "kalypsso-core", "external", "kokkos", "bin", "nvcc_wrapper")
+    def python_args(self):
+        """Shell words giving cmake the python of the environment (that of pykokkos, embedded by
+        canoP) with its library and headers (PYTHON_SETUP before), unless the CMake options name one:
+        found alone, the library can be that of another installation of the same version."""
+        if "-DPython3_EXECUTABLE=" in self.cmake_options:
+            return ""
+        return PYTHON_ARGS
 
     def environment(self):
         """Shell lines before cmake and the solver: env_setup, and gpu_env_setup for the GPU backends."""
@@ -677,7 +727,10 @@ class Driver:
             configure = True
         lines = ["#!/bin/bash", "set -e", s.environment(), "set -x"]
         if configure:
-            lines.append("cmake -B %s -S %s %s" % (shlex.quote(s.build), shlex.quote(s.source), s.cmake_args()))
+            if s.python_args():
+                lines += PYTHON_SETUP
+            lines.append("cmake -B %s -S %s %s %s" % (shlex.quote(s.build), shlex.quote(s.source), s.cmake_args(),
+                                                      s.python_args()))
         if build:
             lines.append(
                 "cmake --build %s --parallel %d --target %s"
@@ -782,8 +835,16 @@ class Driver:
 
 
 def kokkos_options(source):
-    """Backends and architectures of the Kokkos shipped with canoP, read in its CMake files:
-    {"backends": [...], "host": [(name, label)], "Cuda": [...], "HIP": [...], "SYCL": [...]}."""
+    """Backends and architectures that canoP can be built with: {"backends": [...], "host": [(name, label)],
+    "Cuda": [...], "HIP": [...], "SYCL": [...]}. canoP uses the shared Kokkos of pykokkos, whose
+    architectures are set by its install, and the physics written with pykokkos runs on the host:
+    the host backends only, no architecture."""
+    return {"backends": list(HOST_BACKENDS), "host": [], "Cuda": [], "HIP": [], "SYCL": []}
+
+
+def kalypsso_kokkos_options(source):
+    """Backends and architectures of the Kokkos shipped with kalypsso-core, read in its CMake files
+    (same form as kokkos_options; for a build of that Kokkos, not used by canoP with pykokkos)."""
     out = {"backends": [], "host": [], "Cuda": [], "HIP": [], "SYCL": []}
     for path in glob.glob(os.path.join(glob.escape(source), "external", "*", "cmake", "build_or_find_kokkos.cmake")):
         m = re.search(r"KOKKOS_BACKEND\s+PROPERTY\s+STRINGS\s+([^)]*)\)", open(path, errors="replace").read())

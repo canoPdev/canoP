@@ -17,8 +17,8 @@ import numpy as np  # noqa: F401  (for the fields added to the run's copy)
 
 
 def derived_fields(f):
-    """Example, in the run's copy (the names are those of io.write_variables, the variables of the
-    model in src/models: m, mE, mV_x, P, T, V_x, ...):
+    """Example, in the run's copy (the names are those of io.write_variables, the variables of
+    physics/<model>/__init__.py: m, mE, mV_x, P, T, V_x, ...):
         m = f.get("m")
         if m is not None and "mV_x" in f:
             out["V_x"] = f["mV_x"] / m

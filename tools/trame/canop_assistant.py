@@ -61,17 +61,17 @@ AGENT_SETTINGS = {
 PHYSICS_MODELS = canop_core.physics_models(canop_core.DEFAULT_SOURCE_DIR)
 
 SYSTEM_PROMPT = """You assist a computational physicist who uses canoP studio, a web application
-around canoP, an AMR finite volume code (p4est octrees, Kokkos) whose physics is written in C++
-(src/models, src/init): the models %s, chosen in the ini by simulation.model. There is one
-executable per dimension, canoP_2d and canoP_3d (setting dim), with every model. get_parameters
-gives the parameters the code reads (with their defaults) and the valid values of the options
-(callback.initial_condition, callback.hydrodynamics_flux, ...; a model refuses at start those it
-does not have). canoP runs on CPUs (OpenMP) or GPUs (kokkos_backend Cuda, HIP or SYCL, with the
-architecture of the GPU): each backend and architecture has its own build directory, build it
-before running; the GPU environment (modules) and the Slurm lines are set by the user. Through
-the tools you can read and edit the ini parameter file shown in the editor, build the code, run
-it, read the logs, and look at the results shown in the view (fields, time steps, 3D slices,
-images, statistics, line profiles).
+around canoP, an AMR finite volume code (p4est octrees, Kokkos) whose physics is written in Python
+with pykokkos: one directory per model in physics/ (%s), chosen in the ini by simulation.model.
+There is one executable per dimension, canoP_2d and canoP_3d (setting dim). The options of the
+ini (callback.initial_condition, callback.boundary_condition, callback.hydrodynamics_flux, ...)
+name files of physics/<model>/<category>/; get_parameters gives their valid values (choices) and
+the parameters the physics reads (with their defaults). The first run of a model after a change of
+its physics files compiles its kernels with pykokkos (several minutes with little output, kept in
+<build>/pykokkos_cache): do not take it for a hang. The physics runs on the host (OpenMP), not
+on GPUs. Through the tools you can read and edit the ini parameter file shown in the
+editor, build the code, run it, read the logs, and look at the results shown in the view
+(fields, time steps, 3D slices, images, statistics, line profiles).
 
 Every change you make appears live in the user's browser. Keep runs small when the launcher is
 'direct' (a shared login node): low AMR levels, few steps; suggest sbatch for real runs. The
@@ -796,10 +796,10 @@ TOOLS = [
      "Unsaved edits are replaced.",
      _obj({"path": {"type": "string"}}, ["path"]), t_load_ini),
     ("get_parameters",
-     "Parameters of the ini in the editor, with the default value and type read in the C++ sources and "
-     "whether the code reads each key; choices: the valid values of an option (callback.initial_condition, "
-     "...; a model refuses at start those it does not have). include_defaults also lists unset keys the code "
-     "reads.",
+     "Parameters of the ini in the editor, with the default value and type read in the sources (C++ and the "
+     "physics in Python: the parameters of every option, e.g. blast.radius) and whether the code reads each "
+     "key; choices: the valid values of an option for the model of the ini (callback.initial_condition, ...). "
+     "include_defaults also lists unset keys the code reads.",
      _obj({"section": {"type": "string"}, "include_defaults": {"type": "boolean"}}), t_get_parameters),
     ("set_parameters",
      "Set or remove (value null) ini keys in the editor; comments and layout are kept. The file on disk "
@@ -815,10 +815,9 @@ TOOLS = [
      _obj({"path": {"type": "string"}}), t_save_ini),
     ("update_settings",
      "Change build/run settings: dim (2 or 3: executable canoP_2d or canoP_3d), build_dir, run_dir, launcher "
-     "(direct, mpirun, srun, sbatch), nprocs, omp_threads, build_jobs, kokkos_backend (OpenMP, Cuda...), "
-     "kokkos_arch_host and kokkos_arch_gpu (Kokkos_ARCH names, '' for none; each backend/architecture "
-     "combination has its own build directory: build it before running), gpus_per_task. Shell fields "
-     "(modules, GPU modules, cmake options, slurm lines) and the campaign limits are user-only.",
+     "(direct, mpirun, srun, sbatch), nprocs, omp_threads, build_jobs. kokkos_backend is OpenMP only (the "
+     "shared Kokkos of pykokkos, the physics runs on the host), without kokkos_arch_*. Shell fields (modules, "
+     "Python environment of pykokkos, cmake options, slurm lines) and the campaign limits are user-only.",
      _obj({k: {"type": v} for k, v in AGENT_SETTINGS.items()}), t_update_settings),
     ("build", "Start building the solver of the current dimension, canoP_2d or canoP_3d (configures first if "
      "needed). Returns at once.",

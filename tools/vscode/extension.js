@@ -1,0 +1,144 @@
+// SPDX-FileCopyrightText: 2026 canoP authors
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+// canoP studio in the VS Code activity bar: start the studio on the node
+// (tools/trame/canop-studio --open, the same code as the MCP bridge of
+// Claude Code) and open it in the Simple Browser.
+
+const vscode = require("vscode");
+const cp = require("child_process");
+const fs = require("fs");
+const path = require("path");
+
+// replaced by build_vsix.py with the canop-studio script of the repository
+const INSTALLED_SCRIPT = "__CANOP_STUDIO_SCRIPT__";
+
+function studioScript() {
+  const configured = vscode.workspace.getConfiguration("canopStudio").get("script");
+  const candidates = [];
+  if (configured) candidates.push(configured);
+  for (const folder of vscode.workspace.workspaceFolders || []) {
+    candidates.push(path.join(folder.uri.fsPath, "tools", "trame", "canop-studio"));
+    candidates.push(path.join(folder.uri.fsPath, "trame", "canop-studio"));
+    candidates.push(path.join(folder.uri.fsPath, "canop-studio"));
+  }
+  candidates.push(INSTALLED_SCRIPT);
+  return candidates.find((p) => p && fs.existsSync(p));
+}
+
+// run canop-studio with one of --open, --stop, --status; resolves its JSON
+function runStudio(arg) {
+  return new Promise((resolve) => {
+    const script = studioScript();
+    if (!script) {
+      resolve({ ok: false, error: "tools/trame/canop-studio introuvable : réglez canopStudio.script" });
+      return;
+    }
+    cp.execFile(script, [arg], { timeout: 180000, cwd: path.dirname(path.dirname(path.dirname(script))) },
+      (err, stdout, stderr) => {
+        const line = (stdout || "").trim().split("\n").pop();
+        try {
+          resolve(JSON.parse(line));
+        } catch (e) {
+          resolve({ ok: false, error: (stderr || stdout || String(err)).trim() });
+        }
+      });
+  });
+}
+
+class Panel {
+  constructor() {
+    this.status = { running: false };
+    this._emitter = new vscode.EventEmitter();
+    this.onDidChangeTreeData = this._emitter.event;
+  }
+
+  async refresh() {
+    this.status = await runStudio("--status");
+    this._emitter.fire();
+  }
+
+  getTreeItem(item) {
+    return item;
+  }
+
+  getChildren() {
+    const s = this.status;
+    const items = [];
+    const state = new vscode.TreeItem(s.running ? "En cours" : "Arrêté");
+    state.iconPath = new vscode.ThemeIcon(s.running ? "pass-filled" : "circle-outline");
+    state.description = s.running ? `port ${s.port}, pid ${s.pid}` : "";
+    if (s.ok === false) {
+      state.label = "Erreur";
+      state.description = s.error;
+      state.tooltip = s.error;
+    }
+    items.push(state);
+    const add = (label, icon, command) => {
+      const it = new vscode.TreeItem(label);
+      it.iconPath = new vscode.ThemeIcon(icon);
+      it.command = { command, title: label };
+      items.push(it);
+    };
+    add(s.running ? "Afficher" : "Démarrer et afficher", "play", "canopStudio.open");
+    if (s.running) add("Arrêter", "debug-stop", "canopStudio.stop");
+    add("Journal", "output", "canopStudio.log");
+    return items;
+  }
+}
+
+async function browserUrl(info) {
+  if (info.url_code_server) return info.url_code_server;
+  // VS Code (remote SSH or local): let it forward the port
+  const uri = await vscode.env.asExternalUri(vscode.Uri.parse(info.url_direct));
+  return uri.toString(true);
+}
+
+function activate(context) {
+  const panel = new Panel();
+  context.subscriptions.push(vscode.window.registerTreeDataProvider("canopStudio.panel", panel));
+
+  context.subscriptions.push(vscode.commands.registerCommand("canopStudio.open", async () => {
+    const info = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "canoP studio : démarrage…" },
+      () => runStudio("--open"));
+    await panel.refresh();
+    if (!info.ok) {
+      vscode.window.showErrorMessage("canoP studio : " + info.error);
+      return;
+    }
+    await vscode.commands.executeCommand("simpleBrowser.show", await browserUrl(info));
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand("canopStudio.stop", async () => {
+    const out = await runStudio("--stop");
+    await panel.refresh();
+    if (!out.ok) vscode.window.showErrorMessage("canoP studio : " + out.error);
+    else vscode.window.showInformationMessage(out.stopped_pid
+      ? "canoP studio arrêté (les builds et runs déjà lancés continuent)."
+      : "canoP studio ne tournait pas.");
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand("canopStudio.log", async () => {
+    const s = await runStudio("--status");
+    const log = s.log || (process.env.WORKDIR
+      ? path.join(process.env.WORKDIR, ".canop-studio", `studio-${require("os").hostname()}.log`)
+      : null);
+    if (!log || !fs.existsSync(log)) {
+      vscode.window.showInformationMessage("canoP studio : pas encore de journal.");
+      return;
+    }
+    await vscode.window.showTextDocument(vscode.Uri.file(log), { preview: true });
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand("canopStudio.refresh", () => panel.refresh()));
+  panel.refresh();
+  // keep the port / pid shown up to date (restarts, studio started by Claude Code)
+  const timer = setInterval(() => panel.refresh(), 10000);
+  context.subscriptions.push({ dispose: () => clearInterval(timer) });
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate };

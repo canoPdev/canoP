@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Start canoP studio. The first call creates a Python virtual environment
+# with trame, VTK and MCP (once).
+#
+#   tools/trame/canop-studio [--port PORT] [--mcp-port PORT] [--canop-source DIR] [--no-mcp]
+#   tools/trame/canop-studio --setup     # (re)install the environment only
+#   tools/trame/canop-studio --install-vscode   # button in the VS Code activity bar
+#   tools/trame/canop-studio --open | --stop | --status   # start/stop in background (JSON)
+#
+# CANOP_STUDIO_VENV selects the environment directory. The default is
+# <canoP>/.local/canop-studio/venv when that folder exists (created by
+# tools/install-code-server.sh), else $WORKDIR/.canop-studio/venv when
+# WORKDIR is set (home directories often have a small file quota),
+# ~/.local/share/canop-studio/venv otherwise.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+local_dir="$(dirname "$(dirname "$here")")/.local/canop-studio"
+if [[ -n "${CANOP_STUDIO_VENV:-}" ]]; then
+  venv="$CANOP_STUDIO_VENV"
+elif [[ -d "$local_dir" ]]; then
+  venv="$local_dir/venv"
+elif [[ -n "${WORKDIR:-}" && -d "${WORKDIR}" ]]; then
+  venv="$WORKDIR/.canop-studio/venv"
+else
+  venv="$HOME/.local/share/canop-studio/venv"
+fi
+export PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
+
+find_python() {
+  for py in python3.13 python3.12 python3.11 python3.10 python3; do
+    if command -v "$py" >/dev/null 2>&1 &&
+       "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+      command -v "$py"
+      return 0
+    fi
+  done
+  return 1
+}
+
+setup() {
+  if [[ ! -x "$venv/bin/python" ]]; then
+    py="$(find_python)" || { echo "canop-studio: Python >= 3.10 not found" >&2; exit 1; }
+    echo "canop-studio: creating $venv with $py"
+    mkdir -p "$(dirname "$venv")"
+    "$py" -m venv "$venv"
+    "$venv/bin/python" -m pip install --quiet --upgrade pip
+  fi
+  echo "canop-studio: installing the Python packages in $venv"
+  "$venv/bin/python" -m pip install --quiet -r "$here/requirements.txt"
+  echo "canop-studio: environment ready"
+}
+
+if [[ "${1:-}" == "--mcp-bridge" ]]; then
+  # started by Claude Code (.mcp.json): stdout is the MCP channel, no setup here
+  # find_spec, not import: importing mcp takes tens of seconds on a slow shared file system, and
+  # Claude Code gives the server 30 s to answer
+  if ! "$venv/bin/python" -c "import importlib.util as u, sys; sys.exit(not (u.find_spec('mcp') and u.find_spec('numpy')))" 2>/dev/null; then
+    echo "canop-studio: environment missing, run tools/trame/canop-studio --setup once" >&2
+    exit 1
+  fi
+  exec "$venv/bin/python" "$here/canop_mcp_bridge.py"
+fi
+
+if [[ "${1:-}" == "--open" || "${1:-}" == "--stop" || "${1:-}" == "--status" ]]; then
+  # used by the VS Code extension (tools/vscode): one JSON object on stdout;
+  # standard library only, so any python3 does and it answers at once
+  if [[ ! -x "$venv/bin/python" ]]; then
+    echo '{"ok": false, "error": "environment missing: run tools/trame/canop-studio once in a terminal"}'
+    exit 1
+  fi
+  exec "$venv/bin/python" -I "$here/canop_launch.py" "$1"
+fi
+
+if [[ "${1:-}" == "--build-vsix" ]]; then
+  # build the VS Code extension; prints the path of the .vsix
+  vsix="$(dirname "$venv")/canop-studio.vsix"
+  python3 "$here/../vscode/build_vsix.py" "$vsix" "$here/canop-studio" >/dev/null
+  echo "$vsix"
+  exit 0
+fi
+
+if [[ "${1:-}" == "--install-vscode" ]]; then
+  # build the VS Code extension and install it in code-server or VS Code
+  vsix="$(dirname "$venv")/canop-studio.vsix"
+  python3 "$here/../vscode/build_vsix.py" "$vsix" "$here/canop-studio"
+  for cli in code-server code; do
+    if command -v "$cli" >/dev/null 2>&1; then
+      "$cli" --install-extension "$vsix" --force
+      echo "canop-studio: extension installed with $cli; reload the window (Ctrl+Shift+P > Developer: Reload Window)"
+      exit 0
+    fi
+  done
+  echo "canop-studio: neither code-server nor code found; install $vsix from VS Code (Extensions > ... > Install from VSIX)"
+  exit 0
+fi
+
+if [[ "${1:-}" == "--setup" ]]; then
+  rm -rf "$venv"
+  setup
+  exit 0
+fi
+
+if [[ ! -x "$venv/bin/python" ]] ||
+   ! "$venv/bin/python" -c "import trame, trame_vtk, trame_vuetify, vtkmodules, mcp, uvicorn, matplotlib" 2>/dev/null; then
+  setup
+fi
+
+exec "$venv/bin/python" "$here/canop_app.py" "$@"

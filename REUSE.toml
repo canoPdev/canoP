@@ -37,8 +37,16 @@ SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
 
 [[annotations]]
 path = [
-    "src/godunov_hydro/app/sedov_blast/sedov_fortran/**"
+    "test/regression/references/*.h5"
 ]
 precedence = "override"
-SPDX-FileCopyrightText = "F.X. Timmes"
-SPDX-License-Identifier = "Unlicense"
+SPDX-FileCopyrightText = "canoP authors"
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+[[annotations]]
+path = [
+    ".mcp.json", "tools/vscode/package.json"
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "canoP authors"
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

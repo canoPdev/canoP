@@ -2,13 +2,6 @@
 # Declare optional features
 #
 
-#
-# numerics options
-#
-option(CANOP_ENABLE_SOLVER_GODUNOV_HYDRO
-       "build canoP with Godunov hydro solver using MUSCL-Hancock" ON)
-option(CANOP_ENABLE_SOLVER_GODUNOV_FIVE_EQ "build canoP with Godunov bifluid (5-equations) solver"
-       ON)
 
 #
 # documentation related options
@@ -23,4 +16,13 @@ if(NOT CANOP_DOC)
   set_property(CACHE CANOP_DOC PROPERTY STRINGS "doxygen" "mkdocs")
 endif()
 
-# option(CANOP_ENABLE_UNIT_TESTING "Enable unit testing" OFF)
+#
+# tests: unit tests (googletest, downloaded) and regression tests (python3 with numpy and h5py)
+#
+option(CANOP_ENABLE_TESTING "Build the unit tests and declare the regression tests (ctest)" OFF)
+
+#
+# parallel policy of the cell kernels: one team per block instead of a flat range over the cells
+# (see src/scheme/KernelUtils.h, to be benchmarked on GPU)
+#
+option(CANOP_BLOCK_TEAM_POLICY "Kernels over the cells with one Kokkos team per block" OFF)

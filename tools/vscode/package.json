@@ -1,0 +1,46 @@
+{
+  "name": "canop-studio",
+  "displayName": "canoP studio",
+  "description": "Start canoP studio on the node and open it in the Simple Browser.",
+  "version": "0.1.1",
+  "publisher": "canop",
+  "license": "Apache-2.0 WITH LLVM-exception",
+  "engines": { "vscode": "^1.74.0" },
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "canopStudio", "title": "canoP studio", "icon": "media/canop.svg" }
+      ]
+    },
+    "views": {
+      "canopStudio": [
+        { "id": "canopStudio.panel", "name": "canoP studio" }
+      ]
+    },
+    "commands": [
+      { "command": "canopStudio.open", "title": "Ouvrir canoP studio", "category": "canoP", "icon": "$(play)" },
+      { "command": "canopStudio.stop", "title": "Arrêter canoP studio", "category": "canoP", "icon": "$(debug-stop)" },
+      { "command": "canopStudio.log", "title": "Journal de canoP studio", "category": "canoP", "icon": "$(output)" },
+      { "command": "canopStudio.refresh", "title": "Rafraîchir", "category": "canoP", "icon": "$(refresh)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "canopStudio.open", "when": "view == canopStudio.panel", "group": "navigation@1" },
+        { "command": "canopStudio.stop", "when": "view == canopStudio.panel", "group": "navigation@2" },
+        { "command": "canopStudio.refresh", "when": "view == canopStudio.panel", "group": "navigation@3" }
+      ]
+    },
+    "configuration": {
+      "title": "canoP studio",
+      "properties": {
+        "canopStudio.script": {
+          "type": "string",
+          "default": "",
+          "description": "Path of tools/trame/canop-studio. Empty: looked for in the workspace folders, then the path given at installation."
+        }
+      }
+    }
+  }
+}

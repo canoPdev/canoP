@@ -17,10 +17,47 @@ library for adaptive mesh refinement (with [p4est](https://github.com/cburstedde
 * a monofluid model: for a single phase,
 * a bifluid5eq model: for two phases with the so-called 5 equations homogeneous
   equilibrium model (see [Padioleau 2021](https://theses.hal.science/tel-03130146)),
-<!--
 * a bifluid7eq model: for two phases with the so-called 7 equations
   Baer-Nunziato model (see [Chen 2019](https://www.theses.fr/2019AIXM0380)).
--->
+
+The three models share one finite volume solver (``src/``) with the
+schemes of canoP-legacy (canoP corrects a few inconsistencies of canoP-legacy, see
+``test/regression/README.md``):
+
+* hyperbolic fluxes: HLL (monofluid, bifluid7eq), HLLC and all-regime with
+  optional low Mach correction (monofluid, bifluid5eq); as in canoP-legacy each
+  face has a left and a right flux, which differ by the non-conservative
+  products (volume fraction of bifluid5eq, interface terms of bifluid7eq),
+* MUSCL reconstruction (``space_order = 2``) with the scalar limiters minmod,
+  maxmod, mc, smart, superbee, sweby, charm and osher,
+* time integration: forward Euler (``time_order = 1``) or Runge-Kutta of order 2
+  (SSP, Heun, ``time_order = 2``); canoP-legacy used the MUSCL-Hancock predictor
+  for ``time_order = 2``. The rate sources (gravity) are in each stage, the
+  instantaneous relaxations (bifluid7eq) are applied after the time step.
+  Forward Euler with the MUSCL reconstruction is anti-diffusive (the limiter only
+  holds it): ``space_order = 2`` goes with ``time_order = 2``,
+* viscosity and thermal conductivity fluxes, gravity source term, pressure and
+  velocity relaxations (bifluid7eq),
+* AMR driven by the relative jumps of a variable (``refine_condition``): the criteria of
+  canoP-legacy (``m_gradient``, ``any_gradient``, ...) or ``<name>_gradient`` for any variable of
+  the model (``P_gradient``, ``T_gradient``, ``ag_gradient``, ...).
+
+The code is organized as follows:
+
+* ``src/models``: the models (one class each, see ``Monofluid.h`` for the interface), with the
+  registry of their variables (``Variables.h``: names, vectors, output fields, refinement
+  criteria, compile time checks of the interface);
+* ``src/scheme``: the finite volume kernels (one file each: slopes, fluxes, fluxes of the domain
+  faces, update, Runge-Kutta, sources, time step, refinement flags);
+* ``src/init``: the initial conditions of each model (``<Model>Problems.h``, one class per
+  problem) and the boundary conditions (``BoundaryConditions.h``: ghost cells and ghost face
+  states, for every model);
+* ``src/settings``: the parameters of a run and the translation of the canoP-legacy settings;
+* ``src/physics``: the physics of a model as seen by the solver (``Physics.h``): the C++ kernels
+  above (``CppPhysics.h``);
+* ``src/SolverFiniteVolume*``: the solver, compiled once per model and dimension: mesh, ghost
+  cells of the blocks (AMR, MPI), slopes, update of the cells, time integration; the kernels that
+  know the model go through ``src/physics``.
 
 Dependencies
 ============
@@ -72,6 +109,7 @@ Configure the project:
 
 ```bash
 cmake -B _build/ -S . \
+  -DCMAKE_CXX_COMPILER=$PWD/external/kalypsso-core/external/kokkos/bin/nvcc_wrapper \
   -DCANOP_KALYPSSO_CORE_BUILD=ON \
   -DKALYPSSO_CORE_KOKKOS_BUILD=ON \
   -DKALYPSSO_CORE_KOKKOS_BACKEND=Cuda \
@@ -80,20 +118,63 @@ cmake -B _build/ -S . \
   -DKokkos_ARCH_AMPERE80=ON
 ```
 
+With Cuda, Kokkos needs its ``nvcc_wrapper`` as the C++ compiler (nvcc for the device code, the
+``g++`` of the environment for the rest). kalypsso-core builds Kokkos as a static library with
+relocatable device code (its device functions are compiled in its own files). On Ruche, CUDA 13
+accepts gcc 15 and compiles for the A100 (``Kokkos_ARCH_AMPERE80``, partition ``gpua100``), not for
+the V100 of the partitions ``gpu`` and ``gpu_test``.
+
 Build:
 
 ```bash
 cmake --build _build/ --parallel 4
 ```
 
-This will produce an executable in ``_build/src/model-to-use/app/canoP``
+This will produce two executables, ``_build/src/canoP_2d`` and
+``_build/src/canoP_3d``.
+
+Options:
+
+* ``-DCANOP_ENABLE_TESTING=ON``: unit tests (googletest is downloaded) and regression tests, see
+  Tests below;
+* ``-DCANOP_BLOCK_TEAM_POLICY=ON``: the kernels over the cells use one Kokkos team per block
+  instead of a flat range over all the cells (same results; about 5% faster with OpenMP, to be
+  benchmarked on GPU).
 
 Running
 =======
 
 To run the program, you need to write a configuration file with
-the desired options. A couple of commented examples are available in ``_build/src/model-to-use/app``.
+the desired options. Commented examples for every model are available in ``settings/``.
+They use the sections and names of canoP-legacy (``simulation``, ``amr``, ``io``,
+``callback``, ``param`` and one section per initial condition); the model is chosen
+with ``simulation.model``.
+
+canoP refines blocks of ``amr.bx`` cells per direction (default 4):
+``amr.min_refine`` and ``amr.max_refine`` are cell levels, as in canoP-legacy, and must
+be larger than log2(bx).
 
 To run it, go:
 
-    $ srun -ntasks 4 ./canoP test-to-use.ini
+    $ srun --ntasks 4 ./canoP_2d settings/settings_monofluid_blast.ini
+
+The options available for each model are listed by ``./canoP_2d --list``. At the beginning of a
+run canoP prints every parameter it reads, with its value (``; default`` when it is not in the
+input file), warns about the parameters of the input file that it does not use (typos, options of
+canoP-legacy that canoP does not have) and writes the parameters in each output file (HDF5
+attribute ``canop/settings``).
+
+Tests
+=====
+
+With ``-DCANOP_ENABLE_TESTING=ON``:
+
+    $ cd _build && ctest -L unit          # unit tests of the models, limiters and settings
+    $ cd _build && ctest -L regression    # short runs compared with reference outputs
+    $ cd _build && ctest -L physics       # physical properties (symmetry, conservation)
+
+The regression tests (``test/regression``, they need python3 with numpy and h5py) compare
+short runs, cell by cell, with stored outputs of canoP-legacy (uniform meshes) or of canoP itself
+(AMR, options canoP-legacy does not have): every flux, limiter, space and time order, boundary
+condition, source term and diffusion flux of each model, two-phase states, 2D and 3D. See
+``test/regression/README.md`` to add a case or produce the references again.

@@ -50,3 +50,9 @@ path = [
 precedence = "aggregate"
 SPDX-FileCopyrightText = "canoP authors"
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+[[annotations]]
+path = ["cmake/patches/kalypsso-core-*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "kalypsso-core authors"
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

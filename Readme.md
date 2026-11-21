@@ -143,13 +143,36 @@ cmake --build _build/ --parallel 4
 This will produce two executables, ``_build/src/canoP_2d`` and
 ``_build/src/canoP_3d``.
 
+On GPUs (Cuda), the shared Kokkos and pykokkos-base are built with Cuda (and OpenMP, Serial for
+the host), with the ``nvcc_wrapper`` of Kokkos as the C++ compiler:
+
+    $ cmake -S external/kalypsso-core/external/kokkos -B build-kokkos -DBUILD_SHARED_LIBS=ON \
+        -DCMAKE_CXX_COMPILER=$PWD/external/kalypsso-core/external/kokkos/bin/nvcc_wrapper \
+        -DKokkos_ENABLE_CUDA=ON -DKokkos_ENABLE_CUDA_CONSTEXPR=ON -DKokkos_ARCH_AMPERE80=ON \
+        -DKokkos_ENABLE_OPENMP=ON -DKokkos_ENABLE_SERIAL=ON -DCMAKE_INSTALL_PREFIX=<kokkos>
+    $ cmake --build build-kokkos --target install
+    $ cd pykokkos/base && PYKOKKOS_BASE_SETUP_ARGS="-DCMAKE_CXX_COMPILER=<kokkos>/bin/nvcc_wrapper \
+        -DENABLE_INTERNAL_KOKKOS=OFF -DKokkos_ROOT=<kokkos> -DENABLE_LAYOUTS=ON \
+        -DENABLE_MEMORY_TRAITS=OFF -DENABLE_VIEW_RANKS=3 -DENABLE_CUDA=ON -DENABLE_OPENMP=ON \
+        -DENABLE_SERIAL=ON -DENABLE_THREADS=OFF" python -m pip install .
+
+and canoP is configured as above with ``-DCMAKE_CXX_COMPILER=<kokkos>/bin/nvcc_wrapper`` and
+``-DKALYPSSO_CORE_KOKKOS_BACKEND=Cuda``. Kokkos refuses Cuda relocatable device code with a shared
+library: the configuration applies ``cmake/patches/kalypsso-core-cuda-device-code-in-headers.patch``
+to ``external/kalypsso-core`` (its device functions in its headers), until kalypsso-core has it.
+Importing pykokkos initializes Kokkos, which needs a GPU: the kernels of the physics are compiled at
+the first run on a GPU node (with nvcc, about 20 to 45 s each), not on a login node. On Ruche: the
+module ``cuda/13.0.2/none-none`` (it accepts gcc 15) and the A100 of the partition ``gpua100`` (CUDA
+13 does not compile for the V100 of ``gpu`` and ``gpu_test``).
+
 canoP embeds the Python interpreter, gives its arrays to the kernels of
 ``physics`` without copy, and pykokkos runs them with the Kokkos runtime of canoP.
 pykokkos compiles a kernel at its first use and keeps it in ``<build>/pykokkos_cache`` (or
 ``$CANOP_PYKOKKOS_CACHE``): about 10 s per kernel, a line ``pykokkos: <model>/<kernel> compiled`` in
 the log, and about 1 min more the first time for a compiler and Kokkos (``physics/jit.py``: CMake
 configured once, a precompiled header, the compiler called directly). The arrays
-are given to Python as numpy arrays: host memory only for now (OpenMP, no GPU). The random
+are given to Python as numpy arrays on the memory of canoP (device memory on a GPU, never read in
+Python) and to the kernels as views of that memory space (``canop_cpp.memory_space()``). The random
 perturbation of the Rayleigh-Taylor problem (``rayleigh_taylor.randomEnabled``) is not available.
 
 Options:

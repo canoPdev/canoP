@@ -24,11 +24,6 @@ namespace canop
 
 using kalypsso::real_t;
 
-//! maximum number of variables of a model (conservative or primitive): size of the local states of
-//! the kernels of the solver (the number of variables of the model is known at run time)
-constexpr int MAX_VARIABLES = 32;
-using State = Kokkos::Array<real_t, MAX_VARIABLES>;
-
 // directions (kalypsso component indices)
 using kalypsso::IX;
 using kalypsso::IY;

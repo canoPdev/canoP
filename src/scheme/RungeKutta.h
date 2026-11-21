@@ -38,11 +38,11 @@ struct RungeKutta2Functor
   KOKKOS_INLINE_FUNCTION void
   operator()(int32_t iOct, ICoord<dim> const & c) const
   {
-    const State un = load<dim>(Un, c, iOct, nvar);
-    State       u = load<dim>(U2, c, iOct, nvar);
     for (int ivar = 0; ivar < nvar; ++ivar)
-      u[ivar] = 0.5 * (un[ivar] + u[ivar]);
-    store<dim>(U2, c, iOct, u, nvar);
+    {
+      real_t & u = at<dim>(U2, c, ivar, iOct);
+      u = 0.5 * (at<dim>(Un, c, ivar, iOct) + u);
+    }
   }
 };
 

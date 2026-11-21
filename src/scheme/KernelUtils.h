@@ -62,25 +62,6 @@ shifted(ICoord<dim> c, int dir, int s)
   return c;
 }
 
-//! the nvar variables of cell c of octant iOct
-template <size_t dim, typename A>
-KOKKOS_INLINE_FUNCTION State
-load(A const & a, ICoord<dim> const & c, int32_t iOct, int nvar)
-{
-  State s;
-  for (int ivar = 0; ivar < nvar; ++ivar)
-    s[ivar] = at<dim>(a, c, ivar, iOct);
-  return s;
-}
-
-template <size_t dim, typename A>
-KOKKOS_INLINE_FUNCTION void
-store(A const & a, ICoord<dim> const & c, int32_t iOct, State const & s, int nvar)
-{
-  for (int ivar = 0; ivar < nvar; ++ivar)
-    at<dim>(a, c, ivar, iOct) = s[ivar];
-}
-
 template <size_t dim, typename device_t>
 struct KernelTypes
 {

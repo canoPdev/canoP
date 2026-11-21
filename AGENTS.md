@@ -61,6 +61,11 @@ The physics is written in Python with pykokkos, one directory per model in `phys
 a file of the physics recompiles the kernels of that model at its next run (about 10 s per kernel,
 `physics/jit.py`; about 1 min more the first time for a compiler and Kokkos).
 
+canoP runs on the host (Kokkos backend OpenMP) or on a GPU (Cuda), with the shared Kokkos of the
+pykokkos environment: the Cuda one is given by the GPU environment of the settings (user only). On a
+GPU the kernels of the physics are compiled by the first run on a GPU node (20 to 45 s each), not on
+a login node.
+
 ## Developing canoP studio itself
 
 Changing the code of the studio (`tools/canop_core.py`, `tools/trame/`) is development, not use. Do it

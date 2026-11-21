@@ -1010,11 +1010,12 @@ def settings_panel():
                                  items=("kokkos_arch_host_items",), density="compact", hide_details=True,
                                  classes="mb-2", v_if="kokkos_arch_host_items.length > 1")
                 html.Div("Kokkos : la bibliothèque partagée de pykokkos (Kokkos_ROOT de l'environnement), "
-                         "architecture fixée à son installation ; la physique Python tourne sur l'hôte (pas de GPU).",
-                         classes="text-caption mb-2")
+                         "architecture fixée à son installation ; Cuda : l'environnement pykokkos construit avec "
+                         "Cuda, dans l'environnement GPU.", classes="text-caption mb-2")
                 v3.VAutocomplete(label="Architecture GPU (Kokkos_ARCH)", v_model=("s_kokkos_arch_gpu",),
                                  items=("kokkos_arch_gpu_items[s_kokkos_backend] || []",), density="compact",
-                                 hide_details=True, classes="mb-2", v_if="kokkos_is_gpu")
+                                 hide_details=True, classes="mb-2",
+                                 v_if="kokkos_is_gpu && (kokkos_arch_gpu_items[s_kokkos_backend] || []).length > 1")
                 v3.VTextarea(label="Environnement GPU (ajouté pour ce backend, ex. module load cuda/…)",
                              v_model=("s_gpu_env_setup",), rows=2, auto_grow=True, density="compact",
                              hide_details=True, classes="mb-2 mono", v_if="kokkos_is_gpu")

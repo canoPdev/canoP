@@ -50,9 +50,20 @@ canoP embeds the Python of pykokkos and shares its Kokkos, a shared library
   a `-DPython3_EXECUTABLE`. The runs need the compiler and cmake as well:
   pykokkos compiles the kernels of the physics at their first use.
 - **CMake options**: the studio always adds `-DKALYPSSO_CORE_KOKKOS_BUILD=OFF`
-  (canoP never uses the Kokkos built by kalypsso-core). The backend is OpenMP,
-  without Kokkos architecture (that of the Kokkos install): the physics
-  written with pykokkos runs on the host, the GPU settings are not offered.
+  (canoP never uses the Kokkos built by kalypsso-core). The backend is OpenMP
+  or Cuda, without Kokkos architecture (that of the Kokkos install); each
+  backend has its own build directory (`<build>_cuda`).
+- **GPU (Cuda)**: the GPU environment (user only, added after the
+  environment for the Cuda backend) gives the pykokkos environment built
+  with Cuda: its `python3` first in the `PATH`, its Kokkos in `Kokkos_ROOT`,
+  and the CUDA module (`module load cuda/13.0.2/none-none` on Ruche: A100 of
+  `gpua100`, not the V100 of `gpu` and `gpu_test`). The build gives cmake the
+  `nvcc_wrapper` of that Kokkos as the C++ compiler, and canoP applies its
+  kalypsso-core patch (`cmake/patches/`). The kernels of the physics are
+  compiled by the first run on a GPU node (nvcc, 20 to 45 s each): importing
+  pykokkos initializes Kokkos, which needs a GPU. The Slurm lines give the
+  GPU partition; the GPUs are requested by `--gpus-per-task` or
+  `--gres=gpu:G` (setting).
 - **Dimension**: one executable per dimension, `<build>/src/canoP_2d` and
   `canoP_3d`; the build makes the one of the settings. The model of the
   physics (`physics/<model>/`) is chosen in the ini, `simulation.model`.

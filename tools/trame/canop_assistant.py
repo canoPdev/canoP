@@ -69,8 +69,10 @@ name files of physics/<model>/<category>/; get_parameters gives their valid valu
 the parameters the physics reads (with their defaults). The first run of a model after a change of
 its physics files compiles its kernels with pykokkos (about 10 s per kernel, a line 'pykokkos: ...
 compiled' each in the log, about 1 min more the first time for a compiler and Kokkos; kept in
-<build>/pykokkos_cache): do not take it for a hang. The physics runs on the host (OpenMP), not
-on GPUs. Through the tools you can read and edit the ini parameter file shown in the
+<build>/pykokkos_cache): do not take it for a hang. canoP runs on the host (kokkos_backend
+OpenMP) or on a GPU (Cuda: the pykokkos environment built with Cuda, set by the user in the GPU
+environment; its kernels are compiled by the first run on a GPU node, 20 to 45 s each, not on a
+login node). Through the tools you can read and edit the ini parameter file shown in the
 editor, build the code, run it, read the logs, and look at the results shown in the view
 (fields, time steps, 3D slices, images, statistics, line profiles).
 
@@ -816,8 +818,10 @@ TOOLS = [
      _obj({"path": {"type": "string"}}), t_save_ini),
     ("update_settings",
      "Change build/run settings: dim (2 or 3: executable canoP_2d or canoP_3d), build_dir, run_dir, launcher "
-     "(direct, mpirun, srun, sbatch), nprocs, omp_threads, build_jobs. kokkos_backend is OpenMP only (the "
-     "shared Kokkos of pykokkos, the physics runs on the host), without kokkos_arch_*. Shell fields (modules, "
+     "(direct, mpirun, srun, sbatch), nprocs, omp_threads, build_jobs, kokkos_backend (OpenMP or Cuda: the "
+     "shared Kokkos of the pykokkos environment, Cuda in the GPU environment; each backend has its own build "
+     "directory: build it before running), gpus_per_task; no kokkos_arch_* (that of the Kokkos install). "
+     "Shell fields (modules, "
      "Python environment of pykokkos, cmake options, slurm lines) and the campaign limits are user-only.",
      _obj({k: {"type": v} for k, v in AGENT_SETTINGS.items()}), t_update_settings),
     ("build", "Start building the solver of the current dimension, canoP_2d or canoP_3d (configures first if "

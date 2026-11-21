@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "canop-studio": {
+      "command": "tools/trame/canop-studio",
+      "args": ["--mcp-bridge"]
+    }
+  }
+}

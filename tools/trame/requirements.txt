@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# tested with trame 4.0.0, trame-vuetify 3.3.0, trame-vtk 2.11.17, vtk 9.7.2,
+# mcp 2.3.0, uvicorn 0.54.0, matplotlib 3.11.2
+trame>=3.6,<5
+trame-vuetify>=2.7,<4
+trame-vtk>=2.8,<3
+vtk>=9.3,<10
+numpy
+# MCP server
+mcp>=2.3,<3
+uvicorn>=0.30
+matplotlib>=3.8
+# campaigns (Campagne tab)
+signac>=2.2,<3
+signac-flow>=0.27,<1

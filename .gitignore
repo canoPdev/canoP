@@ -32,7 +32,9 @@
 *.app
 
 build
-_build
+# build directories, one per Kokkos variant of canoP studio (_build_cuda_ampere80, ...)
+_build*
+_campaigns
 
 # ignore directory manage by cmake FetchContent
 external/googletest
@@ -42,3 +44,9 @@ external/googletest
 
 # ignore emacs backup files
 *~
+
+# Python bytecode
+__pycache__/
+
+# code-server and canoP studio installed in the clone (tools/install-code-server.sh)
+/.local/

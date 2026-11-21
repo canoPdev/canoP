@@ -1,0 +1,226 @@
+# SPDX-FileCopyrightText: 2026 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""MCP server on stdio that connects Claude Code to canoP studio.
+
+Claude Code starts it from the .mcp.json file at the root of the canoP
+repository (tools/trame/canop-studio --mcp-bridge). It finds the studio
+running on this node from the file the studio writes at start
+(~/.config/canop-studio/studio-<host>.json: ports, addresses) and forwards
+every tool call to the MCP server of the studio, so the browser shows each
+change live. Two tools of its own start and stop the studio, so that
+nothing has to be registered again when the studio moves to another port,
+and the tools are listed even when the studio is not running yet.
+
+The stdio side (JSON-RPC lines: initialize, tools/list, tools/call, ping) is
+written with the standard library: Claude Code gives a server 30 s to answer
+initialize, and importing the mcp package takes longer than that on a slow
+shared file system (thousands of files). The mcp client, needed only to
+forward the calls to the studio, is imported in the background from the
+start.
+"""
+
+import asyncio
+import json
+import os
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import canop_assistant as studio  # noqa: E402  (tool list only: no trame import)
+
+from canop_launch import (CONFIG_DIR, HOST, StudioError, _studio_process, endpoint, ensure_studio,  # noqa: E402
+                          terminate_studio)
+
+CALL_TIMEOUT = 2000  # seconds; wait_for_job may wait up to 1800
+PROTOCOL_VERSION = "2025-06-18"  # answered when the client asks for none
+
+
+def _addresses(info):
+    lines = []
+    if info.get("url_code_server"):
+        lines.append("via code-server (à ouvrir dans VS Code : Ctrl+Shift+P > Simple Browser: Show) : "
+                     + info["url_code_server"])
+    lines.append("en direct (tunnel ssh -L %d:localhost:%d %s) : %s"
+                 % (info["port"], info["port"], HOST, info["url_direct"]))
+    return lines
+
+
+def _text(data, is_error=False):
+    """Result of tools/call with one text content."""
+    if not isinstance(data, str):
+        data = json.dumps(data, ensure_ascii=False, indent=1)
+    return {"content": [{"type": "text", "text": data}], "isError": bool(is_error)}
+
+
+def open_studio(args):
+    try:
+        info, started = ensure_studio()
+    except StudioError as err:
+        return _text(str(err), True)
+    return _text({
+        "status": "started" if started else "already running",
+        "host": HOST,
+        "pid": info["pid"],
+        "open_in_browser": _addresses(info),
+        "log": info.get("log"),
+    })
+
+
+def stop_studio(args):
+    pid = terminate_studio()
+    if pid is None:
+        return _text("canoP studio ne tourne pas sur %s." % HOST)
+    return _text("canoP studio (pid %d) arrêté. Les builds et runs déjà lancés continuent." % pid)
+
+
+LOCAL_TOOLS = [
+    ("open_studio",
+     "Start canoP studio on this node if it is not running, and return the addresses where the user sees it "
+     "(give them the code-server one: they open it in VS Code with 'Simple Browser: Show'). Call it first when "
+     "another tool reports that the studio is not running.",
+     studio._obj(), open_studio),
+    ("stop_studio", "Stop canoP studio on this node (builds and runs already started keep going).",
+     studio._obj(), stop_studio),
+]
+_LOCAL = {name: fn for name, _, _, fn in LOCAL_TOOLS}
+
+
+# --------------------------------------------------------------------------
+# forward to the studio (mcp client, imported in the background)
+# --------------------------------------------------------------------------
+
+_client = {"modules": None, "error": None}
+_client_ready = threading.Event()
+
+
+def _import_client():
+    try:
+        import httpx2
+        from mcp.client import Client
+        from mcp.client.streamable_http import streamable_http_client
+        _client["modules"] = (httpx2, Client, streamable_http_client)
+    except Exception as err:  # noqa: BLE001 (reported by the first forwarded call)
+        _client["error"] = err
+    finally:
+        _client_ready.set()
+
+
+def _content(item):
+    if hasattr(item, "model_dump"):
+        return item.model_dump(by_alias=True, exclude_none=True, mode="json")
+    return item
+
+
+async def forward(name, arguments):
+    info = endpoint()
+    deadline = time.time() + 90
+    while info is None and _studio_process() is not None and time.time() < deadline:
+        await asyncio.sleep(1)  # restarting in place (update button): wait for it
+        info = endpoint()
+    if info is None:
+        return _text("canoP studio ne tourne pas sur %s : appelle d'abord open_studio." % HOST, True)
+    await asyncio.to_thread(_client_ready.wait)
+    if _client["error"] is not None:
+        return _text("mcp client unavailable in the studio environment: %s" % _client["error"], True)
+    httpx2, Client, streamable_http_client = _client["modules"]
+
+    with open(os.path.join(CONFIG_DIR, "mcp_token")) as fd:
+        token = fd.read().strip()
+    http = httpx2.AsyncClient(headers={"Authorization": "Bearer " + token},
+                              timeout=httpx2.Timeout(30, read=CALL_TIMEOUT))
+    async with http:
+        transport = streamable_http_client("http://127.0.0.1:%d/mcp" % info["mcp_port"], http_client=http)
+        async with Client(transport, cache=None) as client:
+            result = await client.call_tool(name, arguments, read_timeout_seconds=CALL_TIMEOUT)
+    return {"content": [_content(c) for c in result.content], "isError": bool(result.is_error)}
+
+
+# --------------------------------------------------------------------------
+# stdio: one JSON-RPC message per line
+# --------------------------------------------------------------------------
+
+_write_lock = threading.Lock()
+
+
+def _send(message):
+    with _write_lock:
+        sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def _reply(msg_id, result=None, error=None):
+    message = {"jsonrpc": "2.0", "id": msg_id}
+    if error is not None:
+        message["error"] = error
+    else:
+        message["result"] = result
+    _send(message)
+
+
+def _tools():
+    tools = [(n, d, s) for n, d, s, _ in LOCAL_TOOLS] + [(n, d, s) for n, d, s, _ in studio.TOOLS]
+    return [{"name": n, "description": d, "inputSchema": s} for n, d, s in tools]
+
+
+def _instructions():
+    return studio.SYSTEM_PROMPT + (
+        "\n\nThe studio is a separate web application. If a tool says it is not running, call open_studio and "
+        "give the user the code-server address, to open in VS Code with 'Simple Browser: Show'.")
+
+
+def _call_tool(msg_id, params):
+    name = params.get("name")
+    args = params.get("arguments") or {}
+    try:
+        if name in _LOCAL:
+            result = _LOCAL[name](args)
+        else:
+            result = asyncio.run(forward(name, args))
+    except Exception as err:  # noqa: BLE001 (reported to the model, the bridge stays up)
+        result = _text("%s: %s" % (type(err).__name__, err), True)
+    _reply(msg_id, result)
+
+
+def handle(message):
+    method, msg_id = message.get("method"), message.get("id")
+    params = message.get("params") or {}
+    if msg_id is None:  # notifications (initialized, cancelled, ...): nothing to answer
+        return
+    if method == "initialize":
+        _reply(msg_id, {"protocolVersion": params.get("protocolVersion") or PROTOCOL_VERSION,
+                        "capabilities": {"tools": {"listChanged": False}},
+                        "serverInfo": {"name": "canop-studio", "version": ""},
+                        "instructions": _instructions()})
+    elif method == "ping":
+        _reply(msg_id, {})
+    elif method == "tools/list":
+        _reply(msg_id, {"tools": _tools()})
+    elif method == "tools/call":
+        # calls may last (wait_for_job): one thread each, the bridge keeps answering
+        threading.Thread(target=_call_tool, args=(msg_id, params), daemon=True).start()
+    else:
+        _reply(msg_id, error={"code": -32601, "message": "method not found: %s" % method})
+
+
+def main():
+    threading.Thread(target=_import_client, daemon=True).start()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            _send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+            continue
+        for m in message if isinstance(message, list) else [message]:
+            if isinstance(m, dict):
+                handle(m)
+
+
+if __name__ == "__main__":
+    main()

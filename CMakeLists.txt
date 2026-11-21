@@ -79,12 +79,11 @@ include(cmake/build_or_find_kalypsso_core.cmake)
 # build canoP
 add_subdirectory(src)
 
-# include(CTest)
-
-# add_subdirectory(test)
-
-# add target canop-test if(CANOP_ENABLE_UNIT_TESTING) add_subdirectory(unit_test)
-# endif(CANOP_ENABLE_UNIT_TESTING)
+# tests (ctest -L unit, ctest -L regression)
+if(CANOP_ENABLE_TESTING)
+  enable_testing()
+  add_subdirectory(test)
+endif()
 
 # add target canop-doc
 if(CANOP_BUILD_DOC)

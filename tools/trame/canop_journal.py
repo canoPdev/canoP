@@ -1,0 +1,403 @@
+# SPDX-FileCopyrightText: 2026 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Journal tab of canoP studio: the whole log of a run (or of the build),
+kept up to date while it is written, with a search.
+
+Build logs: <build>/canoP_build.log is rewritten by each build and removed
+with the build directory, so each finished build is copied to
+<config>/build_logs/<date>_<model>_<result>.log (the last MAX_BUILD_LOGS are
+kept); the Compilation view chooses between the current one and those.
+
+The whole file is sent once to the page (when the tab is shown, when the log
+shown changes, after a reload of the interface), then only what is appended,
+through a small JavaScript call: the log is never resent as a whole while the
+run goes on. The search runs on the server and gives the matching lines, with
+their context on click.
+
+This file is reloaded by the running studio as soon as it is saved
+(interface rebuilt through the open connection).
+"""
+
+import asyncio
+import os
+import re
+import shutil
+import time
+
+app = None  # the canop_app module, set by bind()
+
+DEFAULTS = {"jr_source": "run", "jr_path": "", "jr_title": "", "jr_size": "", "jr_follow": True,
+            "jr_search": "", "jr_regex": False, "jr_matches": [], "jr_nmatch": 0, "jr_context": None,
+            "jr_error": "", "jr_run_path": "", "jr_run_title": "", "jr_build_logs": []}
+MAX_BUILD_LOGS = 100
+MAX_MATCHES = 2000
+CONTEXT = 25
+
+_sent = {"path": None, "offset": 0, "full": True, "mounted": False}
+_js = {"eval": None}
+
+
+def bind(application):
+    global app
+    app = application
+    for key, value in DEFAULTS.items():
+        if key not in app.state:
+            app.state[key] = value
+    app.ctrl.journal_show = show
+    app.ctrl.journal_set_run = set_run_log
+    app.ctrl.journal_context = context
+    app.ctrl.journal_mounted = _mounted  # the log box of the page has just been created: send it all
+    # each handler once (they call the current code of this module, even after a reload)
+    done = app.__dict__.setdefault("_canop_journal_registered", set())
+    if getattr(app, "_canop_journal_handlers", False):  # registered by an earlier version
+        done.update({"search", "source", "tab", "client"})
+    handlers = {
+        "search": lambda: app.state.change("jr_search", "jr_regex")(lambda **kw: _on_search(**kw)),
+        "source": lambda: app.state.change("jr_source")(lambda **kw: _on_source(**kw)),
+        "tab": lambda: app.state.change("main_tab")(lambda **kw: _on_tab(**kw)),
+        "client": lambda: app.ctrl.add("on_client_connected")(lambda **kw: _resend()),
+        "path": lambda: app.state.change("jr_path")(lambda **kw: _on_search()),
+    }
+    for name, register in handlers.items():
+        if name not in done:
+            register()
+            done.add(name)
+    archive_current_build_log()
+    list_build_logs()
+    _resend()
+    start_watch()
+
+
+def _resend():
+    _sent["full"] = True
+
+
+def _mounted(*_):
+    _sent["mounted"] = True
+    _sent["full"] = True
+
+
+# --------------------------------------------------------------------------
+# what is shown
+# --------------------------------------------------------------------------
+
+
+def build_log():
+    return os.path.join(app.current_settings().build, app.core.BUILD_LOG)
+
+
+def archive_dir():
+    return os.path.join(app.CONFIG_DIR, "build_logs")
+
+
+def archive_build_log(result, started=None):
+    """Copy the current build log to the archive; returns its path or None."""
+    src = build_log()
+    if not os.path.isfile(src):
+        return None
+    stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(started or os.path.getmtime(src)))
+    dst = os.path.join(archive_dir(), "%s_%s_%s.log" % (stamp, app.current_settings().exe_name, result))
+    if os.path.exists(dst):
+        return dst
+    os.makedirs(archive_dir(), exist_ok=True)
+    shutil.copy2(src, dst)
+    for old in sorted(os.listdir(archive_dir()))[:-MAX_BUILD_LOGS]:
+        try:
+            os.remove(os.path.join(archive_dir(), old))
+        except OSError:
+            pass
+    return dst
+
+
+def archive_current_build_log():
+    """At start: keep the log of the last build if it is not archived yet."""
+    src = build_log()
+    if not os.path.isfile(src):
+        return
+    job = app.driver.jobs.get("build")
+    if job is not None and job.active:
+        return
+    size = os.path.getsize(src)
+    for name in os.listdir(archive_dir()) if os.path.isdir(archive_dir()) else []:
+        try:
+            if os.path.getsize(os.path.join(archive_dir(), name)) == size and \
+                    abs(os.path.getmtime(os.path.join(archive_dir(), name)) - os.path.getmtime(src)) < 1:
+                return  # already there (copy2 keeps the date)
+        except OSError:
+            pass
+    text = open(src, errors="replace").read()[-2000:]
+    result = "failed" if re.search(r"\berror\b|Error [0-9]", text) else "finished"
+    archive_build_log(result)
+
+
+def list_build_logs():
+    state = app.state
+    items = [{"title": "compilation en cours ou dernière (%s)" % app.core.BUILD_LOG, "value": build_log()}]
+    if os.path.isdir(archive_dir()):
+        for name in sorted(os.listdir(archive_dir()), reverse=True):
+            parts = name[:-4].split("_")
+            if len(parts) >= 4:
+                title = "%s %s:%s — %s — %s" % (parts[0], parts[1][:2], parts[1][2:4], "_".join(parts[2:-1]),
+                                                 {"finished": "réussie", "failed": "échouée",
+                                                  "cancelled": "annulée"}.get(parts[-1], parts[-1]))
+            else:
+                title = name
+            items.append({"title": title, "value": os.path.join(archive_dir(), name)})
+    state.jr_build_logs = items
+
+
+_build_seen = {"job": None, "state": None}
+
+
+def _watch_build():
+    """Archive the build log when a build ends."""
+    job = app.driver.jobs.get("build")
+    if job is None:
+        return
+    st = job.state
+    if _build_seen["job"] is job and _build_seen["state"] in ("running", "pending") and \
+            st not in ("running", "pending"):
+        archive_build_log(st, job.started)
+        list_build_logs()
+    _build_seen.update(job=job, state=st)
+
+
+def show(path, title=""):
+    """Show the log `path` (a run's canoP.log) in the Journal tab."""
+    set_run_log(path, title)
+    app.state.jr_source = "run"
+    app.state.main_tab = "logs"
+
+
+def set_run_log(path, title=""):
+    """The run whose log the Journal shows (the run of the editor); stays on
+    the build log if that is what is shown. path "" for no run."""
+    state = app.state
+    state.jr_run_path = path
+    state.jr_run_title = title or (os.path.dirname(path) if path else "")
+    if state.jr_source == "run" and state.jr_path != path:
+        state.jr_path, state.jr_title = path, state.jr_run_title
+        state.jr_context = None
+        _resend()
+        _on_search()
+
+
+def _on_source(jr_source, **_):
+    state = app.state
+    if jr_source == "build":
+        state.jr_run_path, state.jr_run_title = state.jr_path, state.jr_title
+        list_build_logs()
+        state.jr_path, state.jr_title = build_log(), "compilation"
+    else:
+        state.jr_path, state.jr_title = state.jr_run_path, state.jr_run_title
+    state.jr_context = None
+    _resend()
+    _on_search()
+
+
+def _on_tab(main_tab, **_):
+    # nothing to resend: once created, the log box stays in the page (hidden) and
+    # keeps receiving what is appended; it asks for everything when it is (re)created
+    pass
+
+
+# --------------------------------------------------------------------------
+# search
+# --------------------------------------------------------------------------
+
+
+def _matcher():
+    state = app.state
+    text = state.jr_search or ""
+    if not text:
+        return None
+    if state.jr_regex:
+        try:
+            rx = re.compile(text, re.IGNORECASE)
+        except re.error as err:
+            state.jr_error = "expression invalide : %s" % err
+            return None
+        return rx.search
+    low = text.lower()
+    return lambda line: low in line.lower()
+
+
+def _on_search(**_):
+    state = app.state
+    state.jr_error = ""
+    state.jr_context = None
+    match = _matcher()
+    if match is None or not state.jr_path:
+        state.jr_matches, state.jr_nmatch = [], 0
+        return
+    found, n = [], 0
+    try:
+        with open(state.jr_path, errors="replace") as fd:
+            for number, line in enumerate(fd, 1):
+                if match(line):
+                    n += 1
+                    if len(found) < MAX_MATCHES:
+                        found.append({"n": number, "text": line.rstrip("\n")})
+    except OSError as err:
+        state.jr_error = str(err)
+    state.jr_matches, state.jr_nmatch = found, n
+
+
+def context(number):
+    """Lines around line `number` of the log shown."""
+    state = app.state
+    lo, hi = max(1, int(number) - CONTEXT), int(number) + CONTEXT
+    lines = []
+    try:
+        with open(state.jr_path, errors="replace") as fd:
+            for n, line in enumerate(fd, 1):
+                if n > hi:
+                    break
+                if n >= lo:
+                    lines.append({"n": n, "text": line.rstrip("\n"), "hit": n == int(number)})
+    except OSError:
+        pass
+    state.jr_context = {"line": int(number), "lines": lines}
+
+
+# --------------------------------------------------------------------------
+# sending the log to the page
+# --------------------------------------------------------------------------
+
+
+def _human(size):
+    for unit in ("o", "ko", "Mo", "Go"):
+        if size < 1024 or unit == "Go":
+            return "%.0f %s" % (size, unit) if unit == "o" else "%.1f %s" % (size, unit)
+        size /= 1024.0
+
+
+def _push():
+    """Send to the page what it does not have yet."""
+    state, js = app.state, _js["eval"]
+    if js is None or not _sent["mounted"]:
+        return  # no log box in the page yet: everything is sent when it appears
+    path = state.jr_path or ""
+    try:
+        size = os.path.getsize(path) if path else 0
+    except OSError:
+        size = 0
+    full = _sent["full"] or path != _sent["path"] or size < _sent["offset"]
+    start = 0 if full else _sent["offset"]
+    if not full and size == start:
+        return
+    text = ""
+    if path and size > start:
+        try:
+            with open(path, "rb") as fd:
+                fd.seek(start)
+                text = fd.read(size - start).decode(errors="replace")
+        except OSError:
+            text = ""
+    if full and not text:
+        text = "(pas de journal)" if not path else "(journal vide ou introuvable : %s)" % path
+    js.exec({"reset": full, "text": text, "follow": bool(state.jr_follow)})
+    _sent.update(path=path, offset=size, full=False)
+    state.jr_size = _human(size) if size else ""
+    if not full and state.jr_search:
+        _on_search()  # new lines may match
+
+
+async def _watch(token):
+    while _token["value"] == token:
+        await asyncio.sleep(1.0)
+        try:
+            with app.state:
+                _watch_build()
+                _push()
+        except Exception:
+            pass
+
+
+_token = {"value": 0}
+
+
+def start_watch():
+    token = getattr(app, "_canop_journal_watch", 0) + 1
+    app._canop_journal_watch = token
+    _token["value"] = token
+    try:
+        asyncio.get_running_loop().create_task(_watch(token))
+    except RuntimeError:  # studio starting: no event loop yet
+        app.ctrl.add("on_server_ready")(lambda **_: asyncio.ensure_future(_watch(token)))
+
+
+# --------------------------------------------------------------------------
+# interface
+# --------------------------------------------------------------------------
+
+# template expressions only see a few globals: the page is reached with trame's utils.get('document')
+APPEND_JS = (  # a function: Vue calls it with the data sent by the server
+    # the log is split in blocks of 1000 lines with content-visibility: auto, so that the browser only lays out
+    # the blocks on screen (a whole log of several MB in one text took more than a second to show again)
+    "(ev) => { const doc = utils.get('document'); const el = doc.getElementById('canop-journal');"
+    " if (!el || !ev) return; if (ev.reset) el.textContent = ''; let text = ev.text; const N = 1000;"
+    " while (text.length) {"
+    "  let last = el.lastElementChild;"
+    "  if (!last || last.jrLines >= N) { last = doc.createElement('div'); last.jrLines = 0;"
+    "   last.style.contentVisibility = 'auto'; last.style.containIntrinsicSize = 'auto 15000px';"
+    "   el.appendChild(last); }"
+    "  let need = N - last.jrLines, pos = 0;"
+    "  while (need > 0) { const i = text.indexOf('\\n', pos); if (i < 0) break; pos = i + 1; need--; }"
+    "  const take = need > 0 ? text.length : pos; const part = text.slice(0, take);"
+    "  last.append(part); last.jrLines += (part.match(/\\n/g) || []).length; text = text.slice(take); }"
+    " if (ev.follow) { const box = el.parentElement; box.scrollTop = box.scrollHeight; } }"
+)
+
+
+def logs_tab():
+    v3, html, ctrl, client = app.v3, app.html, app.ctrl, app.client
+    _js["eval"] = client.JSEval(exec=APPEND_JS)
+    _sent["mounted"] = False  # the interface is new: its log box will ask for everything when it appears
+    with v3.VContainer(fluid=True, classes="pa-3 d-flex flex-column", style="height: 100%"):
+        with html.Div(classes="d-flex align-center ga-3 mb-2"):
+            with v3.VBtnToggle(v_model=("jr_source",), mandatory=True, density="compact", variant="outlined",
+                               divided=True):
+                v3.VBtn("Simulation", value="run", size="small")
+                v3.VBtn("Compilation", value="build", size="small")
+            v3.VSelect(v_if="jr_source === 'build'", v_model=("jr_path",), items=("jr_build_logs",),
+                       label="Compilation", density="compact", hide_details=True, style="max-width: 420px",
+                       update_modelValue="jr_context = null")
+            v3.VTextField(v_model=("jr_search",), label="Rechercher", density="compact", hide_details=True,
+                          prepend_inner_icon="mdi-magnify", clearable=True, style="max-width: 360px")
+            v3.VCheckbox(v_model=("jr_regex",), label="regex", density="compact", hide_details=True)
+            html.Span("{{ jr_nmatch }} ligne(s){{ jr_nmatch > jr_matches.length ? ' (' + jr_matches.length "
+                      "+ ' affichées)' : '' }}", v_if="jr_search", classes="text-caption")
+            html.Span("{{ jr_error }}", v_if="jr_error", classes="text-caption text-error")
+            v3.VSpacer()
+            v3.VCheckbox(v_model=("jr_follow",), label="Suivre la fin", density="compact", hide_details=True)
+        # whole log (kept in the page, even while a search is shown)
+        with v3.VCard(variant="outlined", classes="journal-box", v_show="!jr_search",
+                      style="flex: 1 1 auto; min-height: 0"):
+            html.Pre(id="canop-journal", classes="log-text")
+        # search results and context
+        # v_if, not v_show: the !important display of d-flex would keep it visible
+        with html.Div(v_if="jr_search", classes="d-flex ga-3", style="flex: 1 1 auto; min-height: 0"):
+            with v3.VCard(variant="outlined", classes="scroll-pane", style="flex: 1 1 50%; min-width: 0"):
+                with html.Div(v_for="m in jr_matches", key="m.n", click=(ctrl.journal_context, "[m.n]"),
+                              classes="mono text-caption px-2",
+                              style=("jr_context && jr_context.line === m.n ? 'cursor: pointer; background: "
+                                     "rgba(var(--v-theme-primary), 0.15); white-space: pre-wrap' : "
+                                     "'cursor: pointer; white-space: pre-wrap'",)):
+                    html.Span("{{ m.n }}  ", classes="text-medium-emphasis")
+                    html.Span("{{ m.text }}")
+            with v3.VCard(variant="outlined", classes="journal-box", style="flex: 1 1 50%; min-width: 0"):
+                html.Div("Cliquez une ligne pour voir son contexte.", v_if="!jr_context",
+                         classes="text-caption pa-2", style="color: #aaa")
+                with html.Div(v_if="jr_context", classes="pa-2"):
+                    with html.Div(v_for="l in jr_context.lines", key="l.n", classes="mono text-caption",
+                                  style=("l.hit ? 'background: rgba(255, 200, 0, 0.25); color: #fff; "
+                                         "white-space: pre-wrap' : 'color: #ddd; white-space: pre-wrap'",)):
+                        html.Span("{{ l.n }}  ", style="color: #888")
+                        html.Span("{{ l.text }}")
+        html.Div("{{ jr_title }}{{ jr_size ? ' — ' + jr_size : '' }}{{ jr_path ? ' — ' + jr_path : '' }}",
+                 classes="text-caption mt-1 text-truncate")
+        # the content of the tab only exists in the page while it is shown: what was sent before is lost,
+        # so ask for the whole log when it appears (after the log box above)
+        client.LifeCycleMonitor(type="emit", events=("['mounted']",), mounted=(ctrl.journal_mounted,))  # emit: else it only logs

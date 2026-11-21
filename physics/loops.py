@@ -389,30 +389,54 @@ def fluxes_kernel(i: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], Sx
 # refinement flags: max over the cells of the relative jumps with the neighbor cells
 # =============================================================================
 @pk.workunit
-def refine_kernel(iOct: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], flags: pk.View1D[pk.int32],
-                  level: pk.View1D[pk.int32], level_min: int, level_max: int, eps_refine: float, eps_coarsen: float,
-                  criterion: int, bx: int, dim: int) -> None:
+def refine_kernel(team: pk.TeamMember, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double],
+                  flags: pk.View1D[pk.int32], level: pk.View1D[pk.int32], level_min: int, level_max: int,
+                  eps_refine: float, eps_coarsen: float, criterion: int, bx: int, dim: int) -> None:
+    """one team per octant, its threads over the cells (common.refine_flags chooses the size of the
+    teams). The flag compares eps_max = max(-1, jumps) with the thresholds; the teams only reduce
+    sums, so each cell counts whether one of its jumps is above eps_refine (by MARK) and whether one
+    reaches eps_coarsen (by 1; less than MARK cells): eps_max > eps_refine when one is above,
+    eps_max < eps_coarsen when none reaches it (fmax ignores NaN: a NaN jump counts for neither)."""
+    iOct: int = team.league_rank()
     n: int = bx + 4
-    nz: int = bx
-    if dim == 2:
-        nz = 1
-    eps_max: float = -1.0
-    for c2 in range(nz):
-        for c1 in range(bx):
-            for c0 in range(bx):
-                ia: int = cell_index(c0, c1, c2, n, 2, dim)
-                for d in range(dim):
-                    for s in range(2):
-                        sh: int = 2 * s - 1
-                        ib: int = ia + sh
-                        if d == 1:
-                            ib = ia + sh * n
-                        elif d == 2:
-                            ib = ia + sh * n * n
-                        eps_max = pk.fmax(eps_max, indicator(criterion, Ug, Qg, iOct, ia, ib, dim))
-    flag: int = 0
-    if level[iOct] > level_min and eps_max < eps_coarsen:
-        flag = -1
-    elif level[iOct] < level_max and eps_max > eps_refine:
-        flag = 1
-    flags[iOct] = flag
+    ncells: int = bx * bx
+    if dim == 3:
+        ncells = bx * bx * bx
+    MARK: float = 65536.0
+
+    def cell_marks(ic: int, acc: pk.Acc[pk.double]):
+        c0: int = ic % bx
+        c1: int = (ic // bx) % bx
+        c2: int = ic // (bx * bx)
+        ia: int = cell_index(c0, c1, c2, n, 2, dim)
+        above: int = 0
+        reached: int = 0
+        for d in range(dim):
+            for s in range(2):
+                sh: int = 2 * s - 1
+                ib: int = ia + sh
+                if d == 1:
+                    ib = ia + sh * n
+                elif d == 2:
+                    ib = ia + sh * n * n
+                eps: float = indicator(criterion, Ug, Qg, iOct, ia, ib, dim)
+                if eps > eps_refine:
+                    above = 1
+                if eps >= eps_coarsen:
+                    reached = 1
+        acc += above * MARK + reached
+
+    marks: float = pk.parallel_reduce(pk.TeamThreadRange(team, ncells), cell_marks)
+    if team.team_rank() == 0:
+        refine: int = 0
+        if marks >= MARK or eps_refine < -1.0:
+            refine = 1
+        coarsen: int = 0
+        if pk.fmod(marks, MARK) < 0.5 and eps_coarsen > -1.0:
+            coarsen = 1
+        flag: int = 0
+        if level[iOct] > level_min and coarsen == 1:
+            flag = -1
+        elif level[iOct] < level_max and refine == 1:
+            flag = 1
+        flags[iOct] = flag

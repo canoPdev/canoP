@@ -2,15 +2,20 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+#include <algorithm>
 #include <csignal>
 #include <cstdlib>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
+#include <Kokkos_Core.hpp>
+
 #include <pybind11/embed.h>
+#include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 
 #include <python/PythonInterpreter.h>
@@ -31,17 +36,59 @@ settings()
   return *g_settings;
 }
 
+//! memory of the arrays of canoP: that of the default execution space of Kokkos
+using ArrayMemory = Kokkos::DefaultExecutionSpace::memory_space;
+
+//! name of that memory space for pykokkos (pk.HostSpace, pk.CudaSpace, ...)
+std::string
+memory_space_name()
+{
+  if constexpr (Kokkos::SpaceAccessibility<Kokkos::HostSpace, ArrayMemory>::accessible)
+    return "HostSpace";
+#ifdef KOKKOS_ENABLE_CUDA
+  if constexpr (std::is_same_v<ArrayMemory, Kokkos::CudaSpace>)
+    return "CudaSpace";
+#endif
+#ifdef KOKKOS_ENABLE_HIP
+  if constexpr (std::is_same_v<ArrayMemory, Kokkos::HIPSpace>)
+    return "HIPSpace";
+#endif
+  return ArrayMemory::name();
+}
+
+//! a copy of a numpy array in the memory of the arrays of canoP, as a numpy array of the same shape
+//! and type on that memory (released with it). On a GPU its data is device memory: the array is
+//! only given to pykokkos (a view of that memory space), never read in Python.
+py::array
+device_copy(py::array const & a)
+{
+  py::array c = py::array::ensure(a, py::array::c_style);
+  if (!c)
+    throw std::invalid_argument("canop_cpp.device_copy: not an array");
+  const auto n = static_cast<size_t>(c.nbytes());
+  using Buffer = Kokkos::View<unsigned char *, ArrayMemory>;
+  auto * buffer = new Buffer(Kokkos::view_alloc(Kokkos::WithoutInitializing, "canop_cpp::device_copy"), std::max<size_t>(n, 1));
+  const Kokkos::View<const unsigned char *, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>> host(
+    static_cast<const unsigned char *>(c.data()), n);
+  Kokkos::deep_copy(Kokkos::subview(*buffer, std::make_pair(size_t(0), n)), host);
+  py::capsule                   owner(buffer, [](void * p) { delete static_cast<Buffer *>(p); });
+  const std::vector<py::ssize_t> shape(c.shape(), c.shape() + c.ndim());
+  return py::array(c.dtype(), shape, buffer->data(), owner);
+}
+
 } // namespace
 
-//! the parameters of the run, recorded as those read by the C++ code
+//! the parameters of the run, recorded as those read by the C++ code; the memory of the arrays
 PYBIND11_EMBEDDED_MODULE(canop_cpp, m)
 {
-  m.doc() = "parameters of the run of canoP (input file)";
+  m.doc() = "parameters of the run of canoP (input file), memory of its arrays";
   m.def("get_real", [](std::string const & s, std::string const & k, double d) { return settings().getReal(s, k, d); });
   m.def("get_int", [](std::string const & s, std::string const & k, int d) { return settings().getInteger(s, k, d); });
   m.def("get_string",
         [](std::string const & s, std::string const & k, std::string const & d) { return settings().getString(s, k, d); });
   m.def("get_bool", [](std::string const & s, std::string const & k, bool d) { return settings().getBool(s, k, d); });
+  m.def("memory_space", &memory_space_name, "memory space of the arrays given to the physics (HostSpace, CudaSpace)");
+  m.def("device_copy", &device_copy, "copy of a numpy array in the memory of the arrays of canoP");
 }
 
 namespace canop::python

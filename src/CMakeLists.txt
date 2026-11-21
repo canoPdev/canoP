@@ -40,8 +40,11 @@ execute_process(
   COMMAND ${Python3_EXECUTABLE} -c "import sys; print(sys.prefix)"
   OUTPUT_VARIABLE CANOP_PYTHON_HOME
   OUTPUT_STRIP_TRAILING_WHITESPACE)
+# found, not imported: importing pykokkos initializes Kokkos, which needs a GPU with Cuda (none on a
+# login node)
 execute_process(
-  COMMAND ${Python3_EXECUTABLE} -c "import pykokkos"
+  COMMAND ${Python3_EXECUTABLE} -c
+          "import importlib.util, sys; sys.exit(importlib.util.find_spec('pykokkos') is None)"
   RESULT_VARIABLE CANOP_PYKOKKOS_STATUS
   OUTPUT_QUIET ERROR_QUIET)
 if(NOT CANOP_PYKOKKOS_STATUS EQUAL 0)

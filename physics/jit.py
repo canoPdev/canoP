@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Compilation of the kernels by pykokkos, made faster for the host backends (OpenMP, Serial).
+"""Compilation of the kernels by pykokkos, made faster (OpenMP, Serial, Cuda).
 
 pykokkos builds each kernel as a CMake project: configure, build, install. On a shared file system
 (GPFS) most of this time is spent reading files, not compiling: measured on Ruche for one kernel,
@@ -12,11 +12,26 @@ Here CMake configures once per compiler and options of pykokkos (the key of <cac
 its compile and link lines are kept with a precompiled header of the headers that every kernel
 includes first. Each kernel is then compiled by the compiler directly with this header (about
 10 s). Any failure falls back to the CMake build of pykokkos; CANOP_PYKOKKOS_CMAKE=1 always uses
-it.
+it. With Cuda (nvcc_wrapper) there is no precompiled header: the compiler is called directly,
+without the configure and install of each kernel.
+
+pykokkos reads the compute capability of the GPU with cupy (for nothing: it is not given to CMake);
+here it is that of the Kokkos install (KOKKOS_ARCH_AMPERE80: 80), without cupy and without GPU, so
+that the kernels can be compiled on a login node.
 
 pykokkos also takes a kernel as compiled as soon as its directory exists: a run stopped while a
 kernel was compiled left a directory without module, and the next runs failed to load it. Here a
 kernel is compiled when its module exists, and the module is moved in place once complete.
+
+The launch of a kernel is made cheaper too (Python time between the kernels, which matters on a
+GPU where a step takes a few ms):
+- pykokkos tries `import cupy` and `import torch` at each launch. Python does not keep a failed
+  import: each one looked again in every directory of sys.path (a stat of each, about 0.3 ms on
+  GPFS, 60 per step). They are marked absent once when they are not installed.
+- the arguments of a launch are converted to views (numpy arrays, lists) after reading the
+  signature of the kernel; with only views and numbers there is nothing to convert (the views of
+  canoP are made with the type of the kernels by common.view, and the module of a kernel refuses
+  a view of another type).
 """
 import contextlib
 import fcntl
@@ -31,8 +46,10 @@ import sys
 import time
 from pathlib import Path
 
-HOST_SPACES = ("OpenMP", "Serial", "Threads")
+HOST_SPACES = ("OpenMP", "Serial", "Threads")  # compiled with a precompiled header
+DIRECT_SPACES = HOST_SPACES + ("Cuda",)  # compiled without CMake for each kernel
 HEADER = "kernels.hpp"  # the precompiled header: HEADER.gch next to it
+NVIDIA_ARCHS = ("KEPLER", "MAXWELL", "PASCAL", "VOLTA", "TURING", "AMPERE", "ADA", "HOPPER", "BLACKWELL")
 
 _original = {}
 
@@ -50,6 +67,45 @@ def install():
     _original["invoke_cmake"] = cls.invoke_cmake
     cls.invoke_cmake = _invoke_cmake
     cls.is_compiled = staticmethod(_is_compiled)
+    cls.get_cuda_compute_capability = _compute_capability
+    _faster_launch()
+
+
+def _faster_launch():
+    """the cost of a launch in Python (see the docstring of the module)"""
+    import importlib.util
+
+    for name in ("cupy", "torch"):
+        if name not in sys.modules and importlib.util.find_spec(name) is None:
+            sys.modules[name] = None  # import name: ImportError at once
+    try:
+        import numpy as np
+        from pykokkos.interface import parallel_dispatch
+    except Exception:  # noqa: BLE001
+        return
+    convert = parallel_dispatch.convert_arrays
+    ready = (parallel_dispatch.ViewType, np.generic, int, float)
+
+    def convert_arrays(kwargs, workunit, execution_space):
+        if all(isinstance(v, ready) for v in kwargs.values()):
+            return None
+        return convert(kwargs, workunit, execution_space)
+
+    parallel_dispatch.convert_arrays = convert_arrays
+
+
+def _compute_capability(self, compiler):
+    """CppSetup.get_cuda_compute_capability without cupy: the architecture of the Kokkos install
+    (KokkosCore_config.h next to PK_KOKKOS_LIB_PATH), '' if unknown (not used by the build)"""
+    if compiler != "nvcc":
+        return ""
+    lib = os.environ.get("PK_KOKKOS_LIB_PATH")
+    header = Path(lib).parent / "include" / "KokkosCore_config.h" if lib else None
+    if header is not None and header.is_file():
+        m = re.search(r"^#define KOKKOS_ARCH_(?:%s)(\d+)\s*$" % "|".join(NVIDIA_ARCHS), header.read_text(), re.M)
+        if m:
+            return m.group(1)
+    return ""
 
 
 def _is_compiled(output_dir):
@@ -113,7 +169,9 @@ def _invoke_cmake(self, output_dir, cmake_args, module_name):
     cmake_args = _with_python(cmake_args)
     name = _kernel_name(output_dir)
     start = time.time()
-    direct = (_arg(cmake_args, "PK_EXEC_SPACE") in HOST_SPACES
+    if _arg(cmake_args, "PK_EXEC_SPACE") not in HOST_SPACES:
+        _layout_right(output_dir)
+    direct = (_arg(cmake_args, "PK_EXEC_SPACE") in DIRECT_SPACES
               and [p.name for p in output_dir.glob("*.cpp")] == ["bindings.cpp"]
               and not os.environ.get("CANOP_PYKOKKOS_CMAKE"))
     if direct:
@@ -127,6 +185,20 @@ def _invoke_cmake(self, output_dir, cmake_args, module_name):
     _log("%s: compiling with CMake (a few minutes)" % name)
     _original["invoke_cmake"](self, output_dir, cmake_args, module_name)
     _log("%s compiled in %.0f s (CMake)" % (name, time.time() - start))
+
+
+def _layout_right(output_dir):
+    """the arrays of canoP are [octant][variable][cell] in C order (LayoutRight). pykokkos types the
+    view parameters of the @pk.function with the layout of the execution space, LayoutLeft on a
+    GPU, and has no annotation to change it (only the arguments of the kernels get the layout of
+    the views passed): LayoutRight is written in the generated sources of a GPU kernel"""
+    for path in (output_dir.parent / "functor.hpp", output_dir / "bindings.cpp"):
+        if path.is_file():
+            text = path.read_text()
+            new = text.replace("typename ExecSpace::array_layout", "Kokkos::LayoutRight").replace(
+                "pk_exec_space::array_layout", "Kokkos::LayoutRight")
+            if new != text:
+                path.write_text(new)
 
 
 # -------------------------------------------------------------------------------------------------
@@ -156,7 +228,8 @@ def _recipe(self, output_dir, cmake_args, module_name):
                 if os.environ.get("CANOP_SIGCHLD_UNBLOCKED"):
                     _log("SIGCHLD was blocked in this process and has been unblocked for CMake")
                 recipe = _configure(output_dir, cmake_args, module_name)
-                recipe["pch"] = _precompiled_header(recipe, directory)
+                host = _arg(cmake_args, "PK_EXEC_SPACE") in HOST_SPACES
+                recipe["pch"] = _precompiled_header(recipe, directory) if host else False
                 tmp = directory / ("recipe.json.%d" % os.getpid())
                 tmp.write_text(json.dumps(recipe, indent=1))
                 os.replace(tmp, path)

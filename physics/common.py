@@ -171,16 +171,49 @@ def option_path(model, category, name):
 # =============================================================================
 # views
 # =============================================================================
+_memory_space = []
+
+
+def memory_space():
+    """memory space of the arrays of canoP (canop_cpp.memory_space()): pk.HostSpace, pk.CudaSpace
+    on a GPU. pykokkos takes the views in this space as they are in the kernels (no copy)."""
+    if not _memory_space:
+        name = getattr(_settings, "memory_space", lambda: "HostSpace")()
+        _memory_space.append(getattr(pk, name))
+    return _memory_space[0]
+
+
+_views = {}
+
+
 def view(a, dtype=np.float64):
-    """pykokkos view on a numpy array given by canoP (no copy)"""
-    assert a.dtype == dtype and a.flags["C_CONTIGUOUS"], (a.dtype, a.flags)
-    return pk.array(a)
+    """pykokkos view on an array of canoP, given as a numpy array on its memory (no copy; device
+    memory on a GPU, never read here). canoP gives a new numpy array at each call, on the same
+    memory until the mesh changes: the view of the same memory (address, shape, type) is reused.
+    Neither the numpy array nor the view owns the memory, so a view kept here keeps nothing alive."""
+    assert a.dtype == dtype, (a.dtype, dtype)
+    key = (a.__array_interface__["data"][0], a.shape, a.dtype.char)
+    v = _views.get(key)
+    if v is None:
+        assert a.flags["C_CONTIGUOUS"], a.flags
+        if len(_views) >= 64:  # views of previous meshes
+            _views.clear()
+        v = _views[key] = pk.array(a, space=memory_space(), layout=pk.LayoutRight)
+    return v
+
+
+def device_array(values, dtype):
+    """a small array of the host object (parameters, options) in the memory of the arrays of canoP,
+    where the kernels read it (copied once, kept by the view)"""
+    a = np.ascontiguousarray(values, dtype=dtype)
+    if memory_space() is not pk.HostSpace:
+        a = _settings.device_copy(a)
+    return pk.array(a, space=memory_space(), layout=pk.LayoutRight)
 
 
 def params_view(values):
     """a small array of parameters (copied once, kept by the host object)"""
-    values = [float(v) for v in values] or [0.0]
-    return pk.array(np.ascontiguousarray(values, dtype=np.float64))
+    return device_array([float(v) for v in values] or [0.0], np.float64)
 
 
 def parameters_class(cls, function, view, params):
@@ -320,6 +353,11 @@ def run(n, workunit, **kwargs):
     return _first_launch(workunit, lambda: pk.parallel_for(n, workunit, **kwargs))
 
 
+def run_teams(league, team_size, workunit, **kwargs):
+    """pk.parallel_for over league teams of team_size threads (pk.AUTO: chosen by Kokkos)"""
+    return _first_launch(workunit, lambda: pk.parallel_for(pk.TeamPolicy(league, team_size), workunit, **kwargs))
+
+
 def reduce_max(n, workunit, **kwargs):
     """pk.parallel_reduce (max) over n work items"""
     return _first_launch(workunit, lambda: pk.parallel_reduce(n, workunit, reducer=pk.Max, **kwargs))
@@ -358,7 +396,7 @@ class Physics:
         self.scaling = scaling
         self.ncells = bx**dim
         self.domain = params_view(list(xmin) + list(length))
-        self.periodic = pk.array(np.array([1 if periodic[d] else 0 for d in range(3)], dtype=np.int32))
+        self.periodic = device_array([1 if periodic[d] else 0 for d in range(3)], np.int32)
         self.space_order = get_int("simulation", "space_order", 1)
         # variables and named parameters of the model: {name: value}
         self.vars = variables(model, dim)
@@ -533,8 +571,8 @@ class Physics:
     def output_fields(self, U, Q, out, num_owned, fields):
         """the output fields of index fields (in variables()["fields"]) of the owned octants"""
         if num_owned > 0 and len(fields) > 0:
-            kinds = pk.array(np.array([self.vars["fields"][k][1] for k in fields], dtype=np.int32))
-            indices = pk.array(np.array([self.vars["fields"][k][2] for k in fields], dtype=np.int32))
+            kinds = device_array([self.vars["fields"][k][1] for k in fields], np.int32)
+            indices = device_array([self.vars["fields"][k][2] for k in fields], np.int32)
             run(num_owned * self.ncells, self.K["fields_kernel"], U=view(U), Q=view(Q), out=view(out), kinds=kinds,
                 indices=indices, par=self.par, nfields=len(fields), ncells=self.ncells, dim=self.dim)
 
@@ -607,6 +645,12 @@ class Physics:
                 relaxation1=self.relaxation_slots[1], relaxation2=self.relaxation_slots[2])
 
     def refine_flags(self, Ug, Qg, flags, num_owned, level_min, level_max):
-        run(num_owned, self.K["refine_kernel"], Ug=view(Ug), Qg=view(Qg), flags=view(flags, np.int32),
-            level=self.level, level_min=level_min, level_max=level_max, eps_refine=self.eps_refine,
-            eps_coarsen=self.eps_coarsen, criterion=self.criterion, bx=self.bx, dim=self.dim)
+        """one team per octant: on a GPU a team is a block of threads, one per cell up to 128 (a team
+        of the default size would leave most of its threads idle on small blocks); on the host the
+        size chosen by Kokkos (one thread: the octant is one work item, as the other kernels)"""
+        if num_owned <= 0:
+            return
+        size = pk.AUTO if memory_space() is pk.HostSpace else min(self.ncells, 128)
+        run_teams(num_owned, size, self.K["refine_kernel"], Ug=view(Ug), Qg=view(Qg), flags=view(flags, np.int32),
+                  level=self.level, level_min=level_min, level_max=level_max, eps_refine=self.eps_refine,
+                  eps_coarsen=self.eps_coarsen, criterion=self.criterion, bx=self.bx, dim=self.dim)

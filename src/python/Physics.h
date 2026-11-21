@@ -26,7 +26,9 @@
  * Ug, Qg the conservative and primitive states with 2 ghost cells per side (owned and MPI ghost
  * octants), S[d] the limited slopes along d with 1 ghost cell, FluxesL/FluxesR the left and right
  * fluxes of the faces of one direction, multiplied by dt/dx. They are given to Python as numpy
- * arrays [octant][variable][cell] (index of the cell: i + nx (j + ny k)).
+ * arrays [octant][variable][cell] (index of the cell: i + nx (j + ny k)) on the memory of canoP:
+ * device memory on a GPU, never read in Python, only given to pykokkos as views of that memory
+ * space (canop_cpp.memory_space()).
  */
 #ifndef CANOP_PYTHON_PHYSICS_H_
 #define CANOP_PYTHON_PHYSICS_H_
@@ -105,8 +107,9 @@ public:
   using exec_space = typename T::exec_space;
   using key_t = kalypsso::orchard_key_t<dim>;
 
-  static_assert(Kokkos::SpaceAccessibility<Kokkos::HostSpace, typename device_t::memory_space>::accessible,
-                "the arrays are given to the physics written with pykokkos as numpy arrays (host memory)");
+  static_assert(std::is_same_v<typename device_t::memory_space, Kokkos::DefaultExecutionSpace::memory_space>,
+                "the physics (pykokkos) takes the arrays in the memory of the default execution space "
+                "(canop_cpp.memory_space)");
 
   //! the physics of the model (simulation.model) on the domain of geometry (without mesh)
   Physics(Settings const & settings, std::string const & model, Mesh const & geometry)
@@ -220,7 +223,9 @@ public:
     m_level = Kokkos::View<int32_t *, device_t>("level", num_all);
     m_border = Kokkos::View<int32_t *, device_t>("border", num_all);
     {
-      auto dx = m_dx, level = m_level, border = m_border;
+      auto dx = m_dx;
+      auto level = m_level;
+      auto border = m_border;
       Kokkos::parallel_for(
         "canop::physics::geometry", Kokkos::RangePolicy<exec_space>(0, num_total), KOKKOS_LAMBDA(int32_t i) {
           dx(i) = cell_length<dim>(keys, i, bx, scaling);

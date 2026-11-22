@@ -42,7 +42,8 @@ target_compile_definitions(
   PRIVATE CANOP_PYTHON_EXECUTABLE="${CANOP_PYTHON_EXECUTABLE}" CANOP_PYTHON_PATH="${CANOP_PYTHON_PATH}"
           CANOP_PHYSICS_DIR="${CMAKE_SOURCE_DIR}/physics"
           CANOP_KOKKOS_LIB_DIR="$<TARGET_FILE_DIR:Kokkos::kokkoscore>"
-          CANOP_PYKOKKOS_CACHE_DIR="${CMAKE_BINARY_DIR}/pykokkos_cache")
+          CANOP_PYKOKKOS_CACHE_DIR="${CMAKE_BINARY_DIR}/pykokkos_cache"
+          CANOP_OPENMP_ROOT="${CANOP_OPENMP_ROOT}")
 add_library(canop::canop ALIAS canop)
 if(CANOP_BLOCK_TEAM_POLICY)
   target_compile_definitions(canop PUBLIC CANOP_BLOCK_TEAM_POLICY)

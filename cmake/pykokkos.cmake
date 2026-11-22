@@ -137,6 +137,42 @@ if(NOT EXISTS ${CANOP_KOKKOS_SOURCE_DIR}/CMakeLists.txt)
   message(FATAL_ERROR "[canoP / pykokkos] no Kokkos in ${CANOP_KOKKOS_SOURCE_DIR}: "
                       "git submodule update --init --recursive")
 endif()
+# macOS: the clang of Apple has no OpenMP library. That of Homebrew (brew install libomp) is keg-only:
+# FindOpenMP finds it with OpenMP_ROOT, given to Kokkos, canoP, pykokkos-base and the kernels compiled
+# during the runs (CANOP_OPENMP_ROOT, set in their environment by canoP)
+set(CANOP_OPENMP_ROOT "")
+if(APPLE)
+  if(OpenMP_ROOT)
+    set(CANOP_OPENMP_ROOT ${OpenMP_ROOT})
+  elseif(DEFINED ENV{OpenMP_ROOT})
+    set(CANOP_OPENMP_ROOT $ENV{OpenMP_ROOT})
+  else()
+    set(_canop_libomp)
+    find_program(_canop_brew brew NO_CACHE)
+    if(_canop_brew)
+      execute_process(
+        COMMAND ${_canop_brew} --prefix libomp
+        OUTPUT_VARIABLE _canop_libomp
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+    foreach(_dir ${_canop_libomp} /opt/homebrew/opt/libomp /usr/local/opt/libomp)
+      if(EXISTS ${_dir}/include/omp.h)
+        set(CANOP_OPENMP_ROOT ${_dir})
+        break()
+      endif()
+    endforeach()
+  endif()
+  if(CANOP_OPENMP_ROOT)
+    set(OpenMP_ROOT ${CANOP_OPENMP_ROOT})
+    set(ENV{OpenMP_ROOT} ${CANOP_OPENMP_ROOT})
+    list(APPEND _canop_kokkos_args -DOpenMP_ROOT=${CANOP_OPENMP_ROOT})
+    message(STATUS "[canoP / pykokkos] OpenMP: ${CANOP_OPENMP_ROOT} (OpenMP_ROOT)")
+  else()
+    message(STATUS "[canoP / pykokkos] macOS: no libomp found for OpenMP (brew install libomp, or "
+                   "-DOpenMP_ROOT=<libomp>)")
+  endif()
+endif()
+
 # the architectures given to cmake (-DKokkos_ARCH_AMPERE80=ON, ...)
 get_cmake_property(_canop_cache_variables CACHE_VARIABLES)
 foreach(_var IN LISTS _canop_cache_variables)
@@ -217,6 +253,10 @@ set(Kokkos_ROOT ${CANOP_KOKKOS_INSTALL_DIR})
 #
 include(ExternalProject)
 set(CANOP_PYKOKKOS_BASE_DIR ${CMAKE_BINARY_DIR}/_deps/pykokkos-base)
+set(_canop_pykokkos_base_openmp)
+if(CANOP_OPENMP_ROOT)
+  set(_canop_pykokkos_base_openmp -DOpenMP_ROOT=${CANOP_OPENMP_ROOT})
+endif()
 # with Cuda, each of the 24 files of view bindings of pykokkos-base takes 4.6 to 5.6 GB with nvcc
 # (about 3 min): its build has its own number of jobs, so that the jobs of a large build (a compute
 # node) do not run out of memory; empty: the jobs of the build of canoP (shared)
@@ -257,6 +297,7 @@ ExternalProject_Add(
              -DKokkos_DIR=${Kokkos_DIR}
              -DKokkos_ROOT=${CANOP_KOKKOS_INSTALL_DIR}
              -DENABLE_INTERNAL_KOKKOS=OFF
+             ${_canop_pykokkos_base_openmp}
              -Dpybind11_DIR=${CANOP_PYBIND11_DIR}
              # the python of canoP, also for the search of pybind11 (FindPythonInterp)
              -DPython3_EXECUTABLE=${Python3_EXECUTABLE}

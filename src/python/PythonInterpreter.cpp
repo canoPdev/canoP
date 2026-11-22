@@ -140,6 +140,9 @@ start()
   auto environ = py::module_::import("os").attr("environ");
   environ.attr("setdefault")("PK_KOKKOS_LIB_PATH", CANOP_KOKKOS_LIB_DIR);
   environ.attr("setdefault")("CANOP_PYKOKKOS_CACHE", CANOP_PYKOKKOS_CACHE_DIR);
+  // macOS: the OpenMP of Homebrew for the CMake of the kernels (cmake/pykokkos.cmake)
+  if (std::string(CANOP_OPENMP_ROOT).size() > 0)
+    environ.attr("setdefault")("OpenMP_ROOT", CANOP_OPENMP_ROOT);
 
   // the package physics (the models: physics/ of the sources of canoP), loaded from its directory
   // (without the sources of canoP in sys.path)

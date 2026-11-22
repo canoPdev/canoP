@@ -83,7 +83,13 @@ brew install cmake
 brew install open-mpi
 brew install hdf5-mpi
 brew install libomp
+brew install python   # Python >= 3.11 (that of the system is 3.9)
 ```
+
+The clang of Apple has no OpenMP library: canoP finds the libomp of Homebrew (``brew --prefix
+libomp``) and gives it to Kokkos, pykokkos-base and the kernels compiled during the runs
+(``OpenMP_ROOT``, or ``-DOpenMP_ROOT=<libomp>`` for another one).
+
 With [Spack](https://spack.readthedocs.io/en/latest/index.html)
 
 ```bash

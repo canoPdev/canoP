@@ -73,9 +73,11 @@ compiled' each in the log, about 1 min more the first time for a compiler and Ko
 <build>/pykokkos_cache): do not take it for a hang. canoP runs on the host (kokkos_backend
 OpenMP) or on a GPU (Cuda, with kokkos_arch_gpu the architecture of the GPU, e.g. AMPERE80 for an
 A100; its kernels are compiled by the first run on a GPU node, 20 to 45 s each, not on a login
-node). The build of canoP also builds its shared Kokkos (at the first configuration, a few
-minutes) and pykokkos-base; build_launcher 'sbatch' compiles on a compute node (a Slurm job,
-build_jobs cores, Cuda included: no GPU needed) instead of the login node ('direct'). Through the tools you can read and edit the ini parameter file shown in the
+node). Each backend has its own environment, CMake options and Slurm lines of the runs (user
+only), switched with kokkos_backend. The build of canoP also builds its shared Kokkos (at the first
+configuration, a few minutes) and pykokkos-base; build_launcher 'sbatch' compiles on a compute node
+(a Slurm job, build_jobs cores, Cuda included: no GPU needed) instead of the login node
+('direct'). Through the tools you can read and edit the ini parameter file shown in the
 editor, build the code, run it, read the logs, and look at the results shown in the view
 (fields, time steps, 3D slices, images, statistics, line profiles).
 
@@ -297,14 +299,17 @@ def t_update_settings(args):
         if name == "build_launcher" and value not in app.core.BUILD_LAUNCHERS:
             raise ToolError("build_launcher must be one of %s" % app.core.BUILD_LAUNCHERS)
         if name.startswith("kokkos_"):
-            opts = app.core.kokkos_options(app.current_settings().source, app.current_settings().pykokkos_build)
+            opts = app.core.kokkos_options(app.current_settings().source)
             backend = args.get("kokkos_backend") or app.current_settings().kokkos_backend
             allowed = {"kokkos_backend": opts["backends"],
                        "kokkos_arch_host": [""] + [n for n, _ in opts["host"]],
                        "kokkos_arch_gpu": [""] + [n for n, _ in opts.get(backend, [])]}[name]
             if value not in allowed:
                 raise ToolError("%s must be one of %s" % (name, allowed))
-        _state()["s_" + name] = value
+        if name == "kokkos_backend":
+            app.select_backend(value)  # with the environment, CMake options and Slurm lines of that backend
+        else:
+            _state()["s_" + name] = value
         changed[name] = value
     return {"changed": changed, "settings": _settings_dict()}, None
 
@@ -826,10 +831,10 @@ TOOLS = [
      "(direct, mpirun, srun, sbatch), nprocs, omp_threads, build_jobs, build_launcher (direct: build on this "
      "node; sbatch: a Slurm job on a compute node with build_jobs cores), kokkos_backend (OpenMP or Cuda: "
      "the shared Kokkos that canoP builds; each backend and architecture has its own build directory: build "
-     "it before running), kokkos_arch_host, kokkos_arch_gpu (Kokkos_ARCH name, required for Cuda, e.g. "
-     "AMPERE80; none with -DCANOP_PYKOKKOS_BUILD=OFF), gpus_per_task. Shell fields (modules, Python "
-     "environment, cmake options, slurm lines of the runs and of the build) and the campaign limits are "
-     "user-only.",
+     "it before running; the environment, CMake options and Slurm lines of the runs switch with it), "
+     "kokkos_arch_host, kokkos_arch_gpu (Kokkos_ARCH name, required for Cuda, e.g. AMPERE80 for an A100), "
+     "gpus_per_task. Shell fields (modules, Python environment, cmake options, slurm lines of the runs and "
+     "of the build) and the campaign limits are user-only.",
      _obj({k: {"type": v} for k, v in AGENT_SETTINGS.items()}), t_update_settings),
     ("build", "Start building the solver of the current dimension, canoP_2d or canoP_3d (configures first if "
      "needed), on this node or as a Slurm job (build_launcher). Returns at once.",

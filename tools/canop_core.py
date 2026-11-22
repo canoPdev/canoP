@@ -7,6 +7,7 @@ Used by the ParaView plugin (tools/paraview) and the trame application
 (tools/trame). Pure Python, no dependency outside the standard library.
 """
 
+import functools
 import glob
 import json
 import os
@@ -17,7 +18,7 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 
 # this file lives in <canoP>/tools
 DEFAULT_SOURCE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,74 +35,126 @@ GPU_BACKENDS = ("Cuda", "HIP", "SYCL")
 PYKOKKOS_BACKENDS = ("OpenMP", "Cuda")
 GPU_REQUESTS = ("gpus-per-task", "gres")  # Slurm: --gpus-per-task=G, or --gres=gpu:G (per node)
 
-# canoP embeds the Python of the environment (first python3 of the PATH, given to cmake); it builds
-# the shared Kokkos, pykokkos-base and pykokkos itself (CANOP_PYKOKKOS_BUILD, Readme.md, Compilation)
-PYTHON_ENV_LINES = [
-    "# canoP needs a Python environment with numpy and pybind11 3.1.0 (h5py for the tools), e.g. a venv",
-    "#   python3 -m venv <venv> && <venv>/bin/pip install numpy h5py pybind11==3.1.0",
-    "# export PATH=<venv>/bin:$PATH   (its python3 is given to cmake and embedded by canoP)",
-    "# Kokkos and pykokkos are built with canoP (Readme.md). With -DCANOP_PYKOKKOS_BUILD=OFF in the CMake",
-    "# options, the environment gives them: pykokkos installed, export Kokkos_ROOT=<its shared Kokkos>",
-    "# export CXX=g++ CC=gcc   (compilers of the kernels that pykokkos compiles during the runs)",
-]
-# shell lines run before cmake and before the solver: the modules of the
-# Ruche cluster when a module system is there, nothing otherwise (a laptop,
-# where the compilers, MPI and HDF5 are found in the PATH)
-DEFAULT_ENV_PLAIN = "\n".join(
-    [
-        "# shell lines run before cmake and before the solver, e.g.",
-        "# module load cmake hdf5   or   export CC=gcc-15 CXX=g++-15",
-    ]
-    + PYTHON_ENV_LINES
-)
-DEFAULT_ENV_MODULES = "\n".join(
-    [
-        "# shell lines run before cmake and before the solver",
-        "type module >/dev/null 2>&1 || source /etc/profile",
-        "module purge",
-        "module load gcc/15.1.0/gcc-15.1.0",
-        "module load cmake/3.31.9/gcc-15.1.0",
-        "module load openmpi/4.1.8/gcc-15.1.0-cuda",
-        "module load hdf5/1.12.1/gcc-15.1.0-openmpi-cuda",
-        "module load miniforge3/25.3.0-3/none-none   # the Python of the venv",
-    ]
-    + PYTHON_ENV_LINES
-)
+# --------------------------------------------------------------------------
+# pre-filled values of the settings (all editable; the code depends on none of them). The Slurm
+# partitions are found with sinfo (prefill_slurm). The modules and the GPU architecture cannot be
+# found: those of the Ruche cluster (mesocentre Paris-Saclay) where a module system is found,
+# comments otherwise.
+# --------------------------------------------------------------------------
 _MODULES = bool(os.environ.get("LMOD_CMD") or os.environ.get("MODULESHOME"))
-DEFAULT_ENV = DEFAULT_ENV_MODULES if _MODULES else DEFAULT_ENV_PLAIN
-# shell lines added for the GPU backends, after the lines of the environment: the CUDA toolkit (canoP
-# and Kokkos are compiled with the nvcc_wrapper of Kokkos); on Ruche CUDA 13 (it accepts gcc 15; it
-# compiles for the A100 of the partition gpua100, not for the V100 of the partitions gpu and gpu_test)
-GPU_ENV_LINES = [
-    "# shell lines added for the GPU backends: the CUDA toolkit (nvcc), e.g. module load cuda",
-    "# (with -DCANOP_PYKOKKOS_BUILD=OFF: the environment of pykokkos built with Cuda, its Kokkos_ROOT)",
-]
-DEFAULT_GPU_ENV = "\n".join(GPU_ENV_LINES + (["module load cuda/13.0.2/none-none"] if _MODULES else []))
 
-DEFAULT_CMAKE = " ".join(
+# shell lines run before cmake and before the solver (environment of the OpenMP backend): the
+# compilers, CMake, MPI, HDF5 and a python3 >= 3.11 (first of the PATH, given to cmake; canoP makes its
+# venv <sources>/.local/python<version> from it when it lacks numpy or pybind11 3.1.0: Readme.md)
+if _MODULES:
+    # gcc 15 has no cc: CC=gcc, or CMake takes /usr/bin/cc for the C code (p4est)
+    PREFILL_ENV_LINES = [
+        "module load gcc/15.1.0/gcc-15.1.0 cmake/3.31.9/gcc-15.1.0 openmpi/4.1.8/gcc-15.1.0-cuda "
+        "hdf5/1.12.1/gcc-15.1.0-openmpi-cuda python/3.14.0/gcc-15.1.0",
+        "export CC=gcc CXX=g++",
+    ]
+    # the CUDA toolkit of the Cuda backend: CUDA 13 accepts gcc 15
+    PREFILL_GPU_LINES = ["module load cuda/13.0.2/none-none"]
+    PREFILL_ARCH_GPU = "AMPERE80"  # A100 (the GPUs of gpua100)
+else:
+    PREFILL_ENV_LINES = ["# compilers, CMake, MPI, HDF5 and python3 (>= 3.11) of the PATH; export CC=gcc CXX=g++ "
+                         "to choose other compilers"]
+    PREFILL_GPU_LINES = ["# the CUDA toolkit (nvcc) of the Cuda backend, e.g. module load cuda"]
+    PREFILL_ARCH_GPU = ""
+DEFAULT_ENV = "\n".join(PREFILL_ENV_LINES)
+DEFAULT_CMAKE = "\n".join(
     [
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCANOP_KALYPSSO_CORE_BUILD=ON",
-        "-DKALYPSSO_CORE_KOKKOS_BUILD=OFF",
         "-DKALYPSSO_CORE_BUILD_P4EST=ON",
         "-DKALYPSSO_CORE_BUILD_SPDLOG=ON",
     ]
 )
+# the fields that each backend has its own value of, switched with the backend (Settings.switch_backend)
+BACKEND_FIELDS = ("env_setup", "cmake_options", "slurm_options")
+# CMake options that the studio sets from the settings (the backend and architectures of Kokkos; canoP
+# never uses the Kokkos built by kalypsso-core): removed from the CMake options of the panel
+MANAGED_CMAKE_OPTIONS = ("-DKALYPSSO_CORE_KOKKOS_BACKEND=", "-DKokkos_ARCH_", "-DKALYPSSO_CORE_KOKKOS_BUILD=")
 
-DEFAULT_SLURM = "\n".join(
-    [
-        "#SBATCH --partition=cpu_short",
-        "#SBATCH --time=01:00:00",
-        "#SBATCH --nodes=1",
-    ]
-)
-# Slurm lines of a build on a compute node (build_launcher sbatch): one task, build_jobs cores
-DEFAULT_BUILD_SLURM = "\n".join(
-    [
-        "#SBATCH --partition=cpu_short",
-        "#SBATCH --time=01:00:00",
-    ]
-)
+
+def cmake_words(text):
+    """The CMake options of a field: words of the shell, on one line or several (a line may end with a
+    backslash)."""
+    return shlex.split(text.replace("\\\n", " "))
+
+
+def clean_cmake_options(text):
+    """text without the CMake options that the studio sets (MANAGED_CMAKE_OPTIONS), line by line (the
+    layout is kept); unchanged when it has none (or cannot be split)."""
+    lines = []
+    for line in text.replace("\\\n", " ").splitlines():
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            return text
+        kept = [w for w in words if not w.startswith(MANAGED_CMAKE_OPTIONS)]
+        if len(kept) == len(words):
+            lines.append(line)
+        elif kept:
+            lines.append(" ".join(shlex.quote(w) for w in kept))
+    cleaned = "\n".join(lines)
+    return text if cleaned == text.replace("\\\n", " ") else cleaned
+
+
+# names that the GPU of a Kokkos architecture can have in the name of a Slurm partition
+_GPU_NAMES = {"KEPLER": ("k80", "k40", "k20"), "MAXWELL": ("m40", "m60"), "PASCAL": ("p100", "p40"),
+              "VOLTA": ("v100",), "TURING": ("t4", "rtx"), "AMPERE80": ("a100",), "AMPERE86": ("a40", "a10", "a6000"),
+              "AMPERE87": ("orin",), "ADA": ("l40", "l4"), "HOPPER": ("h100", "h200", "gh200"),
+              "BLACKWELL": ("b200", "gb200", "b100", "b300")}
+
+
+def _seconds(limit):
+    """Seconds of a time limit of sinfo ([days-]hours:minutes:seconds, minutes:seconds, infinite)."""
+    if not limit or limit in ("infinite", "UNLIMITED"):
+        return float("inf")
+    days, _, rest = limit.rpartition("-")
+    parts = [int(x) for x in rest.split(":") if x.isdigit()]
+    while len(parts) < 3:
+        parts.insert(0, 0)
+    return int(days or 0) * 86400 + parts[-3] * 3600 + parts[-2] * 60 + parts[-1]
+
+
+def prefill_slurm(kind, arch_gpu=PREFILL_ARCH_GPU):
+    """Pre-filled Slurm lines of kind 'cpu' (runs of a CPU backend), 'gpu' (runs of a GPU backend) or
+    'build' (a build job), with a partition of this cluster (sinfo): the default partition when it has
+    no GPU, else the CPU partition of the shortest time limit; for the GPUs, the partition whose name
+    tells the GPU of arch_gpu (a100 for AMPERE80), else the first one with GPUs. One hour, or the time
+    limit of the partition when it is shorter. Without Slurm, comments."""
+    parts = slurm_partitions_info()
+    cpu = [p for p in parts if not p["gpus"]]
+    if kind == "gpu":
+        gpu = [p for p in parts if p["gpus"]]
+        names = next((v for k, v in _GPU_NAMES.items() if arch_gpu.startswith(k)), ())
+        chosen = next((p for p in gpu if any(n in p["name"].lower() for n in names)), gpu[0] if gpu else None)
+    else:
+        chosen = next((p for p in cpu if p["default"]), min(cpu, key=lambda p: p["seconds"]) if cpu else None)
+    lines = []
+    if chosen:
+        lines.append("#SBATCH --partition=%s" % chosen["name"])
+    elif parts or kind == "gpu":
+        lines.append("# #SBATCH --partition=<%s partition>" % ("GPU" if kind == "gpu" else "CPU"))
+    lines.append("#SBATCH --time=%s" % ("01:00:00" if not chosen or chosen["seconds"] >= 3600 else chosen["limit"]))
+    if kind != "build":
+        lines.append("#SBATCH --nodes=1")
+    return "\n".join(lines)
+
+
+def default_profile(backend, env_setup=DEFAULT_ENV, cmake_options=DEFAULT_CMAKE, arch_gpu=PREFILL_ARCH_GPU):
+    """The pre-filled fields of a backend ({field: value}), from those of another backend: its
+    environment with (GPU) or without (CPU) the lines of the CUDA toolkit, the same CMake options, and
+    the Slurm lines of a CPU or GPU partition."""
+    gpu = backend in GPU_BACKENDS
+    lines = [line for line in env_setup.splitlines() if line not in PREFILL_GPU_LINES]
+    if gpu:
+        lines += PREFILL_GPU_LINES
+    return {"env_setup": "\n".join(lines), "cmake_options": clean_cmake_options(cmake_options),
+            "slurm_options": prefill_slurm("gpu" if gpu else "cpu", arch_gpu)}
+
 
 # the python of the environment, its shared library and its headers, for cmake (Settings.python_args;
 # conda gives LDLIBRARY = libpython3.x.a without installing it)
@@ -116,7 +169,7 @@ if lib:
     print("-DPython3_LIBRARY=" + lib)
 print("-DPython3_INCLUDE_DIR=" + s.get_path("include"))"""
 PYTHON_SETUP = [
-    'CANOP_PYTHON=$(command -v python3) || { echo "canoP needs the python3 of a Python environment (numpy, pybind11 3.1.0) in the PATH"; exit 1; }',
+    'CANOP_PYTHON=$(command -v python3) || { echo "canoP needs a python3 (>= 3.11) in the PATH"; exit 1; }',
     'mapfile -t CANOP_PYTHON_ARGS < <("$CANOP_PYTHON" -c %s)' % shlex.quote(_PYTHON_CMAKE_ARGS),
 ]
 PYTHON_ARGS = '"${CANOP_PYTHON_ARGS[@]}"'
@@ -490,22 +543,25 @@ class Settings:
     source_dir: str = DEFAULT_SOURCE_DIR
     build_dir: str = ""  # empty: <source>/_build
     dim: int = DIMS[0]  # executable canoP_2d or canoP_3d
+    # environment, CMake options and Slurm lines of the runs: those of the current backend (BACKEND_FIELDS);
+    # backend_profiles keeps those of the other backends, switched with the backend (switch_backend)
     env_setup: str = DEFAULT_ENV
     cmake_options: str = DEFAULT_CMAKE
     build_jobs: int = 8
     build_launcher: str = BUILD_LAUNCHERS[0]  # direct: on this node; sbatch: a Slurm job on a compute node
-    build_slurm_options: str = DEFAULT_BUILD_SLURM  # Slurm lines of a build job, editable by the user only
+    # Slurm lines of a build job (one task, build_jobs cores), editable by the user only
+    build_slurm_options: str = field(default_factory=lambda: prefill_slurm("build"))
     run_dir: str = ""  # empty: <build>/runs/<ini name>
     launcher: str = LAUNCHERS[0]
     nprocs: int = 1
     omp_threads: int = 0  # 0: OMP_NUM_THREADS left unset
     extra_args: str = ""
-    slurm_options: str = DEFAULT_SLURM
+    slurm_options: str = field(default_factory=lambda: prefill_slurm("cpu"))
     # Kokkos backend and architectures: each combination has its own build directory
     kokkos_backend: str = "OpenMP"
     kokkos_arch_host: str = ""  # Kokkos_ARCH_<name>, empty: none (compiler default)
-    kokkos_arch_gpu: str = ""  # GPU backends only
-    gpu_env_setup: str = DEFAULT_GPU_ENV  # shell lines added for the GPU backends (e.g. module load cuda/...)
+    kokkos_arch_gpu: str = PREFILL_ARCH_GPU  # GPU backends only (required to build)
+    backend_profiles: dict = field(default_factory=lambda: {"Cuda": default_profile("Cuda")})
     gpus_per_task: int = 1  # GPU backends: GPUs per MPI process (gres: per node)
     gpu_request: str = GPU_REQUESTS[0]
     # limits of the campaigns driven by an agent (MCP tools), editable by the user only
@@ -526,18 +582,47 @@ class Settings:
             self.dim = DIMS[0]
         if self.build_launcher not in BUILD_LAUNCHERS:
             self.build_launcher = BUILD_LAUNCHERS[0]
-        # the Kokkos of pykokkos-base: OpenMP or Cuda; its architectures are those chosen here when
-        # canoP builds it, those of its install otherwise
+        # the shared Kokkos built by canoP for pykokkos: OpenMP or Cuda
         if self.kokkos_backend not in PYKOKKOS_BACKENDS:
             self.kokkos_backend = PYKOKKOS_BACKENDS[0]
-        if not self.pykokkos_build:
-            self.kokkos_arch_host = ""
-            self.kokkos_arch_gpu = ""
+        profiles = self.backend_profiles if isinstance(self.backend_profiles, dict) else {}
+        self.backend_profiles = {
+            b: {k: str(p.get(k, "")) for k in BACKEND_FIELDS}
+            for b, p in profiles.items()
+            if b in PYKOKKOS_BACKENDS and isinstance(p, dict)
+        }
+        # the backend and architectures come from the settings, not from the CMake options
+        self.cmake_options = clean_cmake_options(self.cmake_options)
+        for p in self.backend_profiles.values():
+            p["cmake_options"] = clean_cmake_options(p["cmake_options"])
 
     @classmethod
     def from_dict(cls, data):
+        data = dict(data or {})
         names = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in (data or {}).items() if k in names})
+        settings = cls(**{k: v for k, v in data.items() if k in names})
+        # settings saved before the profiles of the backends (one environment, plus lines added for the
+        # GPU backends; one set of Slurm lines): the environment of a GPU backend is the former one with
+        # the former GPU lines (the pre-filled ones when there were none), the pre-filled Slurm lines of
+        # the CPU partition become those of the GPU partition for a GPU backend
+        if "backend_profiles" not in data:
+            env = settings.env_setup
+            gpu_lines = str(data.get("gpu_env_setup") or "").strip()
+            slurm = settings.slurm_options
+
+            def profile(b):
+                gpu = b in GPU_BACKENDS
+                p = default_profile(b, env, settings.cmake_options, settings.kokkos_arch_gpu)
+                if gpu:
+                    p["env_setup"] = env.rstrip("\n") + "\n" + (gpu_lines or "\n".join(PREFILL_GPU_LINES))
+                if slurm.strip() != prefill_slurm("cpu" if gpu else "gpu", settings.kokkos_arch_gpu):
+                    p["slurm_options"] = slurm
+                return p
+
+            current = profile(settings.kokkos_backend)
+            settings.env_setup, settings.slurm_options = current["env_setup"], current["slurm_options"]
+            settings.backend_profiles = {b: profile(b) for b in PYKOKKOS_BACKENDS if b != settings.kokkos_backend}
+        return settings
 
     def to_dict(self):
         return asdict(self)
@@ -550,12 +635,20 @@ class Settings:
     def gpu(self):
         return self.kokkos_backend in GPU_BACKENDS
 
-    @property
-    def pykokkos_build(self):
-        """canoP builds the shared Kokkos, pykokkos-base and pykokkos (CANOP_PYKOKKOS_BUILD, the default),
-        unless the CMake options turn it off: Kokkos_ROOT and pykokkos of the environment then."""
-        return not re.search(r"-DCANOP_PYKOKKOS_BUILD(:BOOL)?=(OFF|0|FALSE|NO|N)(\s|$)", self.cmake_options,
-                             re.I)
+    def switch_backend(self, backend):
+        """Make backend the current one: the environment, CMake options and Slurm lines of the current
+        backend are kept in backend_profiles, and those of the new one (kept, or pre-filled from the
+        current ones) become the current fields."""
+        if backend == self.kokkos_backend or backend not in PYKOKKOS_BACKENDS:
+            return
+        profiles = dict(self.backend_profiles)
+        profiles[self.kokkos_backend] = {k: getattr(self, k) for k in BACKEND_FIELDS}
+        new = profiles.pop(backend, None) or default_profile(backend, self.env_setup, self.cmake_options,
+                                                             self.kokkos_arch_gpu)
+        for k in BACKEND_FIELDS:
+            setattr(self, k, new.get(k, ""))
+        self.kokkos_backend = backend
+        self.backend_profiles = profiles
 
     @property
     def variant(self):
@@ -575,19 +668,14 @@ class Settings:
         return base if self.variant == "openmp" else base + "_" + self.variant
 
     def cmake_args(self):
-        """CMake options with the backend and architectures of the settings (replacing those written
-        there). canoP uses the shared Kokkos of pykokkos-base, never the static one of kalypsso-core:
-        the Kokkos that canoP builds (architectures of the settings), or that of the environment."""
-        args = [a for a in shlex.split(self.cmake_options)
-                if not a.startswith(("-DKALYPSSO_CORE_KOKKOS_BACKEND=", "-DKokkos_ARCH_",
-                                     "-DKALYPSSO_CORE_KOKKOS_BUILD="))]
-        args.append("-DKALYPSSO_CORE_KOKKOS_BUILD=OFF")
+        """CMake options of the current backend with its backend and architectures (replacing those
+        written there): those of the shared Kokkos that canoP builds for pykokkos."""
+        args = [a for a in cmake_words(self.cmake_options) if not a.startswith(MANAGED_CMAKE_OPTIONS)]
         args.append("-DKALYPSSO_CORE_KOKKOS_BACKEND=%s" % self.kokkos_backend)
-        if self.pykokkos_build:
-            if self.kokkos_arch_host:
-                args.append("-DKokkos_ARCH_%s=ON" % self.kokkos_arch_host)
-            if self.gpu and self.kokkos_arch_gpu:
-                args.append("-DKokkos_ARCH_%s=ON" % self.kokkos_arch_gpu)
+        if self.kokkos_arch_host:
+            args.append("-DKokkos_ARCH_%s=ON" % self.kokkos_arch_host)
+        if self.gpu and self.kokkos_arch_gpu:
+            args.append("-DKokkos_ARCH_%s=ON" % self.kokkos_arch_gpu)
         return " ".join(shlex.quote(a) for a in args)
 
     def python_args(self):
@@ -604,17 +692,24 @@ class Settings:
 
     def compiler_args(self):
         """Shell words giving cmake the compiler of a Cuda build, which Kokkos requires with Cuda: the
-        nvcc_wrapper of Kokkos (of its sources when canoP builds it, of the Kokkos of the environment,
-        Kokkos_ROOT, otherwise), unless the CMake options name a compiler."""
+        nvcc_wrapper of the sources of Kokkos, unless the CMake options name a compiler."""
         if self.kokkos_backend != "Cuda" or "-DCMAKE_CXX_COMPILER=" in self.cmake_options:
             return ""
-        if self.pykokkos_build:
-            return shlex.quote("-DCMAKE_CXX_COMPILER=" + self.nvcc_wrapper())
-        return '"-DCMAKE_CXX_COMPILER=${Kokkos_ROOT:?the Kokkos of pykokkos with Cuda (GPU environment)}/bin/nvcc_wrapper"'
+        return shlex.quote("-DCMAKE_CXX_COMPILER=" + self.nvcc_wrapper())
 
     def environment(self):
-        """Shell lines before cmake and the solver: env_setup, and gpu_env_setup for the GPU backends."""
-        return self.env_setup + ("\n" + self.gpu_env_setup if self.gpu and self.gpu_env_setup.strip() else "")
+        """Shell lines before cmake and the solver: the environment of the current backend."""
+        return self.env_setup
+
+    def environment_problem(self):
+        """Why the environment cannot be used as is, or None: a line (not a comment) that still has a
+        <...> to replace (e.g. <venv> copied from an example; bash would read it as a redirection)."""
+        for line in self.env_setup.splitlines():
+            code = line.split("#", 1)[0]
+            m = re.search(r"<[A-Za-z][\w .-]*>", code)
+            if m:
+                return "the %s environment has %s to replace: %s" % (self.kokkos_backend, m.group(0), line.strip())
+        return None
 
     def run_directory(self, name):
         if self.run_dir:
@@ -779,7 +874,9 @@ class Driver:
         os.makedirs(s.build, exist_ok=True)
         if not os.path.isfile(os.path.join(s.build, "CMakeCache.txt")):
             configure = True
-        if configure and s.pykokkos_build and s.gpu and not s.kokkos_arch_gpu:
+        if s.environment_problem():
+            return False, s.environment_problem()
+        if configure and s.gpu and not s.kokkos_arch_gpu:
             return False, ("choose the GPU architecture (Kokkos_ARCH, e.g. AMPERE80 for an A100): the Kokkos "
                            "built by canoP is compiled for it, and a build node has no GPU to find it")
         jobs = max(1, int(s.build_jobs))
@@ -853,6 +950,8 @@ class Driver:
             return False, "no %s executable in %s, build first" % (s.exe_name, os.path.join(s.build, "src"))
         if not ini_text.strip():
             return False, "the parameter file is empty"
+        if s.environment_problem():
+            return False, s.environment_problem()
         run_dir = s.run_directory(name)
         os.makedirs(run_dir, exist_ok=True)
         ini_name = name + ".ini"
@@ -920,15 +1019,13 @@ class Driver:
         return "stopped: " + ", ".join(stopped) if stopped else "nothing to stop"
 
 
-def kokkos_options(source, pykokkos_build=True):
+def kokkos_options(source):
     """Backends and architectures that canoP can be built with: {"backends": [...], "host": [(name, label)],
-    "Cuda": [...], "HIP": [...], "SYCL": [...]}. canoP uses the shared Kokkos of pykokkos-base: OpenMP or
-    Cuda. When canoP builds it (pykokkos_build), the architectures are those of the sources of Kokkos;
-    otherwise they are those of its install (none to choose)."""
+    "Cuda": [...], "HIP": [...], "SYCL": [...]}: the shared Kokkos that canoP builds for pykokkos (OpenMP or
+    Cuda), with the architectures of the sources of Kokkos."""
     out = {"backends": list(PYKOKKOS_BACKENDS), "host": [], "Cuda": [], "HIP": [], "SYCL": []}
-    if pykokkos_build:
-        o = kalypsso_kokkos_options(source)
-        out["host"], out["Cuda"] = o["host"], o["Cuda"]
+    o = kalypsso_kokkos_options(source)
+    out["host"], out["Cuda"] = o["host"], o["Cuda"]
     return out
 
 
@@ -960,20 +1057,56 @@ def kalypsso_kokkos_options(source):
     return out
 
 
-def slurm_partitions():
-    """[(name, gres)] of the Slurm partitions, or [] without Slurm."""
+@functools.lru_cache(maxsize=1)
+def slurm_partitions_info():
+    """The Slurm partitions (sinfo, once): [{"name", "default", "gpus" (per node), "limit" (time limit),
+    "seconds", "cpus" (per node), "nodes", "gres"}], or [] without Slurm."""
     try:
-        q = subprocess.run(["sinfo", "-h", "-o", "%P|%G"], env=clean_env(), capture_output=True, text=True,
-                           timeout=20)
+        q = subprocess.run(["sinfo", "-h", "-o", "%P|%G|%l|%c|%D"], env=clean_env(), capture_output=True,
+                           text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return []
-    seen = []
+    parts = []
     for line in q.stdout.splitlines():
-        name, _, gres = line.partition("|")
+        name, gres, limit, cpus, nodes = (line.split("|") + [""] * 4)[:5]
+        default = name.endswith("*")
         name = name.rstrip("*")
-        if name and name not in [n for n, _ in seen]:
-            seen.append((name, "" if gres == "(null)" else gres))
-    return seen
+        if name and name not in [p["name"] for p in parts]:
+            m = re.search(r"gpu(?::[\w.-]+)?:(\d+)", gres)
+            parts.append({"name": name, "default": default, "gpus": int(m.group(1)) if m else 0, "limit": limit,
+                          "seconds": _seconds(limit), "cpus": cpus.rstrip("+"), "nodes": nodes,
+                          "gres": "" if gres == "(null)" else gres})
+    return parts
+
+
+def _duration(seconds):
+    """A time limit for people: 30 min, 1 h, 1 j 12 h, sans limite."""
+    if seconds == float("inf"):
+        return "sans limite"
+    d, r = divmod(int(seconds), 86400)
+    h, r = divmod(r, 3600)
+    m = r // 60
+    return " ".join(x for x in ("%d j" % d if d else "", "%d h" % h if h else "", "%d min" % m if m else "") if x) \
+        or "0 min"
+
+
+def slurm_partitions():
+    """[(name, gres)] of the Slurm partitions, or [] without Slurm."""
+    return [(p["name"], p["gres"]) for p in slurm_partitions_info()]
+
+
+def slurm_partitions_text():
+    """One line per Slurm partition with its limits, e.g. 'gpua100 : 1 j max, 9 nœuds de 32 cœurs, 4 GPU
+    par nœud' (the default partition marked by *), or [] without Slurm."""
+    out = []
+    for p in slurm_partitions_info():
+        words = ["%s max" % _duration(p["seconds"])]
+        if p["nodes"] and p["cpus"]:
+            words.append("%s nœuds de %s cœurs" % (p["nodes"], p["cpus"]))
+        if p["gpus"]:
+            words.append("%d GPU par nœud" % p["gpus"])
+        out.append("%s%s : %s" % (p["name"], " *" if p["default"] else "", ", ".join(words)))
+    return out
 
 
 def slurm_jobs_alive(root):

@@ -94,8 +94,10 @@ def save_settings():
         pass
 
 
-def current_settings():
+def current_settings(**override):
+    """The settings of the panel (override: fields given another value)."""
     values = {k: state["s_" + k] for k in SETTING_KEYS}
+    values.update(override)
     for k in ("build_jobs", "nprocs", "omp_threads", "camp_max_submit", "camp_max_runs", "camp_max_nodes",
               "camp_max_cores", "camp_max_core_hours", "gpus_per_task", "camp_max_gpus", "camp_max_gpu_hours"):
         try:
@@ -300,21 +302,41 @@ def on_settings(**_):
     state.run_dir_resolved = current_settings().run_directory(run_name())
     state.build_dir_resolved = current_settings().build
     state.kokkos_is_gpu = current_settings().gpu
-    if state.pykokkos_build != current_settings().pykokkos_build:
-        kokkos_choices(current_settings().source)
+
+
+# the backend whose environment, CMake options and Slurm lines are shown (core.BACKEND_FIELDS)
+_backend_shown = {"backend": None}
+
+
+def select_backend(backend):
+    """Switch to backend: the fields of the current backend are kept, those of the new one shown
+    (Settings.switch_backend). Called when the menu changes, and by the agents (update_settings)."""
+    previous = _backend_shown["backend"]
+    _backend_shown["backend"] = backend
+    if previous is None or previous == backend:
+        state.s_kokkos_backend = backend
+        return
+    s = current_settings(kokkos_backend=previous)
+    s.switch_backend(backend)
+    for k in core.BACKEND_FIELDS + ("backend_profiles", "kokkos_backend"):
+        state["s_" + k] = getattr(s, k)
+
+
+@state.change("s_kokkos_backend")
+def on_backend(s_kokkos_backend, **_):
+    select_backend(s_kokkos_backend)
 
 
 def kokkos_choices(source):
-    """Menus of the Kokkos backend and architectures (read in the sources when canoP builds Kokkos), and
-    the Slurm partitions."""
-    state.pykokkos_build = current_settings().pykokkos_build
-    o = core.kokkos_options(source, state.pykokkos_build)
+    """Menus of the Kokkos backend and architectures (read in the sources of Kokkos), and the Slurm
+    partitions."""
+    o = core.kokkos_options(source)
     none = [{"title": "aucune (défaut du compilateur)", "value": ""}]
     state.kokkos_backends = o["backends"]
     state.kokkos_arch_host_items = none + [{"title": "%s — %s" % (n, l), "value": n} for n, l in o["host"]]
     state.kokkos_arch_gpu_items = {b: none + [{"title": "%s — %s" % (n, l), "value": n} for n, l in o.get(b, [])]
                                    for b in core.GPU_BACKENDS}
-    state.slurm_partitions = ["%s%s" % (n, " (%s)" % g if g else "") for n, g in core.slurm_partitions()]
+    state.slurm_partitions = core.slurm_partitions_text()
 
 
 @ctrl.add("rescan_code")
@@ -901,6 +923,7 @@ def initial_state(source_override=None):
         settings.source_dir = source_override
     for k, v in settings.to_dict().items():
         state["s_" + k] = v
+    _backend_shown["backend"] = settings.kokkos_backend
     state.update(
         {
             "dims": [{"title": "%dD (canoP_%dd)" % (d, d), "value": d} for d in core.DIMS],
@@ -909,7 +932,6 @@ def initial_state(source_override=None):
                                 {"title": "un nœud de calcul (job Slurm, sbatch)", "value": "sbatch"}],
             "gpu_requests": list(core.GPU_REQUESTS),
             "kokkos_backends": ["OpenMP"], "kokkos_arch_host_items": [], "kokkos_arch_gpu_items": {},
-            "pykokkos_build": None,
             "slurm_partitions": [], "build_dir_resolved": "", "kokkos_is_gpu": False,
             "examples": core.example_inis(settings.source),
             "example_choice": None,
@@ -1015,28 +1037,24 @@ def settings_panel():
                            density="compact", hide_details=True, classes="mb-2")
                 v3.VAutocomplete(label="Architecture CPU (Kokkos_ARCH)", v_model=("s_kokkos_arch_host",),
                                  items=("kokkos_arch_host_items",), density="compact", hide_details=True,
-                                 classes="mb-2", v_if="pykokkos_build && kokkos_arch_host_items.length > 1")
-                html.Div("Kokkos (partagé) et pykokkos sont construits avec canoP, pour ce backend et ces "
-                         "architectures (Cuda : choisir l'architecture du GPU, ex. AMPERE80 pour un A100). Avec "
-                         "-DCANOP_PYKOKKOS_BUILD=OFF : ceux de l'environnement (Kokkos_ROOT).",
-                         classes="text-caption mb-2", v_if="pykokkos_build")
-                html.Div("Kokkos et pykokkos de l'environnement (-DCANOP_PYKOKKOS_BUILD=OFF) : la bibliothèque "
-                         "partagée de Kokkos_ROOT, architectures fixées à son installation.",
-                         classes="text-caption mb-2", v_if="!pykokkos_build")
+                                 classes="mb-2", v_if="kokkos_arch_host_items.length > 1")
                 v3.VAutocomplete(label="Architecture GPU (Kokkos_ARCH)", v_model=("s_kokkos_arch_gpu",),
                                  items=("kokkos_arch_gpu_items[s_kokkos_backend] || []",), density="compact",
                                  hide_details=True, classes="mb-2",
-                                 v_if="pykokkos_build && kokkos_is_gpu && "
-                                      "(kokkos_arch_gpu_items[s_kokkos_backend] || []).length > 1")
-                v3.VTextarea(label="Environnement GPU (ajouté pour ce backend, ex. module load cuda/…)",
-                             v_model=("s_gpu_env_setup",), rows=2, auto_grow=True, density="compact",
-                             hide_details=True, classes="mb-2 mono", v_if="kokkos_is_gpu")
+                                 v_if="kokkos_is_gpu && (kokkos_arch_gpu_items[s_kokkos_backend] || []).length > 1")
+                html.Div("Kokkos (partagé) et pykokkos sont construits avec canoP pour ce backend et ces "
+                         "architectures (GPU : celle du GPU des runs, ex. AMPERE80 pour un A100). L'environnement, "
+                         "les options CMake et les options Slurm des runs sont propres à chaque backend : ils "
+                         "changent avec lui.", classes="text-caption mb-2")
                 html.Div("Build de cette variante : {{ build_dir_resolved }}", classes="text-caption mb-2",
                          style="word-break: break-all")
-                v3.VTextarea(label="Environnement (modules…)", v_model=("s_env_setup",), rows=5,
-                             density="compact", hide_details=True, classes="mb-2 mono")
-                v3.VTextarea(label="Options CMake", v_model=("s_cmake_options",), rows=3, auto_grow=True,
-                             density="compact", hide_details=True, classes="mb-2 mono")
+                v3.VTextarea(label=("'Environnement ' + s_kokkos_backend + ' (modules…)'",), v_model=("s_env_setup",),
+                             rows=5, density="compact", hide_details=True, classes="mb-2 mono")
+                v3.VTextarea(label=("'Options CMake ' + s_kokkos_backend",), v_model=("s_cmake_options",), rows=3,
+                             auto_grow=True, density="compact", hide_details=True, classes="mb-2 mono")
+                html.Div("Le backend et les architectures de Kokkos viennent des menus ci-dessus : le studio retire "
+                         "-DKALYPSSO_CORE_KOKKOS_BACKEND, -DKokkos_ARCH_… et -DKALYPSSO_CORE_KOKKOS_BUILD de ces "
+                         "options.", classes="text-caption mb-2")
                 v3.VTextField(label="Jobs de compilation", v_model=("s_build_jobs",), type="number",
                               density="compact", hide_details=True, classes="mb-2",
                               title="sur un nœud de calcul : les cœurs demandés (--cpus-per-task)")
@@ -1075,11 +1093,13 @@ def settings_panel():
                                density="compact", hide_details=True)
                 v3.VTextField(label="Arguments supplémentaires", v_model=("s_extra_args",), density="compact",
                               hide_details=True, classes="mb-2")
-                v3.VTextarea(label="Options Slurm (#SBATCH)", v_model=("s_slurm_options",), rows=4,
+                v3.VTextarea(label=("'Options Slurm des runs ' + s_kokkos_backend + ' (#SBATCH)'",),
+                             v_model=("s_slurm_options",), rows=4,
                              density="compact", hide_details=True, classes="mono",
                              v_show="s_launcher === 'sbatch'")
-                html.Div("Partitions : {{ slurm_partitions.join(', ') }}", v_if="slurm_partitions.length",
-                         classes="text-caption mt-1", v_show="s_launcher === 'sbatch'")
+                html.Div("Partitions de ce cluster (* : par défaut) :\n{{ slurm_partitions.join('\\n') }}",
+                         v_if="slurm_partitions.length", classes="text-caption mt-1",
+                         style="white-space: pre-line", v_show="s_launcher === 'sbatch'")
                 html.Div("Garde-fous des campagnes lancées par un agent", classes="text-subtitle-2 mt-4")
                 html.Div("Au-delà, l'agent doit demander votre accord. Ces valeurs ne sont modifiables que "
                          "par vous.", classes="text-caption text-medium-emphasis mb-2")

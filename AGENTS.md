@@ -64,10 +64,12 @@ a file of the physics recompiles the kernels of that model at its next run (abou
 canoP runs on the host (Kokkos backend OpenMP) or on a GPU (Cuda, with the architecture of the GPU,
 e.g. `kokkos_arch_gpu = AMPERE80` for an A100). canoP builds its shared Kokkos (at the first
 configuration of a build directory, a few minutes), pykokkos-base and pykokkos (submodule
-`external/pykokkos`); the Python environment (a venv with numpy and pybind11 3.1.0) is given by the
-environment of the settings (user only). `build_launcher = sbatch` compiles on a compute node (a
-Slurm job of `build_jobs` cores; Cuda needs no GPU to compile). On a GPU the kernels of the physics
-are compiled by the first run on a GPU node (20 to 45 s each), not on a login node.
+`external/pykokkos`). Each backend has its own environment, CMake options and Slurm lines of the
+runs (user only, switched with `kokkos_backend`); the environment gives a python3, from which canoP
+makes its venv `.local/python<version>` (numpy, h5py, pybind11 3.1.0) when it lacks them.
+`build_launcher = sbatch` compiles on a compute node (a Slurm job of `build_jobs` cores; Cuda needs
+no GPU to compile). On a GPU the kernels of the physics are compiled by the first run on a GPU node
+(20 to 45 s each), not on a login node.
 
 ## Developing canoP studio itself
 

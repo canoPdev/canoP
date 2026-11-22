@@ -28,7 +28,8 @@ the view, look at images of the results and compute statistics.
 The settings panel on the left holds the build settings (sources, build
 directory, dimension, Kokkos backend and architectures, modules, cmake
 options, where to compile) and the run settings (run directory, launcher, MPI
-processes, OpenMP threads, Slurm options).
+processes, OpenMP threads, Slurm options). The environment, the CMake options
+and the Slurm lines of the runs are those of the Kokkos backend chosen.
 
 ## canoP with its physics in Python
 
@@ -36,45 +37,51 @@ canoP embeds the Python of the environment, and builds its shared Kokkos,
 pykokkos-base and pykokkos itself (see the Compilation section of the main
 `Readme.md`):
 
-- **Environment** (settings panel, user only): it must put a Python with
-  numpy and pybind11 3.1.0 (h5py for the tools) first in the `PATH`, for the
-  build and for the runs; a venv is enough:
-
-  ```bash
-  python3 -m venv <venv> && <venv>/bin/pip install numpy h5py pybind11==3.1.0
-  export PATH=<venv>/bin:$PATH
-  export CXX=g++ CC=gcc
-  ```
-
-  The build gives that `python3`, its shared library and its headers to
-  cmake, unless the CMake options name a `-DPython3_EXECUTABLE`. The runs
+- **Environment, CMake options, Slurm lines of the runs** (settings panel,
+  user only): each Kokkos backend has its own, switched with the backend
+  (the Cuda environment adds the CUDA toolkit, the Cuda Slurm lines give a
+  GPU partition). The environment gives the compilers, CMake, MPI, HDF5
+  and a `python3` (>= 3.11, e.g. that of a module): the build gives it to
+  cmake, unless the CMake options name a `-DPython3_EXECUTABLE`. When it
+  lacks numpy or pybind11 3.1.0, the first configuration makes the venv
+  `<canoP>/.local/python<version>` from it (numpy, h5py, pybind11 3.1.0; pip needs
+  access to PyPI once), shared by all the build directories; a Python that
+  has them (a venv or a conda environment first in the `PATH`) is used as is. The runs
   need the compiler and cmake as well: pykokkos compiles the kernels of the
   physics at their first use.
+- **Pre-filled values**: the Slurm lines give a partition of the cluster
+  found with `sinfo` (the default one for the CPU runs and the builds, one
+  with GPUs for the GPU runs, preferably the one whose name tells the GPU of
+  the architecture: `a100` for `AMPERE80`), one hour or less; the partitions
+  and their limits are listed under the Slurm options of the runs. The
+  modules and the GPU architecture cannot be found: where a module system is
+  found, those of the Ruche cluster (Paris-Saclay), elsewhere comments. The
+  studio depends on none of these values: edit them for another machine. The
+  environment is kept to the minimum: the modules (a Python one included)
+  and `export CC=gcc CXX=g++` (the gcc module has no `cc`); the CUDA module
+  for Cuda.
+- **CMake options**: one per line or several per line (a line may end with
+  `\`). The studio adds the backend and the architectures of Kokkos, and
+  removes `-DKALYPSSO_CORE_KOKKOS_BACKEND`, `-DKokkos_ARCH_*` and
+  `-DKALYPSSO_CORE_KOKKOS_BUILD` from the field.
 - **Kokkos**: the first configuration of a build directory builds and
   installs the shared Kokkos of canoP in `<build>/_deps/kokkos` (a few
   minutes), with the backend (OpenMP or Cuda) and the architectures of the
   settings (`Kokkos_ARCH`); each combination has its own build directory
-  (`<build>_cuda_ampere80`). pykokkos-base is compiled with canoP. The studio
-  always adds `-DKALYPSSO_CORE_KOKKOS_BUILD=OFF` (canoP never uses the static
-  Kokkos of kalypsso-core). With `-DCANOP_PYKOKKOS_BUILD=OFF` in the CMake
-  options, the environment gives Kokkos and pykokkos instead (`Kokkos_ROOT`,
-  pykokkos installed in its Python), without architecture to choose.
+  (`<build>_cuda_ampere80`). pykokkos-base is compiled with canoP.
 - **Build on a compute node**: "Compiler sur" (`build_launcher`) chooses
   this node (`direct`) or a Slurm job (`sbatch`): one task with "Jobs de
   compilation" cores, the Slurm lines of the build (user only, partition
   and time). The log is `<build>/canoP_build.log` as for a direct build.
   A Cuda build needs no GPU: it can be done on a CPU node.
 - **GPU (Cuda)**: choose the architecture of the GPU (`AMPERE80` for an
-  A100: the build node has no GPU to detect it). The GPU environment (user
-  only, added after the environment for the Cuda backend) gives the CUDA
-  toolkit (`module load cuda/13.0.2/none-none` on Ruche: A100 of `gpua100`,
-  not the V100 of `gpu` and `gpu_test`). The build gives cmake the
+  A100: the build node has no GPU to detect it). The build gives cmake the
   `nvcc_wrapper` of the sources of Kokkos as the C++ compiler, and canoP
   applies its kalypsso-core patch (`cmake/patches/`). The kernels of the
   physics are compiled by the first run on a GPU node (nvcc, 20 to 45 s
   each, more on a loaded file system): importing pykokkos initializes
-  Kokkos, which needs a GPU. The Slurm lines give the GPU partition; the
-  GPUs are requested by `--gpus-per-task` or `--gres=gpu:G` (setting).
+  Kokkos, which needs a GPU. The GPUs are requested by `--gpus-per-task` or
+  `--gres=gpu:G` (setting).
 - **Dimension**: one executable per dimension, `<build>/src/canoP_2d` and
   `canoP_3d`; the build makes the one of the settings. The model of the
   physics (`physics/<model>/`) is chosen in the ini, `simulation.model`.
@@ -119,7 +126,7 @@ en direct       : http://localhost:8090/index.html?secret=...
 - With code-server, open the first address, on the same host and port as
   code-server itself. code-server forwards `/proxy/<port>/` to the
   application, and asks for its own login first. This only works when the
-  application runs on the node of code-server (ruche01 vs ruche02): start it
+  application runs on the node of code-server (one login node of several): start it
   from a code-server terminal. The address is only printed in that case.
 - Otherwise, open an ssh tunnel from your machine, then open the second
   address:

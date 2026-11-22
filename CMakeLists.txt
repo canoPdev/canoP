@@ -69,6 +69,10 @@ include(cmake/setup_install.cmake)
 # ##################################################################################################
 # ##################################################################################################
 
+# Python, pybind11 and, by default, the shared Kokkos and pykokkos built here (before kalypsso-core,
+# which uses this Kokkos)
+include(cmake/pykokkos.cmake)
+
 include(cmake/build_or_find_kalypsso_core.cmake)
 
 # build canoP

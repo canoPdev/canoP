@@ -63,9 +63,13 @@ The code is organized as follows:
 Dependencies
 ============
 
-The code relies on the kalypsso library that is integrated as a git
-submodule. The other dependencies are MPI, HDF5, CMake, and for the physics Python 3.11 to 3.13
-with pybind11 3.1.0, numpy, h5py and pykokkos (see Compilation).
+The code relies on the kalypsso library and on pykokkos, integrated as git submodules (see
+Compilation). The other dependencies are MPI, HDF5, CMake, and a Python 3.11 to 3.13 environment
+with numpy and pybind11 3.1.0 (h5py for the tools and the tests): a venv is enough,
+
+```bash
+python3 -m venv <venv> && <venv>/bin/pip install numpy h5py pybind11==3.1.0
+```
 
 On MacOS  with [HomeBrew](https://brew.sh):
 
@@ -93,7 +97,7 @@ module load gcc/15.1.0/gcc-15.1.0
 module load cmake/3.31.9/gcc-15.1.0
 module load openmpi/4.1.8/gcc-15.1.0-cuda
 module load  hdf5/1.12.1/gcc-15.1.0-openmpi-cuda
-module load miniforge3/25.3.0-3/none-none   # Python environment of pykokkos
+module load miniforge3/25.3.0-3/none-none   # the Python of the venv
 ```
 
 The code is version controlled with git on the
@@ -107,21 +111,20 @@ git clone --recurse-submodules https://gitlab.maisondelasimulation.fr/canoP/cano
 Compilation
 ===========
 
-canoP and pykokkos share one Kokkos runtime: a shared Kokkos library, used by pykokkos-base,
-by the kernels compiled by pykokkos and by canoP. canoP needs the pykokkos version that uses
-Kokkos 4.7.1 (commit ``a1878c9``, the next ones use Kokkos 5), installed in a Python environment
-with pybind11 3.1.0, numpy and h5py:
+canoP and pykokkos share one Kokkos runtime: a shared Kokkos library, used by canoP,
+kalypsso-core, pykokkos-base (the Python bindings of Kokkos) and the kernels compiled by pykokkos
+during the runs. canoP builds them in its build directory (``CANOP_PYKOKKOS_BUILD=ON``, the
+default, ``cmake/pykokkos.cmake``):
 
-    $ cmake -S external/kalypsso-core/external/kokkos -B build-kokkos -DBUILD_SHARED_LIBS=ON \
-        -DKokkos_ENABLE_OPENMP=ON -DKokkos_ENABLE_SERIAL=ON -DCMAKE_INSTALL_PREFIX=<kokkos>
-    $ cmake --build build-kokkos --target install
-    $ git clone https://github.com/kokkos/pykokkos && git -C pykokkos checkout a1878c9
-    $ cd pykokkos && python install_base.py install -- -DENABLE_INTERNAL_KOKKOS=OFF \
-        -DKokkos_ROOT=<kokkos> -DENABLE_LAYOUTS=ON -DENABLE_MEMORY_TRAITS=OFF -DENABLE_VIEW_RANKS=3 \
-        -DENABLE_OPENMP=ON -DENABLE_SERIAL=ON -DENABLE_CUDA=OFF -DENABLE_THREADS=OFF
-    $ pip install --no-deps -e pykokkos
+* Kokkos (``external/kalypsso-core/external/kokkos``), shared, built and installed at the first
+  configuration in ``<build>/_deps/kokkos/install`` (again only when its options change);
+* pykokkos-base (``external/pykokkos/base``) with this Kokkos and the pybind11 of the environment,
+  during the build, used from ``<build>/_deps/pykokkos-base``. Only the views of canoP are
+  compiled: ``LayoutRight``, ranks 1 to 3, no memory traits;
+* pykokkos (``external/pykokkos``, pure Python, commit ``a1878c9``: the next ones use Kokkos 5),
+  used from the sources.
 
-Configure canoP with this Kokkos (not the one of kalypsso-core) and this Python:
+Configure with the python of the environment:
 
 ```bash
 cmake -B _build/ -S . \
@@ -130,8 +133,7 @@ cmake -B _build/ -S . \
   -DKALYPSSO_CORE_KOKKOS_BACKEND=OpenMP \
   -DKALYPSSO_CORE_BUILD_P4EST=ON \
   -DKALYPSSO_CORE_BUILD_SPDLOG=ON \
-  -DKokkos_ROOT=<kokkos> \
-  -DPython3_EXECUTABLE=<python> -DPython3_LIBRARY=<libpython3.x.so> -DPython3_INCLUDE_DIR=<...>
+  -DPython3_EXECUTABLE=<venv>/bin/python3
 ```
 
 Build:
@@ -143,27 +145,30 @@ cmake --build _build/ --parallel 4
 This will produce two executables, ``_build/src/canoP_2d`` and
 ``_build/src/canoP_3d``.
 
-On GPUs (Cuda), the shared Kokkos and pykokkos-base are built with Cuda (and OpenMP, Serial for
-the host), with the ``nvcc_wrapper`` of Kokkos as the C++ compiler:
+On GPUs (Cuda), Kokkos is built with Cuda (and OpenMP, Serial for the host), with the
+``nvcc_wrapper`` of Kokkos as the C++ compiler and the architecture of the GPU:
 
-    $ cmake -S external/kalypsso-core/external/kokkos -B build-kokkos -DBUILD_SHARED_LIBS=ON \
-        -DCMAKE_CXX_COMPILER=$PWD/external/kalypsso-core/external/kokkos/bin/nvcc_wrapper \
-        -DKokkos_ENABLE_CUDA=ON -DKokkos_ENABLE_CUDA_CONSTEXPR=ON -DKokkos_ARCH_AMPERE80=ON \
-        -DKokkos_ENABLE_OPENMP=ON -DKokkos_ENABLE_SERIAL=ON -DCMAKE_INSTALL_PREFIX=<kokkos>
-    $ cmake --build build-kokkos --target install
-    $ cd pykokkos/base && PYKOKKOS_BASE_SETUP_ARGS="-DCMAKE_CXX_COMPILER=<kokkos>/bin/nvcc_wrapper \
-        -DENABLE_INTERNAL_KOKKOS=OFF -DKokkos_ROOT=<kokkos> -DENABLE_LAYOUTS=ON \
-        -DENABLE_MEMORY_TRAITS=OFF -DENABLE_VIEW_RANKS=3 -DENABLE_CUDA=ON -DENABLE_OPENMP=ON \
-        -DENABLE_SERIAL=ON -DENABLE_THREADS=OFF" python -m pip install .
+```bash
+  -DKALYPSSO_CORE_KOKKOS_BACKEND=Cuda \
+  -DCMAKE_CXX_COMPILER=$PWD/external/kalypsso-core/external/kokkos/bin/nvcc_wrapper \
+  -DKokkos_ARCH_AMPERE80=ON
+```
 
-and canoP is configured as above with ``-DCMAKE_CXX_COMPILER=<kokkos>/bin/nvcc_wrapper`` and
-``-DKALYPSSO_CORE_KOKKOS_BACKEND=Cuda``. Kokkos refuses Cuda relocatable device code with a shared
-library: the configuration applies ``cmake/patches/kalypsso-core-cuda-device-code-in-headers.patch``
-to ``external/kalypsso-core`` (its device functions in its headers), until kalypsso-core has it.
-Importing pykokkos initializes Kokkos, which needs a GPU: the kernels of the physics are compiled at
-the first run on a GPU node (with nvcc, about 20 to 45 s each), not on a login node. On Ruche: the
-module ``cuda/13.0.2/none-none`` (it accepts gcc 15) and the A100 of the partition ``gpua100`` (CUDA
-13 does not compile for the V100 of ``gpu`` and ``gpu_test``).
+Other options of this Kokkos: ``-DCANOP_KOKKOS_CMAKE_ARGS="-DKokkos_...=...;..."``. With nvcc, each of the
+24 files of view bindings of pykokkos-base needs 4.6 to 5.6 GB (about 3 min): pykokkos-base is built
+with 8 jobs (``-DCANOP_PYKOKKOS_BASE_JOBS=<n>``), whatever the jobs of the build. Kokkos refuses
+Cuda relocatable device code with a shared library: the configuration applies
+``cmake/patches/kalypsso-core-cuda-device-code-in-headers.patch`` to ``external/kalypsso-core`` (its
+device functions in its headers), until kalypsso-core has it. Importing pykokkos initializes Kokkos,
+which needs a GPU: the kernels of the physics are compiled at the first run on a GPU node (with
+nvcc, about 20 to 45 s each), not on a login node. On Ruche: the module ``cuda/13.0.2/none-none`` (it
+accepts gcc 15) and the A100 of the partition ``gpua100`` (CUDA 13 does not compile for the V100 of
+``gpu`` and ``gpu_test``).
+
+With ``-DCANOP_PYKOKKOS_BUILD=OFF``, Kokkos and pykokkos are installed outside: a shared Kokkos 4.7.1
+(``-DKokkos_ROOT=<kokkos>``), pykokkos-base built with it (``python install_base.py install --
+-DENABLE_INTERNAL_KOKKOS=OFF -DKokkos_ROOT=<kokkos> ...`` in ``external/pykokkos``) and pykokkos
+(``pip install --no-deps -e external/pykokkos``) in the Python environment given to cmake.
 
 canoP embeds the Python interpreter, gives its arrays to the kernels of
 ``physics`` without copy, and pykokkos runs them with the Kokkos runtime of canoP.

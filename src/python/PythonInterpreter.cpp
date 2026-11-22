@@ -112,11 +112,28 @@ start()
 
   PyConfig config;
   PyConfig_InitPythonConfig(&config);
-  // the Python of the build (its standard library and pykokkos), unless PYTHONHOME is set
+  // the Python of the build, found from its executable as when it runs (the prefix of a conda
+  // environment, or the base Python and the site-packages of a venv), unless PYTHONHOME is set
   if (std::getenv("PYTHONHOME") == nullptr)
-    PyConfig_SetBytesString(&config, &config.home, CANOP_PYTHON_HOME);
+    PyConfig_SetBytesString(&config, &config.program_name, CANOP_PYTHON_EXECUTABLE);
   config.install_signal_handlers = 0; // keep the signal handlers of canoP and MPI
   g_interpreter = std::make_unique<py::scoped_interpreter>(&config, 0, nullptr, false);
+
+  // pykokkos and pykokkos-base built with canoP (CANOP_PYKOKKOS_BUILD), first in sys.path
+  {
+    auto              path = py::module_::import("sys").attr("path");
+    std::string const dirs = CANOP_PYTHON_PATH;
+    int               index = 0;
+    for (std::size_t begin = 0; begin < dirs.size();)
+    {
+      std::size_t end = dirs.find(':', begin);
+      if (end == std::string::npos)
+        end = dirs.size();
+      if (end > begin)
+        path.attr("insert")(index++, dirs.substr(begin, end - begin));
+      begin = end + 1;
+    }
+  }
 
   // the Kokkos of canoP for the kernels compiled by pykokkos, and the directory of the compiled
   // kernels (shared by the runs)

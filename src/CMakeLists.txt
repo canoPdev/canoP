@@ -16,39 +16,19 @@ set(CANOP_SRCS
     Simulation.h
     Simulation_impl.h)
 
-# Kokkos installed outside (KALYPSSO_CORE_KOKKOS_BUILD=OFF): its imported targets are only visible in
+# the shared Kokkos built by canoP (cmake/pykokkos.cmake): its imported targets are only visible in
 # the directory of kalypsso-core
 if(NOT TARGET Kokkos::kokkos)
   find_package(Kokkos CONFIG REQUIRED)
 endif()
 
-# the physics of the models is written in Python with pykokkos (physics/): canoP embeds
-# the interpreter, and pykokkos runs its kernels with the Kokkos runtime of canoP (one shared Kokkos
-# library)
-get_target_property(CANOP_KOKKOS_CORE_TYPE Kokkos::kokkoscore TYPE)
-if(NOT CANOP_KOKKOS_CORE_TYPE STREQUAL "SHARED_LIBRARY")
-  message(FATAL_ERROR "canoP needs the shared Kokkos library of pykokkos-base: -DCANOP_PYKOKKOS_BUILD=ON, or "
-                      "-DKALYPSSO_CORE_KOKKOS_BUILD=OFF -DKokkos_ROOT=<install of Kokkos> (see Readme.md)")
-endif()
-# the interpreter of the environment (Python and pybind11: cmake/pykokkos.cmake), found by its
-# executable: a conda environment or a venv
+# the physics of the models is written in Python with pykokkos (physics/): canoP embeds the
+# interpreter of the environment (Python and pybind11: cmake/pykokkos.cmake), found by its executable
+# (a venv or a conda environment), and pykokkos runs its kernels with the Kokkos runtime of canoP
 execute_process(
   COMMAND ${Python3_EXECUTABLE} -c "import sys; print(sys.executable)"
   OUTPUT_VARIABLE CANOP_PYTHON_EXECUTABLE
   OUTPUT_STRIP_TRAILING_WHITESPACE)
-if(NOT CANOP_PYKOKKOS_BUILD)
-  # found, not imported: importing pykokkos initializes Kokkos, which needs a GPU with Cuda (none on
-  # a login node)
-  execute_process(
-    COMMAND ${Python3_EXECUTABLE} -c
-            "import importlib.util, sys; sys.exit(importlib.util.find_spec('pykokkos') is None)"
-    RESULT_VARIABLE CANOP_PYKOKKOS_STATUS
-    OUTPUT_QUIET ERROR_QUIET)
-  if(NOT CANOP_PYKOKKOS_STATUS EQUAL 0)
-    message(FATAL_ERROR "canoP: ${Python3_EXECUTABLE} cannot import pykokkos (see Readme.md)")
-  endif()
-  set(CANOP_PYTHON_PATH "")
-endif()
 message(STATUS "canoP: physics with pykokkos (python ${CANOP_PYTHON_EXECUTABLE}, kernels in ${CMAKE_BINARY_DIR}/pykokkos_cache)")
 
 add_library(canop ${CANOP_SRCS})
@@ -86,9 +66,6 @@ foreach(DIM 2 3)
   if(KALYPSSO_CORE_USE_CPPTRACE)
     target_link_libraries(${EXE_NAME} PRIVATE cpptrace::cpptrace)
   endif()
-  # pykokkos-base (CANOP_PYKOKKOS_BUILD) is built with each executable, alongside kalypsso-core and
-  # the library canop
-  if(TARGET pykokkos_base)
-    add_dependencies(${EXE_NAME} pykokkos_base)
-  endif()
+  # pykokkos-base is built with each executable, alongside kalypsso-core and the library canop
+  add_dependencies(${EXE_NAME} pykokkos_base)
 endforeach()

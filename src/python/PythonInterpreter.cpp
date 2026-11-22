@@ -119,7 +119,7 @@ start()
   config.install_signal_handlers = 0; // keep the signal handlers of canoP and MPI
   g_interpreter = std::make_unique<py::scoped_interpreter>(&config, 0, nullptr, false);
 
-  // pykokkos and pykokkos-base built with canoP (CANOP_PYKOKKOS_BUILD), first in sys.path
+  // pykokkos and pykokkos-base built with canoP (cmake/pykokkos.cmake), first in sys.path
   {
     auto              path = py::module_::import("sys").attr("path");
     std::string const dirs = CANOP_PYTHON_PATH;

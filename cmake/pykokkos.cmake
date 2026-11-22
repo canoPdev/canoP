@@ -2,8 +2,7 @@
 # pykokkos: the physics of canoP is written in Python with pykokkos, whose kernels run with the Kokkos
 # runtime of canoP. There is one Kokkos for canoP, kalypsso-core, pykokkos-base and the kernels
 # compiled by pykokkos during the runs: a shared library (each kernel is a separate Python module).
-#
-# CANOP_PYKOKKOS_BUILD=ON (default): canoP builds them in its build directory:
+# canoP builds them in its build directory:
 #
 # * Kokkos (external/kalypsso-core/external/kokkos), shared, built and installed at the configuration
 #   in <build>/_deps/kokkos/install (a few minutes, once): kalypsso-core and canoP find it there, and
@@ -15,17 +14,96 @@
 #   <build>/_deps/pykokkos-base.
 # * pykokkos (external/pykokkos, pure Python), used from the sources.
 #
-# The Python environment gives the interpreter, numpy and pybind11 3.1.0 (and h5py for the tools).
+# The Python: a python3 of the environment, or the venv that canoP makes from it (below).
 #
-# CANOP_PYKOKKOS_BUILD=OFF: Kokkos and pykokkos are installed outside (Readme.md): -DKokkos_ROOT=<the
-# shared Kokkos of pykokkos-base>, and pykokkos importable by the python given to cmake.
-#
-option(CANOP_PYKOKKOS_BUILD "Build the shared Kokkos, pykokkos-base and pykokkos in the build directory" ON)
 set(CANOP_KOKKOS_CMAKE_ARGS
     ""
-    CACHE STRING "Other options of the Kokkos built by canoP (CANOP_PYKOKKOS_BUILD=ON), a list")
+    CACHE STRING "Other options of the Kokkos built by canoP, a list")
 
-# the Python of pykokkos, embedded by canoP, and its pybind11
+# The Python embedded by canoP: the python3 given to cmake (Python3_EXECUTABLE) or the first of the
+# PATH (e.g. that of a module), at least 3.11. When it lacks numpy or pybind11 3.1.0, canoP uses a venv
+# made from it the first time, with numpy, h5py and pybind11 3.1.0 (pip: needs access to PyPI), unless
+# CANOP_PYTHON_VENV is OFF: CANOP_VENV_DIR, by default <sources>/.local/python<version> (one per version
+# of Python, shared by the build directories).
+option(CANOP_PYTHON_VENV "Use (and make) a venv with numpy, h5py and pybind11 3.1.0 when the Python lacks them" ON)
+set(CANOP_VENV_DIR
+    ""
+    CACHE PATH "venv of canoP when the Python lacks numpy or pybind11 3.1.0 (empty: <sources>/.local/python<version>)")
+set(CANOP_PYTHON_PACKAGES numpy h5py pybind11==3.1.0)
+if(Python3_EXECUTABLE)
+  set(_canop_python ${Python3_EXECUTABLE})
+else()
+  find_program(_canop_python NAMES python3 python REQUIRED NO_CACHE)
+endif()
+execute_process(
+  COMMAND ${_canop_python} -c "import sys; print('%d.%d' % sys.version_info[:2])"
+  OUTPUT_VARIABLE _canop_python_version
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  RESULT_VARIABLE _canop_result)
+if(NOT _canop_result EQUAL 0 OR _canop_python_version VERSION_LESS 3.11)
+  message(FATAL_ERROR "[canoP / pykokkos] canoP needs Python 3.11 or later: ${_canop_python} is "
+                      "${_canop_python_version}. Put a newer python3 first in the PATH (e.g. a module), or give "
+                      "-DPython3_EXECUTABLE=<python>")
+endif()
+# numpy and pybind11 3.1.0 in this Python, or in its venv (made from a Python of the same version)
+string(REPLACE "." ", " _canop_python_version_tuple "${_canop_python_version}")
+set(_canop_python_check
+    "import sys, numpy, pybind11; sys.exit(sys.version_info[:2] != (${_canop_python_version_tuple}) or tuple(pybind11.version_info[:3]) != (3, 1, 0))")
+set(_canop_venv_check "${_canop_python_check}")
+execute_process(
+  COMMAND ${_canop_python} -c "${_canop_python_check}"
+  RESULT_VARIABLE _canop_python_ok
+  OUTPUT_QUIET ERROR_QUIET)
+if(CANOP_VENV_DIR)
+  set(_canop_venv_dir ${CANOP_VENV_DIR})
+else()
+  set(_canop_venv_dir ${PROJECT_SOURCE_DIR}/.local/python${_canop_python_version})
+endif()
+if(NOT _canop_python_ok EQUAL 0 AND CANOP_PYTHON_VENV)
+  set(_canop_venv_python ${_canop_venv_dir}/bin/python3)
+  get_filename_component(_canop_venv_parent ${_canop_venv_dir} DIRECTORY)
+  file(MAKE_DIRECTORY ${_canop_venv_parent})
+  # one configuration at a time makes the venv (the build directories share it)
+  file(LOCK ${_canop_venv_dir}.lock TIMEOUT 1800)
+  set(_canop_python_ok 1)
+  if(EXISTS ${_canop_venv_python})
+    execute_process(
+      COMMAND ${_canop_venv_python} -c "${_canop_venv_check}"
+      RESULT_VARIABLE _canop_python_ok
+      OUTPUT_QUIET ERROR_QUIET)
+  endif()
+  if(NOT _canop_python_ok EQUAL 0)
+    message(STATUS "[canoP / pykokkos] ${_canop_python} (Python ${_canop_python_version}) lacks numpy or pybind11 "
+                   "3.1.0: venv ${_canop_venv_dir} with ${CANOP_PYTHON_PACKAGES} (pip, once)")
+    file(REMOVE_RECURSE ${_canop_venv_dir})
+    execute_process(
+      COMMAND ${_canop_python} -m venv ${_canop_venv_dir}
+      OUTPUT_FILE ${_canop_venv_dir}.log
+      ERROR_FILE ${_canop_venv_dir}.log
+      RESULT_VARIABLE _canop_result)
+    if(_canop_result EQUAL 0)
+      execute_process(
+        COMMAND ${_canop_venv_python} -m pip install --disable-pip-version-check ${CANOP_PYTHON_PACKAGES}
+        OUTPUT_FILE ${_canop_venv_dir}.log
+        ERROR_FILE ${_canop_venv_dir}.log
+        RESULT_VARIABLE _canop_result)
+    endif()
+    if(NOT _canop_result EQUAL 0)
+      file(REMOVE_RECURSE ${_canop_venv_dir})
+      file(LOCK ${_canop_venv_dir}.lock RELEASE)
+      message(
+        FATAL_ERROR
+          "[canoP / pykokkos] cannot make the venv ${_canop_venv_dir} from ${_canop_python} (Python >= 3.11 with "
+          "venv, and pip needs access to PyPI): ${_canop_venv_dir}.log. Configure once where PyPI can be reached, "
+          "or give a Python with numpy and pybind11 3.1.0 (first python3 of the PATH, or -DPython3_EXECUTABLE)")
+    endif()
+  endif()
+  file(LOCK ${_canop_venv_dir}.lock RELEASE)
+  set(_canop_python ${_canop_venv_python})
+endif()
+set(Python3_EXECUTABLE
+    ${_canop_python}
+    CACHE FILEPATH "the Python embedded by canoP" FORCE)
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter Development.Embed)
 execute_process(
   COMMAND ${Python3_EXECUTABLE} -m pybind11 --cmakedir
@@ -33,14 +111,13 @@ execute_process(
   OUTPUT_STRIP_TRAILING_WHITESPACE)
 find_package(pybind11 3.1.0 EXACT CONFIG REQUIRED HINTS ${CANOP_PYBIND11_DIR})
 
-if(NOT CANOP_PYKOKKOS_BUILD)
-  return()
-endif()
-
+# never the static Kokkos that kalypsso-core can build
 if(KALYPSSO_CORE_KOKKOS_BUILD)
-  message(FATAL_ERROR "[canoP / pykokkos] CANOP_PYKOKKOS_BUILD builds the shared Kokkos of canoP: "
-                      "KALYPSSO_CORE_KOKKOS_BUILD must be OFF")
+  message(STATUS "[canoP / pykokkos] KALYPSSO_CORE_KOKKOS_BUILD set to OFF: canoP builds its shared Kokkos")
 endif()
+set(KALYPSSO_CORE_KOKKOS_BUILD
+    OFF
+    CACHE BOOL "Kokkos built by kalypsso-core: never with canoP, which builds its shared Kokkos" FORCE)
 if(KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "Cuda")
   set(_canop_kokkos_args -DKokkos_ENABLE_CUDA=ON -DKokkos_ENABLE_CUDA_CONSTEXPR=ON)
 elseif(KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "OpenMP")
@@ -131,7 +208,7 @@ file(GLOB _canop_kokkos_config ${CANOP_KOKKOS_INSTALL_DIR}/lib*/cmake/Kokkos/Kok
 get_filename_component(_canop_kokkos_cmake_dir "${_canop_kokkos_config}" DIRECTORY)
 set(Kokkos_DIR
     ${_canop_kokkos_cmake_dir}
-    CACHE PATH "the Kokkos built by canoP (CANOP_PYKOKKOS_BUILD)" FORCE)
+    CACHE PATH "the Kokkos built by canoP" FORCE)
 set(Kokkos_ROOT ${CANOP_KOKKOS_INSTALL_DIR})
 
 #

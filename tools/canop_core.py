@@ -170,7 +170,10 @@ if lib:
 print("-DPython3_INCLUDE_DIR=" + s.get_path("include"))"""
 PYTHON_SETUP = [
     'CANOP_PYTHON=$(command -v python3) || { echo "canoP needs a python3 (>= 3.11) in the PATH"; exit 1; }',
-    'mapfile -t CANOP_PYTHON_ARGS < <("$CANOP_PYTHON" -c %s)' % shlex.quote(_PYTHON_CMAKE_ARGS),
+    # one argument per line (no mapfile: macOS has bash 3.2)
+    'CANOP_PYTHON_ARGS=()',
+    'while IFS= read -r CANOP_ARG; do CANOP_PYTHON_ARGS+=("$CANOP_ARG"); done < <("$CANOP_PYTHON" -c %s)'
+    % shlex.quote(_PYTHON_CMAKE_ARGS),
 ]
 PYTHON_ARGS = '"${CANOP_PYTHON_ARGS[@]}"'
 

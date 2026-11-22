@@ -32,10 +32,13 @@ import importlib.util
 import os
 import re
 import sys
+import traceback
 
 import numpy as np
 import pykokkos as pk
 import pykokkos.core.module_setup as _module_setup
+
+from physics import jit as _jit
 
 try:
     import canop_cpp as _settings  # embedded in canoP: the parameters are recorded by Settings
@@ -137,7 +140,7 @@ def option_host(model, category, name):
     path = option_path(model, category, name)
     with open(path) as f:
         text = f.read()
-    tree = ast.parse(text)
+    tree = ast.parse(text, filename=path)
     tree.body = [n for n in tree.body if not _is_pk(n, text) and not (isinstance(n, ast.ImportFrom) and n.level > 0)]
     namespace = {"__name__": "physics_option_%s_%s_%s" % (model, category, name), "__file__": path}
     exec(compile(tree, path, "exec"), namespace)
@@ -230,6 +233,18 @@ def parameters_class(cls, function, view, params):
 # =============================================================================
 # files of the kernels
 # =============================================================================
+class Piece(str):
+    """the source of a function or class of pykokkos with its origin (file, first line): the errors of
+    pykokkos in the file of a kernel are given at the lines of the files of the physics (jit.py)"""
+    origin = None
+
+
+def _piece(src, origin):
+    piece = Piece(src)
+    piece.origin = origin
+    return piece
+
+
 def entities(path, rename=None):
     """the functions and classes of pykokkos of a file (without its imports and its host side), the
     functions of rename renamed"""
@@ -237,13 +252,13 @@ def entities(path, rename=None):
         text = f.read()
     lines = text.split("\n")
     res = []
-    for node in ast.parse(text).body:
+    for node in ast.parse(text, filename=path).body:
         if _is_pk(node, text):
             start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
             src = "\n".join(lines[start:node.end_lineno])
             for old, new in (rename or {}).items():
                 src = re.sub(r"\bdef %s\(" % old, "def %s(" % new, src)
-            res.append(src)
+            res.append(_piece(src, (path, start + 1)))
     return res
 
 
@@ -252,14 +267,16 @@ def option_entities(path, suffix, classes=None):
     <function>_<suffix> (definitions and calls), its classes renamed by classes {old: new}"""
     with open(path) as f:
         text = f.read()
-    functions = [n.name for n in ast.parse(text).body if _is_pk(n, text) and isinstance(n, ast.FunctionDef)]
+    functions = [n.name for n in ast.parse(text, filename=path).body
+                 if _is_pk(n, text) and isinstance(n, ast.FunctionDef)]
     res = []
-    for src in entities(path):
+    for piece in entities(path):
+        src = piece
         for name in functions:
             src = re.sub(r"\b%s(?=\()" % name, "%s_%s" % (name, suffix), src)
         for old, new in (classes or {}).items():
             src = re.sub(r"\b%s\b" % old, new, src)
-        res.append(src)
+        res.append(_piece(src, piece.origin))
     return res
 
 
@@ -270,16 +287,18 @@ def loop(names):
         text = f.read()
     lines = text.split("\n")
     found = {}
-    for node in ast.parse(text).body:
+    for node in ast.parse(text, filename=path).body:
         if isinstance(node, ast.FunctionDef) and node.name in names:
             start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
-            found[node.name] = "\n".join(lines[start:node.end_lineno])
+            found[node.name] = _piece("\n".join(lines[start:node.end_lineno]), (path, start + 1))
     return [found[n] for n in names]
 
 
 def kernel_source(model, kernel, classes, parts, glue):
     """the file of a kernel: the classes of named parameters, model.py, the files of the options
-    (parts: (title, functions and classes)), the functions glue, the loop of the kernel"""
+    (parts: (title, functions and classes)), the functions glue, the loop of the kernel; and the
+    segments of its lines that come from the files of the physics (first line, last line, file, its
+    line for the first one)"""
     blocks = [("named parameters (common.parameters_class)", list(classes)),
               ("%s/model.py" % model, entities(os.path.join(MODELS_DIR, model, "model.py")))]
     for title, pieces in parts:
@@ -289,19 +308,29 @@ def kernel_source(model, kernel, classes, parts, glue):
     blocks.append(("loops.py", loop(["cell_index", "bit", kernel])))
     text = ('"""The kernel %s of the model %s, assembled by physics.common.kernel_module (generated:\n'
             'edit the files of the model and loops.py)."""\nimport math\n\nimport pykokkos as pk\n\n\n' % (kernel, model))
+    segments = []
     for title, pieces in blocks:
         text += "# %s\n# %s\n# %s\n" % ("=" * 77, title, "=" * 77)
-        text += "\n\n\n".join(pieces) + "\n\n\n"
-    return text.rstrip("\n") + "\n"
+        for k, piece in enumerate(pieces):
+            if k:
+                text += "\n\n\n"
+            origin = getattr(piece, "origin", None)
+            if origin:
+                first = text.count("\n") + 1
+                segments.append((first, first + piece.count("\n"), origin[0], origin[1]))
+            text += piece
+        text += "\n\n\n"
+    return text.rstrip("\n") + "\n", segments
 
 
 def kernel_module(model, kernel, classes, parts=(), glue=()):
     """the workunit of a kernel, assembled in <cache>/sources/<model>/<kernel>_<hash>.py (a file per
     content: the runs with other options never change it)"""
-    text = kernel_source(model, kernel, classes, parts, glue)
+    text, segments = kernel_source(model, kernel, classes, parts, glue)
     digest = hashlib.sha1(text.encode()).hexdigest()[:16]
     directory = os.path.join(_module_setup.BASE_DIR, "sources", model)
     path = os.path.join(directory, "%s_%s.py" % (kernel, digest))
+    _jit.register_source(path, segments)
     if not os.path.exists(path):
         os.makedirs(directory, exist_ok=True)
         tmp = "%s.%d.tmp" % (path, os.getpid())
@@ -313,7 +342,11 @@ def kernel_module(model, kernel, classes, parts=(), glue=()):
         spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
-        spec.loader.exec_module(module)
+        try:
+            spec.loader.exec_module(module)
+        except Exception:  # noqa: BLE001  (at the lines of the files of the physics)
+            del sys.modules[name]
+            raise _jit.PhysicsSourceError(_jit.translate_locations(traceback.format_exc())) from None
     return getattr(sys.modules[name], kernel)
 
 
@@ -343,7 +376,13 @@ def _first_launch(workunit, launch):
     if workunit in _launched:
         return launch()
     with _file_lock(workunit.__code__.co_filename + ".lock"):
-        res = launch()
+        try:
+            res = launch()
+        except _jit.PhysicsSourceError as error:  # its message only, without the calls in pykokkos
+            raise _jit.PhysicsSourceError(str(error)) from None
+        except SystemExit:  # pykokkos stops without message after printing its errors
+            raise RuntimeError("pykokkos stopped at the compilation of %s (see the messages above)"
+                               % workunit.__name__) from None
     _launched.add(workunit)
     return res
 

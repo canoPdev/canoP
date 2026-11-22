@@ -33,9 +33,11 @@ GPU where a step takes a few ms):
   canoP are made with the type of the kernels by common.view, and the module of a kernel refuses
   a view of another type).
 """
+import ast
 import contextlib
 import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -69,6 +71,257 @@ def install():
     cls.is_compiled = staticmethod(_is_compiled)
     cls.get_cuda_compute_capability = _compute_capability
     _faster_launch()
+    _errors_in_physics()
+
+
+# =============================================================================
+# errors of pykokkos at the lines of the files of the physics (blast.py, model.py, loops.py, ...),
+# not at those of the files of the kernels that physics.common assembles from them
+# =============================================================================
+_SOURCE_MAPS = {}  # real path of an assembled file: [(first, last, file of the physics, its first line)]
+
+
+class PhysicsSourceError(Exception):
+    """pykokkos cannot translate the physics: its messages, at the lines of the files of the physics"""
+
+
+def register_source(path, segments):
+    """the lines of the assembled file path that come from the files of the physics: segments
+    (first line, last line, file, its line for the first one)"""
+    _SOURCE_MAPS[os.path.realpath(path)] = list(segments)
+
+
+def original_line(path, lineno):
+    """(file, line) of the physics for the line lineno of the assembled file path, or None"""
+    try:
+        lineno = int(lineno)
+    except (TypeError, ValueError):
+        return None
+    for first, last, origin, origin_first in _SOURCE_MAPS.get(os.path.realpath(str(path)), ()):
+        if first <= lineno <= last:
+            return origin, origin_first + lineno - first
+    return None
+
+
+def _code_line(path, lineno):
+    try:
+        with open(path) as f:
+            return f.read().splitlines()[lineno - 1].strip()
+    except (OSError, IndexError):
+        return ""
+
+
+_FILE_LINE = re.compile(r'File "(?P<path>[^"]+)", line (?P<line>\d+)(?P<colon>:?)')  # pykokkos, Python
+_ERROR_IN = re.compile(r"Error in (?P<path>[^:\x1b\s]+):(?P<line>\d+)")
+
+
+def translate_locations(text):
+    """text with the locations in the assembled files (File "...", line N; Error in ...:N) replaced
+    by those in the files of the physics, with their line of code"""
+
+    def file_line(m):
+        where = original_line(m.group("path"), m.group("line"))
+        if where is None:
+            return m.group(0)
+        location = 'File "%s", line %d%s' % (where[0], where[1], m.group("colon"))
+        # the line of code after a message of pykokkos ("line N:"), not inside a Python traceback
+        # ("line N, in f", followed by the line of code)
+        code = _code_line(*where) if m.group("colon") else ""
+        return location + ("\n    " + code if code else "")
+
+    def error_in(m):
+        where = original_line(m.group("path"), m.group("line"))
+        return m.group(0) if where is None else "Error in %s:%d" % where
+
+    return _ERROR_IN.sub(error_in, _FILE_LINE.sub(file_line, str(text)))
+
+
+def _errors_in_physics():
+    """the errors of pykokkos at the lines of the files of the physics: messages of its check of the
+    symbols (printed, then sys.exit without message: an exception with them here) and its
+    translation errors"""
+    try:
+        from pykokkos.core.translators import static, symbols_pass
+        from pykokkos.core.visitors import visitors_util
+    except Exception:  # noqa: BLE001
+        return
+    get_messages = symbols_pass.SymbolsPass.get_error_messages
+
+    def get_error_messages(self, nodes):
+        return [translate_locations(m) for m in get_messages(self, nodes)]
+
+    symbols_pass.SymbolsPass.get_error_messages = get_error_messages
+    check = static.StaticTranslator.check_symbols
+
+    def check_symbols(self, classtypes, path):
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                check(self, classtypes, path)
+        except SystemExit:
+            raise PhysicsSourceError("pykokkos cannot translate the physics:\n" + out.getvalue().strip()) from None
+        sys.stdout.write(out.getvalue())
+
+    static.StaticTranslator.check_symbols = check_symbols
+    error_str = visitors_util.TranslationError.__str__
+    visitors_util.TranslationError.__str__ = lambda self: translate_locations(error_str(self))
+
+
+# the errors that only the C++ compiler finds (an unknown attribute, a call with wrong arguments, a
+# wrong type, a construct that pykokkos drops): the compiler gives a column in the generated line of
+# the kernel (a whole struct on one line); the function there has the name of the Python function,
+# and its statement the identifiers of a Python line of it
+_COMPILER_ERROR = re.compile(
+    r"^(?P<path>[^\s:()]+?)(?::(?P<line>\d+)(?::(?P<col>\d+))?|\((?P<nline>\d+)\)):\s*(?:fatal\s+)?error:?\s*(?P<msg>.*)$")
+_DEFINITION = re.compile(r"KOKKOS_(?:INLINE_)?FUNCTION\s+[^;{}()]*?\b(\w+)\s*\(")
+_WORKUNIT = re.compile(r"operator\s*\(\s*\)\s*\(\s*const\s+(\w+?)_tag\b")
+_QUOTED = re.compile(r"""['"\u2018\u2019]([^'"\u2018\u2019]+)['"\u2018\u2019]""")
+_IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
+_CPP_WORDS = {"double", "float", "int", "int32_t", "int64_t", "uint32_t", "bool", "auto", "const", "return", "if",
+              "else", "for", "while", "void", "this", "true", "false", "Kokkos", "View", "LayoutRight", "LayoutLeft",
+              "HostSpace", "CudaSpace", "Experimental", "DefaultViewHooks", "KOKKOS_FUNCTION", "static_cast",
+              "pk", "math", "ExecSpace"}
+
+
+class _CompileError(Exception):
+    """the C++ compiler refused the generated code of a kernel: an error of the physics"""
+
+    def __init__(self, output_dir, output, log):
+        super().__init__("errors of the compiler in the generated code: %s" % log)
+        self.output_dir, self.output, self.log = Path(output_dir), output, log
+
+
+def _generated(path, output_dir):
+    """the file path of a compiler message is one of the generated kernel: bindings.cpp in output_dir,
+    functor.hpp in its parent (the same directory can have two paths: /workdir and /gpfs/workdir on
+    Ruche)"""
+    for directory in (output_dir, Path(output_dir).parent):
+        try:
+            if os.path.samefile(os.path.dirname(path) or ".", directory):
+                return True
+        except (OSError, TypeError, ValueError):
+            pass
+    return False
+
+
+def _compiler_errors(output_dir, output):
+    """the errors of the compiler in the generated files: [(file, line, column or None, message)]"""
+    errors = []
+    for raw in output.splitlines():
+        m = _COMPILER_ERROR.match(re.sub(r"\x1b\[[0-9;]*m", "", raw).strip())
+        if m and _generated(m.group("path"), output_dir):
+            line = int(m.group("line") or m.group("nline"))
+            col = int(m.group("col")) if m.group("col") else None
+            msg = re.sub(r"\s*\[-W[\w-]+\]$", "", m.group("msg").strip())
+            if (m.group("path"), line, col, msg) not in errors:
+                errors.append((m.group("path"), line, col, msg))
+    return errors
+
+
+def _assembled_file(output_dir):
+    """the assembled file of the kernel compiled in output_dir (registered by physics.common)"""
+    parts = set(Path(output_dir).parts)
+    for path in _SOURCE_MAPS:
+        if Path(path).stem in parts:
+            return path
+    return None
+
+
+def _function_at(tree, lineno):
+    """the innermost function of tree around line lineno: (name, first line, last line) or None"""
+    found = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.lineno <= lineno <= node.end_lineno:
+            if found is None or node.lineno >= found[1]:
+                found = (node.name, node.lineno, node.end_lineno)
+    return found
+
+
+def _quoted_names(message):
+    """the names quoted by a compiler message: 'P_outt'; 'X<...>::half_mixture(double&) const':
+    half_mixture (the name called, or the last one of a qualified name)"""
+    names = set()
+    for quote in _QUOTED.findall(message):
+        called = re.search(r"([A-Za-z_]\w*)\s*\(", quote)
+        ids = [w for w in _IDENTIFIER.findall(quote) if w not in _CPP_WORDS]
+        if called and called.group(1) not in _CPP_WORDS and called.group(1) != "operator":
+            names.add(called.group(1))
+        elif ids and ids[-1] != "operator":
+            names.add(ids[-1])
+    return names
+
+
+def _python_location(assembled, generated, line, col, message):
+    """(file, line, function, line of code) in the physics of a compiler error, or None"""
+    try:
+        text = Path(assembled).read_text()
+        tree = ast.parse(text)
+    except (OSError, SyntaxError):
+        return None
+    lines = text.split("\n")
+    functions = {n.name: (n.lineno, n.end_lineno) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    span, statement = None, set()
+    if col:
+        try:
+            cline = Path(generated).read_text().split("\n")[line - 1]
+        except (OSError, IndexError):
+            cline = ""
+        here = min(col - 1, len(cline))
+        for m in reversed([m for m in _DEFINITION.finditer(cline) if m.start() < here]):
+            name = m.group(1)
+            if name == "operator":
+                w = _WORKUNIT.search(cline, m.start())
+                name = w.group(1) if w else name
+            if name in functions:
+                span = functions[name]
+                break
+        start = max(cline.rfind(c, 0, here) for c in ";{}") + 1
+        end = cline.find(";", here)
+        statement = set(_IDENTIFIER.findall(cline[start:end if end >= 0 else here + 200])) - _CPP_WORDS
+    # the names quoted by the message, without the classes (a type says rarely where the error is)
+    quoted = _quoted_names(message)
+    classes = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
+    quoted = (quoted - classes) or quoted
+    first, last = span or (1, len(lines))
+    best, best_score = None, 0.0
+    for lineno in range(first, last + 1):
+        if original_line(assembled, lineno) is None:
+            continue  # generated lines (parameters, calls of the options) or blank lines
+        ids = set(_IDENTIFIER.findall(lines[lineno - 1].split("#", 1)[0])) - {"pk"}
+        if not ids:
+            continue
+        # the statement of the column first; the quoted names decide without column (nvcc) or between equals
+        score = ((len(ids & statement) / len(ids | statement) if statement else 0.0)
+                 + ((0.1 if statement else 1.0) if ids & quoted else 0.0))
+        if score > best_score:
+            best, best_score = lineno, score
+    if best is None and span:
+        best = span[0]  # at least the function
+    where = original_line(assembled, best) if best else None
+    if where is None:
+        return None
+    try:
+        function = _function_at(ast.parse(Path(where[0]).read_text()), where[1])
+    except (OSError, SyntaxError):
+        function = None
+    return where[0], where[1], function[0] if function else "", _code_line(*where)
+
+
+def _compiler_message(error):
+    """the message of a _CompileError: its errors at the lines of the files of the physics"""
+    assembled = _assembled_file(error.output_dir)
+    errors = _compiler_errors(error.output_dir, error.output)
+    shown = []
+    for generated, line, col, msg in errors[:3]:
+        where = _python_location(assembled, generated, line, col, msg) if assembled else None
+        if where:
+            shown.append('File "%s", line %d%s:\n    %s\n error: %s'
+                         % (where[0], where[1], " (%s)" % where[2] if where[2] else "", where[3], msg))
+        else:
+            shown.append(" error: %s" % msg)
+    more = " (and %d more)" % (len(errors) - 3) if len(errors) > 3 else ""
+    return "the C++ compiler refuses the physics (%s)%s:\n%s\n(the output of the compiler: %s)" % (
+        _kernel_name(error.output_dir), more, "\n".join(shown), error.log)
 
 
 def _faster_launch():
@@ -180,6 +433,8 @@ def _invoke_cmake(self, output_dir, cmake_args, module_name):
             _compile(self, output_dir, recipe, directory)
             _log("%s compiled in %.1f s" % (name, time.time() - start))
             return
+        except _CompileError as err:  # an error of the physics: no CMake build, it would fail the same way
+            raise PhysicsSourceError(_compiler_message(err)) from None
         except Exception as err:  # noqa: BLE001 (the CMake build of pykokkos reports the errors)
             _log("%s: direct compilation failed (%s), build with CMake" % (name, err))
     _log("%s: compiling with CMake (a few minutes)" % name)
@@ -306,7 +561,16 @@ def _compile(self, output_dir, recipe, directory):
     cmd = [recipe["compiler"], "-I" + str(output_dir.parent)] + recipe["compile"]
     if recipe["pch"]:
         cmd += ["-Winvalid-pch", "-include", str(directory / HEADER)]
-    res = _run(cmd + ["-o", str(obj), "-c", str(output_dir / "bindings.cpp")])
+    full = cmd + ["-o", str(obj), "-c", str(output_dir / "bindings.cpp")]
+    res = subprocess.run(full, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        output = (res.stderr or "") + (res.stdout or "")
+        if _compiler_errors(output_dir, output):  # errors in the generated code of the kernel
+            log = build / "compiler.log"
+            log.write_text("%s\n\n%s" % (shlex.join(full), output))
+            raise _CompileError(output_dir, output, log)
+        lines = output.strip().splitlines()
+        raise RuntimeError("%s failed: %s" % (os.path.basename(full[0]), " | ".join(lines[-3:])))
     if "gch" in res.stderr:  # precompiled header not used (-Winvalid-pch): slower, still correct
         _log("precompiled header not used: %s" % res.stderr.strip().splitlines()[0])
     module = build / self.module_file

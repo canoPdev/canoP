@@ -217,7 +217,21 @@ kernel of a model from ``model.py``, every file of the categories of options it 
 (``initial_state`` of ``blast.py``: ``initial_state_ic_blast``) and the kernel calls the option of
 the run by its index. pykokkos compiles each kernel once per model, at its first use (8 kernels per
 model, 1 to 3 min each): a new file, or a change of a file, compiles again the kernels of its
-category only.
+category only. The errors are given at the lines of the files of the physics (``blast.py``,
+``model.py``, ``loops.py``), not at those of the assembled file (``physics/jit.py``): syntax errors,
+those of pykokkos (an undefined symbol, a construct it cannot translate) and those that only the C++
+compiler finds in the generated code (an unknown attribute, a call with wrong arguments, a wrong
+type, a construct that pykokkos drops: the line whose names match the statement at the column of the
+error, or the name quoted by the compiler; nvcc gives no column: on a GPU, the line is found when the
+message quotes a name, compile on the CPU first to find the others), e.g.
+
+    canoP: error: physics (physics): PhysicsSourceError: pykokkos cannot translate the physics:
+    File ".../physics/monofluid/initial_conditions/blast.py", line 42:
+        q.P = ip.P_out+a
+     undefined symbol a used
+
+A file of options is in the kernels of its category whatever the option of the run: an error in
+``blast.py`` stops the runs of the model with another initial condition too.
 
 Running
 =======

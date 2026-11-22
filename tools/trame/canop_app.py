@@ -300,11 +300,15 @@ def on_settings(**_):
     state.run_dir_resolved = current_settings().run_directory(run_name())
     state.build_dir_resolved = current_settings().build
     state.kokkos_is_gpu = current_settings().gpu
+    if state.pykokkos_build != current_settings().pykokkos_build:
+        kokkos_choices(current_settings().source)
 
 
 def kokkos_choices(source):
-    """Menus of the Kokkos backend and architectures (read in the sources), and the Slurm partitions."""
-    o = core.kokkos_options(source)
+    """Menus of the Kokkos backend and architectures (read in the sources when canoP builds Kokkos), and
+    the Slurm partitions."""
+    state.pykokkos_build = current_settings().pykokkos_build
+    o = core.kokkos_options(source, state.pykokkos_build)
     none = [{"title": "aucune (défaut du compilateur)", "value": ""}]
     state.kokkos_backends = o["backends"]
     state.kokkos_arch_host_items = none + [{"title": "%s — %s" % (n, l), "value": n} for n, l in o["host"]]
@@ -901,8 +905,11 @@ def initial_state(source_override=None):
         {
             "dims": [{"title": "%dD (canoP_%dd)" % (d, d), "value": d} for d in core.DIMS],
             "launchers": core.LAUNCHERS,
+            "build_launchers": [{"title": "ce nœud (direct)", "value": "direct"},
+                                {"title": "un nœud de calcul (job Slurm, sbatch)", "value": "sbatch"}],
             "gpu_requests": list(core.GPU_REQUESTS),
             "kokkos_backends": ["OpenMP"], "kokkos_arch_host_items": [], "kokkos_arch_gpu_items": {},
+            "pykokkos_build": None,
             "slurm_partitions": [], "build_dir_resolved": "", "kokkos_is_gpu": False,
             "examples": core.example_inis(settings.source),
             "example_choice": None,
@@ -1008,14 +1015,19 @@ def settings_panel():
                            density="compact", hide_details=True, classes="mb-2")
                 v3.VAutocomplete(label="Architecture CPU (Kokkos_ARCH)", v_model=("s_kokkos_arch_host",),
                                  items=("kokkos_arch_host_items",), density="compact", hide_details=True,
-                                 classes="mb-2", v_if="kokkos_arch_host_items.length > 1")
-                html.Div("Kokkos : la bibliothèque partagée de pykokkos (Kokkos_ROOT de l'environnement), "
-                         "architecture fixée à son installation ; Cuda : l'environnement pykokkos construit avec "
-                         "Cuda, dans l'environnement GPU.", classes="text-caption mb-2")
+                                 classes="mb-2", v_if="pykokkos_build && kokkos_arch_host_items.length > 1")
+                html.Div("Kokkos (partagé) et pykokkos sont construits avec canoP, pour ce backend et ces "
+                         "architectures (Cuda : choisir l'architecture du GPU, ex. AMPERE80 pour un A100). Avec "
+                         "-DCANOP_PYKOKKOS_BUILD=OFF : ceux de l'environnement (Kokkos_ROOT).",
+                         classes="text-caption mb-2", v_if="pykokkos_build")
+                html.Div("Kokkos et pykokkos de l'environnement (-DCANOP_PYKOKKOS_BUILD=OFF) : la bibliothèque "
+                         "partagée de Kokkos_ROOT, architectures fixées à son installation.",
+                         classes="text-caption mb-2", v_if="!pykokkos_build")
                 v3.VAutocomplete(label="Architecture GPU (Kokkos_ARCH)", v_model=("s_kokkos_arch_gpu",),
                                  items=("kokkos_arch_gpu_items[s_kokkos_backend] || []",), density="compact",
                                  hide_details=True, classes="mb-2",
-                                 v_if="kokkos_is_gpu && (kokkos_arch_gpu_items[s_kokkos_backend] || []).length > 1")
+                                 v_if="pykokkos_build && kokkos_is_gpu && "
+                                      "(kokkos_arch_gpu_items[s_kokkos_backend] || []).length > 1")
                 v3.VTextarea(label="Environnement GPU (ajouté pour ce backend, ex. module load cuda/…)",
                              v_model=("s_gpu_env_setup",), rows=2, auto_grow=True, density="compact",
                              hide_details=True, classes="mb-2 mono", v_if="kokkos_is_gpu")
@@ -1026,12 +1038,21 @@ def settings_panel():
                 v3.VTextarea(label="Options CMake", v_model=("s_cmake_options",), rows=3, auto_grow=True,
                              density="compact", hide_details=True, classes="mb-2 mono")
                 v3.VTextField(label="Jobs de compilation", v_model=("s_build_jobs",), type="number",
-                              density="compact", hide_details=True, classes="mb-2")
+                              density="compact", hide_details=True, classes="mb-2",
+                              title="sur un nœud de calcul : les cœurs demandés (--cpus-per-task)")
+                v3.VSelect(label="Compiler sur", v_model=("s_build_launcher",), items=("build_launchers",),
+                           density="compact", hide_details=True, classes="mb-2")
+                v3.VTextarea(label="Options Slurm de la compilation (#SBATCH)", v_model=("s_build_slurm_options",),
+                             rows=2, auto_grow=True, density="compact", hide_details=True, classes="mb-2 mono",
+                             v_show="s_build_launcher === 'sbatch'")
+                html.Div("Un job d'une tâche avec « Jobs de compilation » cœurs ; Cuda se compile sans GPU.",
+                         classes="text-caption mb-2", v_show="s_build_launcher === 'sbatch'")
                 with html.Div(classes="d-flex ga-2"):
                     v3.VBtn("Configurer", click=ctrl.configure, variant="tonal", size="small",
-                            disabled=("build_state === 'running'",))
+                            disabled=("['running', 'pending'].includes(build_state)",))
                     v3.VBtn("Compiler", click=ctrl.build, color="primary", size="small",
-                            prepend_icon="mdi-hammer-wrench", disabled=("build_state === 'running'",))
+                            prepend_icon="mdi-hammer-wrench",
+                            disabled=("['running', 'pending'].includes(build_state)",))
                 html.Div("{{ executable ? 'Exécutable : ' + executable : 'Exécutable non compilé' }}",
                          classes="text-caption mt-2", style="word-break: break-all")
                 v3.VBtn("Vider le répertoire de build", click=(ctrl.ask_delete, "['build']"),
@@ -1253,7 +1274,8 @@ def build_ui():
         layout.toolbar.density = "compact"  # top line: title on the left, messages on the right
         with layout.toolbar:
             v3.VSpacer()
-            v3.VChip("compilation : {{ build_state }}", v_show="build_state === 'running'", size="small",
+            v3.VChip("compilation : {{ build_state }}", v_show="['running', 'pending'].includes(build_state)",
+                     size="small",
                      color="primary", variant="flat", classes="mr-2")
             v3.VChip("run affiché : {{ view_run_name }}", v_if="view_run", size="small", color="primary",
                      variant="tonal", classes="mr-3", prepend_icon="mdi-eye")

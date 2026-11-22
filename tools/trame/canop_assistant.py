@@ -52,6 +52,7 @@ AGENT_SETTINGS = {
     "nprocs": "integer",
     "omp_threads": "integer",
     "build_jobs": "integer",
+    "build_launcher": "string",
     "kokkos_backend": "string",
     "kokkos_arch_host": "string",
     "kokkos_arch_gpu": "string",
@@ -70,9 +71,11 @@ the parameters the physics reads (with their defaults). The first run of a model
 its physics files compiles its kernels with pykokkos (about 10 s per kernel, a line 'pykokkos: ...
 compiled' each in the log, about 1 min more the first time for a compiler and Kokkos; kept in
 <build>/pykokkos_cache): do not take it for a hang. canoP runs on the host (kokkos_backend
-OpenMP) or on a GPU (Cuda: the pykokkos environment built with Cuda, set by the user in the GPU
-environment; its kernels are compiled by the first run on a GPU node, 20 to 45 s each, not on a
-login node). Through the tools you can read and edit the ini parameter file shown in the
+OpenMP) or on a GPU (Cuda, with kokkos_arch_gpu the architecture of the GPU, e.g. AMPERE80 for an
+A100; its kernels are compiled by the first run on a GPU node, 20 to 45 s each, not on a login
+node). The build of canoP also builds its shared Kokkos (at the first configuration, a few
+minutes) and pykokkos-base; build_launcher 'sbatch' compiles on a compute node (a Slurm job,
+build_jobs cores, Cuda included: no GPU needed) instead of the login node ('direct'). Through the tools you can read and edit the ini parameter file shown in the
 editor, build the code, run it, read the logs, and look at the results shown in the view
 (fields, time steps, 3D slices, images, statistics, line profiles).
 
@@ -291,8 +294,10 @@ def t_update_settings(args):
             raise ToolError("dim must be one of %s" % app.core.DIMS)
         if name == "launcher" and value not in app.core.LAUNCHERS:
             raise ToolError("launcher must be one of %s" % app.core.LAUNCHERS)
+        if name == "build_launcher" and value not in app.core.BUILD_LAUNCHERS:
+            raise ToolError("build_launcher must be one of %s" % app.core.BUILD_LAUNCHERS)
         if name.startswith("kokkos_"):
-            opts = app.core.kokkos_options(app.current_settings().source)
+            opts = app.core.kokkos_options(app.current_settings().source, app.current_settings().pykokkos_build)
             backend = args.get("kokkos_backend") or app.current_settings().kokkos_backend
             allowed = {"kokkos_backend": opts["backends"],
                        "kokkos_arch_host": [""] + [n for n, _ in opts["host"]],
@@ -818,14 +823,16 @@ TOOLS = [
      _obj({"path": {"type": "string"}}), t_save_ini),
     ("update_settings",
      "Change build/run settings: dim (2 or 3: executable canoP_2d or canoP_3d), build_dir, run_dir, launcher "
-     "(direct, mpirun, srun, sbatch), nprocs, omp_threads, build_jobs, kokkos_backend (OpenMP or Cuda: the "
-     "shared Kokkos of the pykokkos environment, Cuda in the GPU environment; each backend has its own build "
-     "directory: build it before running), gpus_per_task; no kokkos_arch_* (that of the Kokkos install). "
-     "Shell fields (modules, "
-     "Python environment of pykokkos, cmake options, slurm lines) and the campaign limits are user-only.",
+     "(direct, mpirun, srun, sbatch), nprocs, omp_threads, build_jobs, build_launcher (direct: build on this "
+     "node; sbatch: a Slurm job on a compute node with build_jobs cores), kokkos_backend (OpenMP or Cuda: "
+     "the shared Kokkos that canoP builds; each backend and architecture has its own build directory: build "
+     "it before running), kokkos_arch_host, kokkos_arch_gpu (Kokkos_ARCH name, required for Cuda, e.g. "
+     "AMPERE80; none with -DCANOP_PYKOKKOS_BUILD=OFF), gpus_per_task. Shell fields (modules, Python "
+     "environment, cmake options, slurm lines of the runs and of the build) and the campaign limits are "
+     "user-only.",
      _obj({k: {"type": v} for k, v in AGENT_SETTINGS.items()}), t_update_settings),
     ("build", "Start building the solver of the current dimension, canoP_2d or canoP_3d (configures first if "
-     "needed). Returns at once.",
+     "needed), on this node or as a Slurm job (build_launcher). Returns at once.",
      _obj({"configure": {"type": "boolean"}}), t_build),
     ("run",
      "Start the solver with the ini in the editor, in the run directory, with the current launcher. Returns "

@@ -9,8 +9,8 @@ boundary condition, refinement criterion, hyperbolic and diffusion fluxes, sourc
 pykokkos compiles a kernel with the functions and classes of its file only: the file of a kernel
 of a model is assembled from model.py, every file of the options of the categories it uses and its
 loop (common.kernel_module); the options of the run are integers of the kernel (initial, boundary,
-hyperbolic, diffusion0, diffusion1, source0..2, relaxation0..2, criterion: index of the file, 0 for
-none with the options which may be none, the others from 1). A kernel is compiled once per model,
+hyperbolic, diffusion, source, relaxation, criterion: index of the file, 0 for none with the
+options which may be none, the others from 1). A kernel is compiled once per model,
 again when a file of its categories changes.
 
 Arrays given by canoP: [octant][variable][cell], cell = i + n (j + n k), n = bx (blocks), bx + 4
@@ -76,22 +76,22 @@ def cons_to_prim_kernel(i: int, U: pk.View3D[pk.double], Q: pk.View3D[pk.double]
 
 @pk.workunit
 def inv_dt_kernel(i: int, acc: pk.Acc[pk.double], U: pk.View3D[pk.double], dx: pk.View1D[pk.double],
-                  par: pk.View1D[pk.double], first: int, ncells: int, dim: int, hyperbolic: int, diffusion0: int,
-                  diffusion1: int) -> None:
+                  par: pk.View1D[pk.double], first: int, ncells: int, dim: int, hyperbolic: int,
+                  diffusion: int) -> None:
     iOct: int = first + i // ncells
     ic: int = i % ncells
     mp: ModelParameters = model_parameters(par)
     p: Params = make_params(mp)
     u: Cons = load_cons(U, iOct, ic, dim)
     q: Prim = cons_to_prim(u, p, dim)
-    invdt: float = inv_dt(hyperbolic, diffusion0, diffusion1, q, p, dx[iOct], dim)
+    invdt: float = inv_dt(hyperbolic, diffusion, q, p, dx[iOct], dim)
     if invdt > acc:
         acc = invdt
 
 
 @pk.workunit
 def sources_kernel(i: int, Uin: pk.View3D[pk.double], Uout: pk.View3D[pk.double], par: pk.View1D[pk.double],
-                   ncells: int, dim: int, dt: float, source0: int, source1: int, source2: int) -> None:
+                   ncells: int, dim: int, dt: float, source: int) -> None:
     """rate sources of a stage: Uout += dt S(Uin)"""
     iOct: int = i // ncells
     ic: int = i % ncells
@@ -100,20 +100,20 @@ def sources_kernel(i: int, Uin: pk.View3D[pk.double], Uout: pk.View3D[pk.double]
     uin: Cons = load_cons(Uin, iOct, ic, dim)
     q: Prim = cons_to_prim(uin, p, dim)
     w: Cons = load_cons(Uout, iOct, ic, dim)
-    sources(source0, source1, source2, w, q, p, dt, dim)
+    sources(source, w, q, p, dt, dim)
     store_cons(Uout, iOct, ic, dim, w)
 
 
 @pk.workunit
 def relaxations_kernel(i: int, Unew: pk.View3D[pk.double], par: pk.View1D[pk.double], ncells: int, dim: int,
-                       relaxation0: int, relaxation1: int, relaxation2: int) -> None:
-    """instantaneous relaxations after the time step"""
+                       relaxation: int) -> None:
+    """instantaneous relaxation after the time step"""
     iOct: int = i // ncells
     ic: int = i % ncells
     mp: ModelParameters = model_parameters(par)
     p: Params = make_params(mp)
     w: Cons = load_cons(Unew, iOct, ic, dim)
-    relaxations(relaxation0, relaxation1, relaxation2, w, p, dim)
+    relaxations(relaxation, w, p, dim)
     store_cons(Unew, iOct, ic, dim, w)
 
 
@@ -231,7 +231,7 @@ def fluxes_kernel(i: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], Sx
                   FR: pk.View3D[pk.double], centers: pk.View3D[pk.double], par: pk.View1D[pk.double],
                   bpar: pk.View1D[pk.double], dx: pk.View1D[pk.double], border: pk.View1D[pk.int32],
                   periodic: pk.View1D[pk.int32], dr: int, dim: int, bx: int, so2: int, boundary: int,
-                  hyperbolic: int, diffusion0: int, diffusion1: int, dt: float) -> None:
+                  hyperbolic: int, diffusion: int, dt: float) -> None:
     # box of the faces of a block: bx + 1 faces along dr, bx cells along the other directions; face
     # between the cells cL = cR - 1 and cR along dr
     n0: int = bx
@@ -268,9 +268,6 @@ def fluxes_kernel(i: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], Sx
     h: float = dx[iOct]
     mp: ModelParameters = model_parameters(par)
     p: Params = make_params(mp)
-    diffusion: int = 0
-    if diffusion0 != 0 or diffusion1 != 0:
-        diffusion = 1
 
     qL: Prim = zero_prim()
     qR: Prim = zero_prim()
@@ -375,8 +372,7 @@ def fluxes_kernel(i: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], Sx
             gR0 = gR2
             gR2 = tr2
         D: Cons = zero_cons()
-        diffusion_flux(diffusion0, p, qL, qR, gL0, gL1, gL2, gR0, gR1, gR2, dim, D)
-        diffusion_flux(diffusion1, p, qL, qR, gL0, gL1, gL2, gR0, gR1, gR2, dim, D)
+        diffusion_flux(diffusion, p, qL, qR, gL0, gL1, gL2, gR0, gR1, gR2, dim, D)
         add_cons(GL, D)
         add_cons(GR, D)
 

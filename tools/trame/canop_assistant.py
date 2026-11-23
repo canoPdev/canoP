@@ -65,7 +65,7 @@ SYSTEM_PROMPT = """You assist a computational physicist who uses canoP studio, a
 around canoP, an AMR finite volume code (p4est octrees, Kokkos) whose physics is written in Python
 with pykokkos: one directory per model in physics/ (%s), chosen in the ini by simulation.model.
 There is one executable per dimension, canoP_2d and canoP_3d (setting dim). The options of the
-ini (callback.initial_condition, callback.boundary_condition, callback.hydrodynamics_flux, ...)
+ini (physics.initial_condition, physics.boundary_condition, physics.hyperbolic_flux, ...)
 name files of physics/<model>/<category>/; get_parameters gives their valid values (choices) and
 the parameters the physics reads (with their defaults). The first run of a model after a change of
 its physics files compiles its kernels with pykokkos (about 10 s per kernel, a line 'pykokkos: ...
@@ -812,7 +812,7 @@ TOOLS = [
     ("get_parameters",
      "Parameters of the ini in the editor, with the default value and type read in the sources (C++ and the "
      "physics in Python: the parameters of every option, e.g. blast.radius) and whether the code reads each "
-     "key; choices: the valid values of an option for the model of the ini (callback.initial_condition, ...). "
+     "key; choices: the valid values of an option for the model of the ini (physics.initial_condition, ...). "
      "include_defaults also lists unset keys the code reads.",
      _obj({"section": {"type": "string"}, "include_defaults": {"type": "boolean"}}), t_get_parameters),
     ("set_parameters",

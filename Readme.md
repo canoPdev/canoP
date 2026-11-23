@@ -199,18 +199,20 @@ A model is a directory ``physics/<model>/``: ``__init__.py`` gives its variables
 non-conservative products) and parameters (``params(dim)``), ``model.py`` its physics. The options of
 the input file name files of the directory:
 
-| option (section ``callback``) | directory | functions of the file |
+| option (section ``physics``) | directory | functions of the file |
 |---|---|---|
 | ``initial_condition`` | ``initial_conditions/`` | ``initial_state``, ``params`` |
 | ``boundary_condition`` | ``boundary_conditions/`` | ``ghost_state``, ``wall_kind``, ``params`` |
 | ``refine_condition`` | ``refine_conditions/`` | ``indicator``, ``NEEDS_PRIMITIVE`` |
-| ``hydrodynamics_flux`` | ``hyperbolic_fluxes/`` | ``riemann`` |
-| ``viscosity_flux``, ``conductivity_flux`` | ``diffusion_fluxes/`` | ``diffusion_flux``, ``inv_dt`` |
-| ``gravity_term``, ``pressure_relaxation_term``, ``velocity_relaxation_term`` | ``sources/``, ``relaxations/`` | ``source``, ``relaxation`` |
+| ``hyperbolic_flux`` | ``hyperbolic_fluxes/`` | ``riemann`` |
+| ``diffusion_flux`` | ``diffusion_fluxes/`` | ``diffusion_flux``, ``inv_dt`` |
+| ``relaxation`` | ``relaxations/`` | ``relaxation`` |
+| ``source`` | ``sources/`` | ``source`` |
 
-``callback.initial_condition = blast`` is ``initial_conditions/blast.py``; the names of
-canoP-legacy ending in ``_enabled`` are the file without it (``hllc_enabled``: ``hllc.py``). A new
-file is a new value of the option, nothing else to change (``canoP_2d --list`` lists the files).
+``physics.initial_condition = blast`` is ``initial_conditions/blast.py``. The fluxes, the
+relaxation and the source may be ``none`` (their default); a run has one file of each option
+(``pressure_velocity_relaxation`` of twophase7eq applies its two relaxations). A new file is a new
+value of the option, nothing else to change (``canoP_2d --list`` lists the files).
 The functions written with pykokkos (``@pk.function``) are those of ``model.py`` and of the file.
 ``params(dim)`` reads the parameters in the input file (``get_real``, ...) and returns them by name,
 ``{"radius": ..., "P0": ...}``: the kernels read them with these names (``ip.radius`` in
@@ -244,9 +246,9 @@ Running
 
 To run the program, you need to write a configuration file with
 the desired options. Commented examples for every model are available in ``settings/``.
-They use the sections and names of canoP-legacy (``simulation``, ``amr``, ``io``,
-``callback``, ``param`` and one section per initial condition); the model is chosen
-with ``simulation.model``.
+They use the sections and names of canoP-legacy (``simulation``, ``amr``, ``io``, ``param`` and
+one section per initial condition), except the options of the physics, in ``physics``; the model is
+chosen with ``simulation.model``, the MUSCL limiter with ``simulation.scalar_limiter``.
 
 canoP refines blocks of ``amr.bx`` cells per direction (default 4):
 ``amr.min_refine`` and ``amr.max_refine`` are cell levels, as in canoP-legacy, and must

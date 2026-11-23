@@ -4,7 +4,7 @@
 
 /**
  * \file LegacySettings.h
- * \brief Translate the canoP-legacy settings (sections simulation, amr, io, callback, param)
+ * \brief Translate the canoP-legacy settings (sections simulation, amr, io, physics, param)
  *        into the parameters read by kalypsso-core (sections run, amr, mesh, output, ...).
  *
  * canoP-legacy refines cells (one cell per octant) while kalypsso refines blocks of
@@ -35,7 +35,7 @@ translate_legacy_settings(Settings & cm, int dim)
   cm.setReal("hydro", "cfl", cm.getReal("simulation", "cfl", 0.9));
   if (not cm.has("run", "nstepmax"))
     cm.setInteger("run", "nstepmax", cm.getInteger("simulation", "nstepmax", 1000000000));
-  cm.setString("hydro", "problem", cm.getString("callback", "initial_condition", "none"));
+  cm.setString("hydro", "problem", cm.getString("physics", "initial_condition", "none"));
 
   // ---- mesh: canoP-legacy brick of ntree_x * ntree_y * ntree_z trees of length ltree
   const int bx = cm.getInteger("amr", "bx", 4);

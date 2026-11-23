@@ -7,14 +7,14 @@
 
 prints a JSON object {"models": [...], "parameters": [...], "errors": [...]}; each parameter is
 {"section", "key", "type", "default", "files", "models", "choices"} (choices: {model: [values]}
-for the options of the input file, e.g. callback.initial_condition).
+for the options of the input file, e.g. physics.initial_condition).
 
 The keys of the physics are often computed (get_real(name, a + "_c", 0.5) for a in AXES): the
 params(dim) functions of each model and of each file of options are run, in 2D and 3D, with the
 default values; a stand-in for canop_cpp (the module embedded in canoP) records what they read.
 pykokkos is replaced by an empty stand-in: no kernel is compiled, the standard library and numpy
 are enough (the Python of the studio). The reads with literal section and key elsewhere in the
-package (simulation.space_order, amr.epsilon_refine, the callback.* selections) are found in the
+package (simulation.space_order, amr.epsilon_refine, the physics.* selections) are found in the
 sources. Run in a subprocess: the code of the physics never runs in the studio itself.
 """
 
@@ -129,7 +129,7 @@ def scan_literal_reads(rec, path):
                       path=rel, model="")
         elif name == "select" and len(args) >= 4 and isinstance(args[2], ast.Constant) and \
                 isinstance(args[2].value, str):
-            rec.entry("callback", args[2].value, "string", _literal(args[3]), path=rel, model="")
+            rec.entry("physics", args[2].value, "string", _literal(args[3]), path=rel, model="")
 
 
 def load_physics(source):

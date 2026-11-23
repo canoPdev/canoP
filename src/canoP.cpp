@@ -116,7 +116,7 @@ join(std::vector<std::string> const & v)
   return res;
 }
 
-//! available options of a model (canoP-legacy callback "list"): its options (files of
+//! available options of a model (section [physics]): its options (files of
 //! physics/<model>) and its output variables
 void
 list_options(std::ostream & os, std::string const & model, int dim)
@@ -132,7 +132,7 @@ list_options(std::ostream & os)
   os << "Options of canoP (" << CANOP_DIM << "D), see settings/ for examples:\n"
      << "  simulation.space_order: 1, 2 (MUSCL)\n"
      << "  simulation.time_order: 1 (Euler), 2 (Runge-Kutta 2, SSP)\n"
-     << "  callback.scalar_limiter: " << names(LIMITERS) << "\n";
+     << "  simulation.scalar_limiter: " << names(LIMITERS) << "\n";
   os << "  simulation.model: " << join(python::models()) << " (directories of physics)\n";
   for (auto const & model : python::models())
     list_options(os, model, CANOP_DIM);

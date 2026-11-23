@@ -9,8 +9,8 @@
  * Kokkos/kalypsso port of canoP-legacy Simulation<cons_t>. The model (simulation.model) is written
  * in Python with pykokkos (python/Physics.h, physics/<model>): its variables (numbers,
  * names, non-conservative products) are known at run time, its physics is in its kernels. The
- * numerical options are read from the [simulation] and [callback] sections of the input file, with
- * the canoP-legacy names.
+ * numerical options are read from the [simulation] section of the input file (canoP-legacy names),
+ * the files of the physics from the [physics] section.
  *
  * Time step: the stages of the time integration, then the instantaneous relaxations.
  *

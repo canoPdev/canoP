@@ -4,10 +4,9 @@
 """Host side of the physics written with pykokkos: parameters of the run, options of a model (the
 files of <model>/<category>/), files of the kernels and launch of the kernels.
 
-An option of the input file names a file: callback.initial_condition = blast is
-<model>/initial_conditions/blast.py, callback.hydrodynamics_flux = hllc_enabled is
-<model>/hyperbolic_fluxes/hllc_enabled.py or hllc.py. A new file is a new option, nothing
-else to change.
+An option of the section [physics] of the input file names a file: physics.initial_condition =
+blast is <model>/initial_conditions/blast.py, physics.hyperbolic_flux = hllc is
+<model>/hyperbolic_fluxes/hllc.py. A new file is a new option, nothing else to change.
 
 pykokkos compiles a kernel with the functions and classes of its file only: the file of each kernel
 of a model is assembled from <model>/model.py, every file of the categories of options it
@@ -79,18 +78,13 @@ def options(model, category):
 
 
 def find_option(model, category, name):
-    """the file of the option name of a category: <name>.py, or <name without _enabled>.py (names of
-    canoP-legacy); None if there is none"""
-    available = options(model, category)
-    for candidate in (name, name[:-len("_enabled")] if name.endswith("_enabled") else None):
-        if candidate in available:
-            return candidate
-    return None
+    """the file of the option name of a category: <name>.py; None if there is none"""
+    return name if name in options(model, category) else None
 
 
 def select(model, categories, key, default, optional):
-    """the option callback.<key>: (category, file name), None for "none" when optional"""
-    name = get_string("callback", key, default)
+    """the option physics.<key>: (category, file name), None for "none" when optional"""
+    name = get_string("physics", key, default)
     if optional and name == "none":
         return None
     for category in categories:
@@ -98,7 +92,7 @@ def select(model, categories, key, default, optional):
         if found:
             return category, found
     valid = (["none"] if optional else []) + [o for c in categories for o in options(model, c)]
-    raise ValueError("callback.%s = %s is not available for the model %s (valid values: %s; a new value is a file "
+    raise ValueError("physics.%s = %s is not available for the model %s (valid values: %s; a new value is a file "
                      "physics/%s/%s/<name>.py)" % (key, name, model, ", ".join(valid), model, categories[0]))
 
 
@@ -118,13 +112,13 @@ def list_options(model, dim):
     """the options of a model and their valid values (canoP --list)"""
     def names(*categories, none=False):
         return ", ".join((["none"] if none else []) + [o for c in categories for o in options(model, c)])
-    return [("callback.hydrodynamics_flux", names("hyperbolic_fluxes", none=True)),
-            ("callback.viscosity_flux, callback.conductivity_flux", names("diffusion_fluxes", none=True)),
-            ("callback.gravity_term, callback.pressure_relaxation_term, callback.velocity_relaxation_term",
-             names("sources", "relaxations", none=True)),
-            ("callback.initial_condition", names("initial_conditions")),
-            ("callback.boundary_condition", names("boundary_conditions")),
-            ("callback.refine_condition", names("refine_conditions")),
+    return [("physics.initial_condition", names("initial_conditions")),
+            ("physics.boundary_condition", names("boundary_conditions")),
+            ("physics.refine_condition", names("refine_conditions")),
+            ("physics.hyperbolic_flux", names("hyperbolic_fluxes", none=True)),
+            ("physics.diffusion_flux", names("diffusion_fluxes", none=True)),
+            ("physics.relaxation", names("relaxations", none=True)),
+            ("physics.source", names("sources", none=True)),
             ("io.write_variables", ", ".join(f[0] for f in variables(model, dim)["fields"]))]
 
 
@@ -459,15 +453,12 @@ class Physics:
                 return 0
             return self.options[category].index(selection[1]) + first
 
-        hyperbolic = select(model, ["hyperbolic_fluxes"], "hydrodynamics_flux", "none", True)
+        hyperbolic = select(model, ["hyperbolic_fluxes"], "hyperbolic_flux", "none", True)
         self.hyperbolic = index(hyperbolic, "hyperbolic_fluxes", 1)
-        # (order of canoP-legacy update_flux: the conductivity option, then the viscosity one)
-        self.diffusion = [index(select(model, ["diffusion_fluxes"], key, "none", True), "diffusion_fluxes", 1)
-                          for key in ("conductivity_flux", "viscosity_flux")]
-        slots = [select(model, ["sources", "relaxations"], key, "none", True)
-                 for key in ("gravity_term", "pressure_relaxation_term", "velocity_relaxation_term")]
-        self.source_slots = [index(s, "sources", 1) for s in slots]
-        self.relaxation_slots = [index(s, "relaxations", 1) for s in slots]
+        diffusion = select(model, ["diffusion_fluxes"], "diffusion_flux", "none", True)
+        self.diffusion = index(diffusion, "diffusion_fluxes", 1)
+        self.source = index(select(model, ["sources"], "source", "none", True), "sources", 1)
+        self.relaxation = index(select(model, ["relaxations"], "relaxation", "none", True), "relaxations", 1)
         initial = select(model, ["initial_conditions"], "initial_condition", "none", False)
         boundary = select(model, ["boundary_conditions"], "boundary_condition", "neuman", False)
         refine = select(model, ["refine_conditions"], "refine_condition", "any_gradient", False)
@@ -561,30 +552,19 @@ class Physics:
                                                           for k, n in enumerate(o["diffusion_fluxes"])})
             + ["return res"])
         inv_dt = _function(
-            "inv_dt(hyperbolic: int, diffusion0: int, diffusion1: int, q: Prim, p: Params, h: float, "
-            "dim: int) -> float",
+            "inv_dt(hyperbolic: int, diffusion: int, q: Prim, p: Params, h: float, dim: int) -> float",
             ["invdt: float = -1.0",
              "if hyperbolic != 0:", "    invdt = pk.fmax(invdt, hyperbolic_inv_dt(q, p, h, dim))",
-             "if diffusion0 != 0:", "    invdt = pk.fmax(invdt, diffusion_inv_dt(diffusion0, q, p, h, dim))",
-             "if diffusion1 != 0:", "    invdt = pk.fmax(invdt, diffusion_inv_dt(diffusion1, q, p, h, dim))",
+             "if diffusion != 0:", "    invdt = pk.fmax(invdt, diffusion_inv_dt(diffusion, q, p, h, dim))",
              "return invdt"])
-        source = _function(
-            "source(k: int, w: Cons, q: Prim, p: Params, dt: float, dim: int) -> None",
-            _switch("k", {k + 1: ["source_src_%s(w, q, p, dt, dim)" % n] for k, n in enumerate(o["sources"])}))
         sources = _function(
-            "sources(source0: int, source1: int, source2: int, w: Cons, q: Prim, p: Params, dt: float, "
-            "dim: int) -> None",
-            ["source(source%d, w, q, p, dt, dim)" % k for k in range(3)])
-        relaxation = _function(
-            "relaxation(k: int, w: Cons, qn: Prim, p: Params, dim: int) -> None",
-            _switch("k", {k + 1: ["relaxation_relax_%s(w, qn, p, dim)" % n] for k, n in enumerate(o["relaxations"])}))
-        relax = ["qn: Prim = cons_to_prim(w, p, dim)"]
-        for k in range(3):
-            relax += ["if relaxation%d != 0:" % k, "    relaxation(relaxation%d, w, qn, p, dim)" % k,
-                      "    qn = cons_to_prim(w, p, dim)"]
+            "sources(source: int, w: Cons, q: Prim, p: Params, dt: float, dim: int) -> None",
+            _switch("source", {k + 1: ["source_src_%s(w, q, p, dt, dim)" % n] for k, n in enumerate(o["sources"])}))
         relaxations = _function(
-            "relaxations(relaxation0: int, relaxation1: int, relaxation2: int, w: Cons, p: Params, dim: int) -> None",
-            relax)
+            "relaxations(relaxation: int, w: Cons, p: Params, dim: int) -> None",
+            ["qn: Prim = cons_to_prim(w, p, dim)"]
+            + _switch("relaxation", {k + 1: ["relaxation_relax_%s(w, qn, p, dim)" % n]
+                                     for k, n in enumerate(o["relaxations"])}))
         indicator = _function(
             "indicator(criterion: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], iOct: int, ia: int, "
             "ib: int, dim: int) -> float",
@@ -608,9 +588,9 @@ class Physics:
                                            boundaries + self._parts("hyperbolic_fluxes") + diffusion,
                                            [nonconservative, wall_kind, riemann, diffusion_flux]),
             "refine_kernel": kernel_module(m, "refine_kernel", model, self._parts("refine_conditions"), [indicator]),
-            "sources_kernel": kernel_module(m, "sources_kernel", model, self._parts("sources"), [source, sources]),
+            "sources_kernel": kernel_module(m, "sources_kernel", model, self._parts("sources"), [sources]),
             "relaxations_kernel": kernel_module(m, "relaxations_kernel", model, self._parts("relaxations"),
-                                                [relaxation, relaxations])}
+                                                [relaxations])}
 
     # ---- interface with canoP (src/python/Physics.h)
     def variables(self):
@@ -629,7 +609,7 @@ class Physics:
 
     def needs_gradients(self):
         """the diffusion fluxes need the gradients of the primitive variables (slopes of canoP)"""
-        return any(self.diffusion)
+        return self.diffusion != 0
 
     def refine_needs_primitive(self):
         return bool(self.refine_primitive)
@@ -671,8 +651,7 @@ class Physics:
             if num > 0:
                 res = max(res, reduce_max(num * self.ncells, self.K["inv_dt_kernel"], U=view(U), dx=self.dx,
                                           par=self.par, first=first, ncells=self.ncells, dim=self.dim,
-                                          hyperbolic=self.hyperbolic, diffusion0=self.diffusion[0],
-                                          diffusion1=self.diffusion[1]))
+                                          hyperbolic=self.hyperbolic, diffusion=self.diffusion))
         return res
 
     def fluxes(self, dr, Ug, Qg, Sx, Sy, Sz, FL, FR, num_all, dt):
@@ -680,20 +659,17 @@ class Physics:
         run(num_all * nf, self.K["fluxes_kernel"], Ug=view(Ug), Qg=view(Qg), Sx=view(Sx), Sy=view(Sy), Sz=view(Sz),
             FL=view(FL), FR=view(FR), centers=self.centers, par=self.par, bpar=self.bpar, dx=self.dx,
             border=self.border, periodic=self.periodic, dr=dr, dim=self.dim, bx=self.bx, so2=self.space_order,
-            boundary=self.boundary, hyperbolic=self.hyperbolic, diffusion0=self.diffusion[0],
-            diffusion1=self.diffusion[1], dt=dt)
+            boundary=self.boundary, hyperbolic=self.hyperbolic, diffusion=self.diffusion, dt=dt)
 
     def sources(self, Uin, Uout, num_owned, dt):
-        if any(self.source_slots) and num_owned > 0:
+        if self.source != 0 and num_owned > 0:
             run(num_owned * self.ncells, self.K["sources_kernel"], Uin=view(Uin), Uout=view(Uout), par=self.par,
-                ncells=self.ncells, dim=self.dim, dt=dt, source0=self.source_slots[0], source1=self.source_slots[1],
-                source2=self.source_slots[2])
+                ncells=self.ncells, dim=self.dim, dt=dt, source=self.source)
 
     def relaxations(self, Uold, Unew, num_owned, dt):
-        if any(self.relaxation_slots) and num_owned > 0:
+        if self.relaxation != 0 and num_owned > 0:
             run(num_owned * self.ncells, self.K["relaxations_kernel"], Unew=view(Unew), par=self.par,
-                ncells=self.ncells, dim=self.dim, relaxation0=self.relaxation_slots[0],
-                relaxation1=self.relaxation_slots[1], relaxation2=self.relaxation_slots[2])
+                ncells=self.ncells, dim=self.dim, relaxation=self.relaxation)
 
     def refine_flags(self, Ug, Qg, flags, num_owned, level_min, level_max):
         """one team per octant: on a GPU a team is a block of threads, one per cell up to 128 (a team

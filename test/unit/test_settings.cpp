@@ -59,7 +59,7 @@ TEST(LegacySettings, Errors)
   Settings cm2(c2);
   EXPECT_THROW(translate_legacy_settings(cm2, 2), std::runtime_error);
   // unknown option values: the error lists the valid ones
-  auto     c3 = config("[callback]\nscalar_limiter = vanleer\n");
+  auto     c3 = config("[simulation]\nscalar_limiter = vanleer\n");
   Settings cm3(c3);
   try
   {

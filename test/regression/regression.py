@@ -115,13 +115,45 @@ def legacy_base(base):
     return re.sub(r"(?<=_)(%s)(?=_)" % "|".join(LEGACY_MODELS), lambda m: LEGACY_MODELS[m.group(1)], base)
 
 
+# relaxations of canoP applied by several options of canoP-legacy
+LEGACY_RELAXATIONS = {"pressure_velocity_relaxation": ("pressure_relaxation", "velocity_relaxation")}
+
+
+def legacy_settings(settings):
+    """the overrides with the options of canoP-legacy: section callback, values <name>_enabled
+    (hydrodynamics_flux, <name>_flux of the diffusion, <name>_term of the sources and relaxations)"""
+    res = {}
+    for key, value in settings.items():
+        section, name = split_key(key)
+        if key == "simulation.scalar_limiter":
+            res["callback.scalar_limiter"] = value
+        elif section != "physics":
+            res[key] = value
+        elif name in ("initial_condition", "boundary_condition", "refine_condition"):
+            res["callback." + name] = value
+        elif name == "hyperbolic_flux":
+            res["callback.hydrodynamics_flux"] = value if value == "none" else value + "_enabled"
+        elif value == "none":
+            continue
+        elif name == "diffusion_flux":
+            res["callback.%s_flux" % value] = value + "_enabled"
+        elif name == "source":
+            res["callback.%s_term" % value] = value + "_enabled"
+        elif name == "relaxation":
+            for r in LEGACY_RELAXATIONS.get(value, (value,)):
+                res["callback.%s_term" % r] = r + "_enabled"
+        else:
+            raise ValueError("%s: no option of canoP-legacy" % key)
+    return res
+
+
 def write_lua(case, legacy_settings_dir, path):
     """canoP-legacy settings: the Lua file of the base case, then the overrides as Lua statements"""
     with open(os.path.join(legacy_settings_dir, legacy_base(case.base) + ".lua"), encoding="utf-8") as f:
         lua = f.read()
     lines = ["", "-- regression test overrides"]
     defined = set()
-    settings = case_settings(case)
+    settings = legacy_settings(case_settings(case))
     settings["io.write_variables"] = ", ".join(CONSERVATIVE[model_of(case)])
     for key, value in settings.items():
         parts = key.split(".")

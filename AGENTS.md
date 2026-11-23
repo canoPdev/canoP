@@ -56,7 +56,7 @@ Change only the run or campaign you were asked about, and keep the functions the
 
 The physics is written in Python with pykokkos, one directory per model in `physics/` (see
 `Readme.md`, "Physics of a model"). The ini chooses the model (`simulation.model`) and its options:
-`callback.initial_condition = blast` is the file `physics/<model>/initial_conditions/blast.py`.
+`physics.initial_condition = blast` is the file `physics/<model>/initial_conditions/blast.py`.
 `get_parameters` gives the valid values of the options and the parameters of the physics. A change of
 a file of the physics recompiles the kernels of that model at its next run (about 10 s per kernel,
 `physics/jit.py`; about 1 min more the first time for a compiler and Kokkos).

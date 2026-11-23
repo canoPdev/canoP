@@ -4,7 +4,7 @@
 
 /**
  * \file SchemeOptions.h
- * \brief Numerical options of the solver (canoP-legacy [simulation] and callback.scalar_limiter)
+ * \brief Numerical options of the solver (section [simulation], scalar_limiter included)
  *        and scalar limiters. The options of the physics (fluxes, sources, initial and boundary
  *        conditions, refinement criteria) are read by physics.
  */
@@ -29,7 +29,7 @@ using kalypsso::IX;
 using kalypsso::IY;
 using kalypsso::IZ;
 
-//! scalar limiter (callback.scalar_limiter)
+//! scalar limiter (simulation.scalar_limiter)
 enum class Limiter : int
 {
   MINMOD,
@@ -71,8 +71,7 @@ from_name(Named<E> const (&table)[N], std::string const & name, std::string cons
 }
 
 /**
- * Numerical options of the solver, read from the [simulation] and [callback] sections
- * (canoP-legacy names).
+ * Numerical options of the solver, read from the [simulation] section (canoP-legacy names).
  */
 struct SchemeOptions
 {
@@ -94,7 +93,8 @@ struct SchemeOptions
       throw std::runtime_error("simulation.time_order = " + std::to_string(o.time_order) +
                                " is unknown (valid values: 1 = Euler, 2 = Runge-Kutta 2)");
     o.cfl = cm.getReal("simulation", "cfl", 0.9);
-    o.limiter = from_name(LIMITERS, cm.getString("callback", "scalar_limiter", "minmod"), "callback.scalar_limiter");
+    o.limiter = from_name(LIMITERS, cm.getString("simulation", "scalar_limiter", "minmod"),
+                          "simulation.scalar_limiter");
     return o;
   }
 };

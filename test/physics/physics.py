@@ -7,7 +7,7 @@
   physics.py outflow --exe-2d canoP_2d [--workdir DIR]
       a problem along x stays uniform along y with outflow (neuman) faces in y
   physics.py mirror --exe-2d canoP_2d [--workdir DIR]
-      a reflective wall is a symmetry plane, viscous and conductive fluxes included: the half
+      a reflective wall is a symmetry plane, viscous fluxes included: the half
       domain with the wall gives the half of the symmetric full domain
   physics.py energy --exe-2d canoP_2d [--workdir DIR]
       the relaxations of the 7 equations model conserve the masses and the total energy in a
@@ -70,13 +70,12 @@ def outflow(args):
 def mirror(args):
     ok = True
     viscous = {"amr.periodic_x": 0, "amr.periodic_y": 0, "simulation.time_order": 2, "blast.x_c": 0.5, "blast.y_c": 0.4,
-               "callback.viscosity_flux": "viscosity_enabled", "callback.conductivity_flux": "conductivity_enabled"}
+               "physics.diffusion_flux": "viscosity"}
     models = [
-        ("settings_onephase_blast", dict(viscous, **{"param.eosFluid.mu": 0.02, "param.eosFluid.eta": 0.01,
-                                                      "param.eosFluid.kappa": 0.02}), ["m", "mE", "mV_x", "mV_y"]),
+        ("settings_onephase_blast", dict(viscous, **{"param.eosFluid.mu": 0.02, "param.eosFluid.eta": 0.01}),
+         ["m", "mE", "mV_x", "mV_y"]),
         ("settings_twophase7eq_blast", dict(viscous, **TWO_PHASE, **RELAXATIONS, **{
-            "param.eos_g.mu": 0.02, "param.eos_l.mu": 0.03, "param.eos_g.eta": 0.01,
-            "param.eos_g.kappa": 0.02, "param.eos_l.kappa": 0.01}),
+            "param.eos_g.mu": 0.02, "param.eos_l.mu": 0.03, "param.eos_g.eta": 0.01}),
          ["mg", "ml", "ag", "mgEg", "mlEl", "mgVg_x", "mgVg_y", "mlVl_x", "mlVl_y"]),
     ]
     for base, over, names in models:

@@ -13,7 +13,7 @@ to prepare, build, run and look at canoP simulations from a browser:
   (`settings/`), edit it section by section or as text, and save it. Each key
   shows its type and its default value found in the C++ sources and in the
   physics written in Python (`physics/`), and, for the options of the model
-  (`callback.initial_condition`, ...), their valid values. Keys that the code
+  (`physics.initial_condition`, ...), their valid values. Keys that the code
   never reads are flagged, which usually means a typo.
 - **Journal**: follow the build and run logs while they are written.
 - **Visualisation**: show the results of the current run and follow them

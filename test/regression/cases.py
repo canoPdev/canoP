@@ -68,10 +68,8 @@ TWO_PHASE = {
 #: reflective walls instead of periodic boundaries (the blast wave reaches the walls)
 WALLS = {"amr.periodic_x": 0, "amr.periodic_y": 0, "amr.periodic_z": 0}
 
-RELAXATIONS = {
-    "callback.pressure_relaxation_term": "pressure_relaxation_enabled",
-    "callback.velocity_relaxation_term": "velocity_relaxation_enabled",
-}
+#: the pressure relaxation, then the velocity relaxation (twophase7eq)
+RELAXATIONS = {"physics.relaxation": "pressure_velocity_relaxation"}
 
 #: two-phase shock tube with a volume fraction jump and a shear (transverse velocity jump), periodic
 #: along y (canoP corrects the outflow faces of canoP-legacy, see physics/physics.py)
@@ -150,7 +148,7 @@ CASES = [
          dict(TWO_PHASE, **{"param.eos_l.mu": 3e-3, "param.eos_l.eta": 1e-3}), reference="canop"),
     # pressure relaxation only: canoP corrects the energy of the velocity relaxation
     Case("twophase7eq_blast_two_phase", _b7("blast"), 5, 0.12,
-         dict(TWO_PHASE, **WALLS, **{"callback.pressure_relaxation_term": "pressure_relaxation_enabled"})),
+         dict(TWO_PHASE, **WALLS, **{"physics.relaxation": "pressure_relaxation"})),
     Case("twophase7eq_rayleigh_taylor_two_phase", _b7("rayleigh_taylor"), 4, 1.0,
          dict(TWO_PHASE, **RELAXATIONS), reference="canop"),
     Case("twophase7eq_conduction_two_phase", _b7("conduction"), 5, 0.005,
@@ -160,7 +158,7 @@ CASES = [
     # ---- two-phase shock tubes: every flux of the 5 equations model, every interface closure
     #      of the 7 equations model
     Case("twophase5eq_shock_tube_hllc", _b5("rarefaction"), 5, 0.1,
-         dict(SHOCK_TUBE_5EQ, **{"callback.hydrodynamics_flux": "hllc_enabled"})),
+         dict(SHOCK_TUBE_5EQ, **{"physics.hyperbolic_flux": "hllc"})),
     Case("twophase5eq_shock_tube_allregime", _b5("rarefaction"), 5, 0.1, SHOCK_TUBE_5EQ),
     Case("twophase5eq_shock_tube_lowmach", _b5("rarefaction"), 5, 0.1,
          dict(SHOCK_TUBE_5EQ, **{"param.lowmach_correction_enabled": 1})),
@@ -175,9 +173,9 @@ CASES = [
     # ---- onephase options on the blast with reflective walls
     Case("onephase_blast_walls", _mono("blast"), 5, 0.15, WALLS),
     Case("onephase_blast_hll", _mono("blast"), 5, 0.15,
-         dict(WALLS, **{"callback.hydrodynamics_flux": "hll_enabled"})),
+         dict(WALLS, **{"physics.hyperbolic_flux": "hll"})),
     Case("onephase_blast_hllc", _mono("blast"), 5, 0.15,
-         dict(WALLS, **{"callback.hydrodynamics_flux": "hllc_enabled"})),
+         dict(WALLS, **{"physics.hyperbolic_flux": "hllc"})),
     Case("onephase_blast_rk2", _mono("blast"), 5, 0.15, dict(WALLS, **{"simulation.time_order": 2}),
          reference="canop"),
 ] + [
@@ -186,7 +184,7 @@ CASES = [
     # (left, right), so their reference is produced by canoP. maxmod and charm are not tested
     # here: they are outside the TVD region and the blast gives NaN after a few steps (with
     # canoP-legacy too); see the unit tests.
-    Case("onephase_blast_" + lim, _mono("blast"), 5, 0.15, dict(WALLS, **{"callback.scalar_limiter": lim}),
+    Case("onephase_blast_" + lim, _mono("blast"), 5, 0.15, dict(WALLS, **{"simulation.scalar_limiter": lim}),
          reference="canop" if lim in ("smart", "osher") else "legacy")
     for lim in ("mc", "smart", "superbee", "sweby", "osher")
 ] + [
@@ -194,21 +192,22 @@ CASES = [
          dict(WALLS, **{"simulation.space_order": 1, "simulation.time_order": 1})),
     # first order: the canoP-legacy dirichlet ghost cell has no conservative state (NaN slopes)
     Case("onephase_blast_dirichlet", _mono("blast"), 5, 0.15,
-         dict(WALLS, **{"callback.boundary_condition": "dirichlet",
+         dict(WALLS, **{"physics.boundary_condition": "dirichlet",
                         "simulation.space_order": 1, "simulation.time_order": 1,
                         "dirichlet.face0.m": 1.5, "dirichlet.face0.P": 2.0, "dirichlet.face0.Vx": 0.5,
                         "dirichlet.face3.m": 0.8, "dirichlet.face3.Vx": 0.2})),
     Case("onephase_blast_gravity", _mono("blast"), 5, 0.15,
-         dict(WALLS, **{"callback.gravity_term": "gravity_enabled",
+         dict(WALLS, **{"physics.source": "gravity",
                         "param.gravity_x": 0.3, "param.gravity_y": -1.0})),
-    Case("onephase_blast_diffusion", _mono("blast"), 5, 0.15,
-         dict(WALLS, **{"callback.viscosity_flux": "viscosity_enabled",
-                        "callback.conductivity_flux": "conductivity_enabled",
-                        "param.eosFluid.mu": 0.01, "param.eosFluid.eta": 0.005,
-                        "param.eosFluid.kappa": 0.02}), reference="canop"),
+    Case("onephase_blast_viscosity", _mono("blast"), 5, 0.15,
+         dict(WALLS, **{"physics.diffusion_flux": "viscosity",
+                        "param.eosFluid.mu": 0.01, "param.eosFluid.eta": 0.005}), reference="canop"),
+    Case("onephase_blast_conductivity", _mono("blast"), 5, 0.15,
+         dict(WALLS, **{"physics.diffusion_flux": "conductivity", "param.eosFluid.kappa": 0.02}),
+         reference="canop"),
     Case("onephase_gresho_noslip", _mono("gresho"), 5, 0.01,
-         dict(WALLS, **{"callback.boundary_condition": "noslip",
-                        "callback.viscosity_flux": "viscosity_enabled", "param.eosFluid.mu": 0.01}),
+         dict(WALLS, **{"physics.boundary_condition": "noslip",
+                        "physics.diffusion_flux": "viscosity", "param.eosFluid.mu": 0.01}),
          reference="canop"),
     Case("onephase_conduction_first_order", _mono("conduction"), 5, 0.005,
          {"simulation.space_order": 1, "simulation.time_order": 1}),
@@ -224,7 +223,7 @@ CASES = [
     Case("onephase_blast_amr_3d", _mono("blast"), (3, 4), 0.05, dim=3, reference="canop"),
     # refinement criterion on a primitive variable (not in canoP-legacy)
     Case("onephase_blast_amr_pressure", _mono("blast"), (4, 6), 0.05,
-         {"callback.refine_condition": "P_gradient"}, reference="canop"),
+         {"physics.refine_condition": "P_gradient"}, reference="canop"),
 ]
 
 CASES_BY_NAME = {c.name: c for c in CASES}

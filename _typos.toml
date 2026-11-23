@@ -1,9 +1,12 @@
 [files]
-extend-exclude = ["external/*", "doc/doxyfile.in", "dependencies/cmake/modulefile.in"]
+extend-exclude = ["external/*", "cmake/patches/*", "doc/doxyfile.in", "dependencies/cmake/modulefile.in"]
 
 [default.extend-words]
 IY = "IY"
 LOD = "LOD"
+# French (messages of canoP studio)
+abord = "abord"
+ressemble = "ressemble"
 
 [default.extend-identifiers]
 gam0 = "gam0"

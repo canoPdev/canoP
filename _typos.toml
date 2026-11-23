@@ -6,9 +6,23 @@ IY = "IY"
 LOD = "LOD"
 # French (messages of canoP studio)
 abord = "abord"
+adresse = "adresse"
+construits = "construits"
+continuent = "continuent"
+cours = "cours"
+environnement = "environnement"
+exemple = "exemple"
+exemples = "exemples"
+fonction = "fonction"
+invalide = "invalide"
+limite = "limite"
 ressemble = "ressemble"
+somme = "somme"
+sur = "sur"
 
 [default.extend-identifiers]
+# sound speed of the liquid, left state (bifluid7eq hll.py)
+cll = "cll"
 gam0 = "gam0"
 gam_int = "gam_int"
 iten = "iten"

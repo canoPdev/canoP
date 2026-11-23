@@ -134,7 +134,7 @@ def archive_current_build_log():
 
 def list_build_logs():
     state = app.state
-    items = [{"title": "compilation en course ou dernière (%s)" % app.core.BUILD_LOG, "value": build_log()}]
+    items = [{"title": "compilation en cours ou dernière (%s)" % app.core.BUILD_LOG, "value": build_log()}]
     if os.path.isdir(archive_dir()):
         for name in sorted(os.listdir(archive_dir()), reverse=True):
             parts = name[:-4].split("_")
@@ -217,7 +217,7 @@ def _matcher():
         try:
             rx = re.compile(text, re.IGNORECASE)
         except re.error as err:
-            state.jr_error = "expression invalid : %s" % err
+            state.jr_error = "expression invalide : %s" % err
             return None
         return rx.search
     low = text.lower()

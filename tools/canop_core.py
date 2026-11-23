@@ -1085,9 +1085,9 @@ def slurm_partitions_info():
 
 
 def _duration(seconds):
-    """A time limit for people: 30 min, 1 h, 1 j 12 h, sans limit."""
+    """A time limit for people: 30 min, 1 h, 1 j 12 h, sans limite."""
     if seconds == float("inf"):
-        return "sans limit"
+        return "sans limite"
     d, r = divmod(int(seconds), 86400)
     h, r = divmod(r, 3600)
     m = r // 60

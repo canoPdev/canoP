@@ -41,6 +41,8 @@ repos:
     rev: v1.23.1
     hooks:
       - id: typos
+        # report only: its corrections of the French words (sur -> sure, cours -> course) are wrong
+        args: [--force-exclude]
   # REUSE : check licenses
   - repo: https://github.com/fsfe/reuse-tool
     rev: v6.2.0

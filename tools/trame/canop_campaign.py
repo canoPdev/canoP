@@ -13,7 +13,7 @@ changes in the base ini, and its workspace directory is the run directory
 State of a job, from its files and from Slurm:
     préparé      ini written, not submitted
     en file      Slurm job pending
-    en course     Slurm job running
+    en cours     Slurm job running
     terminé      <prefix>_main.xmf complete
     interrompu   outputs but no job and no complete main file
     échoué       submitted, no longer in Slurm, no output
@@ -76,7 +76,7 @@ DEFAULTS = {"camp_names": [], "camp_name": "", "camp_jobs": [], "camp_columns": 
             "editor_run": None, "camp_target": OUTSIDE, "run_launch": {}, "run_launch_defaults": {},
             "run_launch_effective": None}
 
-STATES = {"préparé": "grey", "en file": "orange", "en course": "primary", "terminé": "success",
+STATES = {"préparé": "grey", "en file": "orange", "en cours": "primary", "terminé": "success",
           "interrompu": "error", "échoué": "error"}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
@@ -252,22 +252,22 @@ def check_limits(name, job_ids):
     for job_id in job_ids:
         r = resources(proj.open_job(id=job_id))
         if r["nodes"] > settings.camp_max_nodes:
-            problems.append("run %s : %d nœuds (limit %d)" % (job_id[:8], r["nodes"], settings.camp_max_nodes))
+            problems.append("run %s : %d nœuds (limite %d)" % (job_id[:8], r["nodes"], settings.camp_max_nodes))
         if r["cores"] > settings.camp_max_cores:
-            problems.append("run %s : %d cœurs (limit %d)" % (job_id[:8], r["cores"], settings.camp_max_cores))
+            problems.append("run %s : %d cœurs (limite %d)" % (job_id[:8], r["cores"], settings.camp_max_cores))
         if r["gpus"] > settings.camp_max_gpus:
-            problems.append("run %s : %d GPU (limit %d)" % (job_id[:8], r["gpus"], settings.camp_max_gpus))
+            problems.append("run %s : %d GPU (limite %d)" % (job_id[:8], r["gpus"], settings.camp_max_gpus))
         if r["hours"] is None:
             unknown += 1
         else:
             core_hours += r["cores"] * r["hours"]
             gpu_hours += r["gpus"] * r["hours"]
     if len(job_ids) > settings.camp_max_submit:
-        problems.append("%d runs à soumettre (limit %d)" % (len(job_ids), settings.camp_max_submit))
+        problems.append("%d runs à soumettre (limite %d)" % (len(job_ids), settings.camp_max_submit))
     if gpu_hours > settings.camp_max_gpu_hours:
-        problems.append("%.0f heures-GPU demandées (limit %d)" % (gpu_hours, settings.camp_max_gpu_hours))
+        problems.append("%.0f heures-GPU demandées (limite %d)" % (gpu_hours, settings.camp_max_gpu_hours))
     if core_hours > settings.camp_max_core_hours:
-        problems.append("%.0f heures-cœur demandées (limit %d)" % (core_hours, settings.camp_max_core_hours))
+        problems.append("%.0f heures-cœur demandées (limite %d)" % (core_hours, settings.camp_max_core_hours))
     if unknown:
         problems.append("%d run(s) sans durée Slurm (--time) : heures-cœur inconnues" % unknown)
     return problems
@@ -452,7 +452,7 @@ def jobs_table(name):
         if st == "PENDING":
             state = "en file"
         elif st or job.path == _driver_run_dir():
-            state = "en course"
+            state = "en cours"
         elif f["complete"]:
             state = "terminé"
         elif f["n_outputs"]:
@@ -516,7 +516,7 @@ def refresh():
                        "created": proj.doc.get("created", ""), "n": len(rows),
                        "counts": ", ".join("%d %s" % (n, s) for s, n in counts.items()),
                        "n_prepared": counts.get("préparé", 0),
-                       "n_alive": counts.get("en file", 0) + counts.get("en course", 0),
+                       "n_alive": counts.get("en file", 0) + counts.get("en cours", 0),
                        "outside": proj.doc.get("kind") == "outside"}
     state.camp_import_n = len(old_build_runs()) if state.camp_name == OUTSIDE else 0
     if state.camp_selected:
@@ -761,7 +761,7 @@ def delete():
         return
     _slurm["time"] = 0.0  # fresh Slurm states
     _, rows = jobs_table(name)
-    alive = [r["job_id"] for r in rows if r["state"] in ("en file", "en course") and r["job_id"].isdigit()]
+    alive = [r["job_id"] for r in rows if r["state"] in ("en file", "en cours") and r["job_id"].isdigit()]
     if alive:
         try:
             q = subprocess.run(["scancel"] + alive, env=core.clean_env(), capture_output=True, text=True,
@@ -887,7 +887,7 @@ def _version_text(v):
 
 
 def _alive_ids(rows):
-    return [r["slurm_id"] for r in rows if r["state"] in ("en file", "en course") and r["slurm_id"]]
+    return [r["slurm_id"] for r in rows if r["state"] in ("en file", "en cours") and r["slurm_id"]]
 
 
 def _scancel(ids):
@@ -1151,7 +1151,7 @@ def launch_editor_run():
     _slurm["time"] = 0.0
     _, rows = jobs_table(campaign)
     row = next((r for r in rows if r["id"] == job.id), None)
-    if row and row["state"] in ("en file", "en course"):
+    if row and row["state"] in ("en file", "en cours"):
         app.notify("Ce run est encore %s dans Slurm : arrêtez-le d'abord." % row["state"], "error")
         return
     text = state.ini_text or ""
@@ -1276,7 +1276,7 @@ def run_header():
     v3, html, ctrl = app.v3, app.html, app.ctrl
     with html.Div(classes="d-flex align-center ga-3 flex-wrap"):
         run_buttons()
-        v3.VAutocomplete(label="Examples fournis avec le code", v_model=("example_choice",), items=("examples",),
+        v3.VAutocomplete(label="Exemples fournis avec le code", v_model=("example_choice",), items=("examples",),
                          density="compact", hide_details=True, style="max-width: 380px; min-width: 260px",
                          update_modelValue=(ctrl.load_example, "[$event]"))
         v3.VSelect(v_if="ini_text", v_model=("camp_target",), items=("camp_names",), label="Campagne",
@@ -1285,11 +1285,11 @@ def run_header():
                 variant="tonal", prepend_icon="mdi-plus-box-multiple",
                 title="Crée un nouveau run de cette campagne avec l'ini de l'éditeur")
     with html.Div(classes="text-caption mono mt-2", style="word-break: break-all"):
-        html.Div("Éditeur vide : choisissez un example, ou « Charger dans l'éditeur » un run d'une campagne.",
+        html.Div("Éditeur vide : choisissez un exemple, ou « Charger dans l'éditeur » un run d'une campagne.",
                  v_if="!ini_text", classes="text-medium-emphasis")
         with html.Div(v_else_if="editor_run"):
             html.Span("Run {{ editor_run.campaign }} / {{ editor_run.short }}", classes="font-weight-bold")
-            html.Span(" — les modifications sont écrites dans {{ editor_run.ini }} ; « Lancer » relance ce run sure "
+            html.Span(" — les modifications sont écrites dans {{ editor_run.ini }} ; « Lancer » relance ce run sur "
                       "place.")
         with html.Div(v_else=True):
             html.Span("Pas de run", classes="font-weight-bold")
@@ -1317,7 +1317,7 @@ def run_buttons():
     with html.Div(classes="d-flex align-center ga-2"):
         v3.VBtn("Lancer", click=ctrl.run_editor, prepend_icon="mdi-play", color="primary", size="small",
                 disabled=("!executable || !editor_run || run_state === 'running' || run_state === 'pending'",),
-                title="Relance sure place le run dont l'ini est dans l'éditeur")
+                title="Relance sur place le run dont l'ini est dans l'éditeur")
         v3.VBtn("Arrêter", click=ctrl.stop_editor, prepend_icon="mdi-stop", color="error", variant="tonal",
                 size="small", disabled=("run_state !== 'running' && run_state !== 'pending'",))
         v3.VChip("run : {{ run_state }}", v_show="run_state", size="small",
@@ -1531,7 +1531,7 @@ def campaign_tab():
         with v3.VCard():
             v3.VCardTitle("Arrêter {{ camp_info ? camp_info.n_alive : 0 }} run(s) ?")
             with v3.VCardText():
-                html.Div("Les runs de {{ camp_name }} en file ou en course sont annulés (scancel). Leurs fichiers "
+                html.Div("Les runs de {{ camp_name }} en file ou en cours sont annulés (scancel). Leurs fichiers "
                          "restent.")
             with v3.VCardActions():
                 v3.VSpacer()
@@ -1559,7 +1559,7 @@ def campaign_tab():
                 html.Div("La campagne et ses {{ camp_info ? camp_info.n : 0 }} run(s), sorties comprises, seront "
                          "supprimés définitivement :")
                 html.Div("{{ camp_info ? camp_info.path : '' }}", classes="mono my-2", style="word-break: break-all")
-                html.Div("Les runs encore en file ou en course dans Slurm sont d'abord annulés (scancel).",
+                html.Div("Les runs encore en file ou en cours dans Slurm sont d'abord annulés (scancel).",
                          classes="text-caption")
             with v3.VCardActions():
                 v3.VSpacer()

@@ -720,7 +720,7 @@ async def t_wait_campaign(args):
     while True:
         c._slurm["time"] = 0.0
         info = await loop.run_in_executor(None, c.summary, name)
-        alive = info["states"].get("en file", 0) + info["states"].get("en course", 0)
+        alive = info["states"].get("en file", 0) + info["states"].get("en cours", 0)
         if not alive or time.time() - start > timeout:
             break
         await asyncio.sleep(15)
@@ -868,7 +868,7 @@ TOOLS = [
           ["start", "end"]), t_sample_line),
     ("list_campaigns", "Campaigns (signac projects in <sources>/_campaigns): sweep, number of runs, states. "
      "'hors-campagne' holds the runs of the Run tab.", _obj(), t_list_campaigns),
-    ("campaign_status", "Runs of a campaign: parameters, state (préparé, en file, en course, terminé, interrompu, "
+    ("campaign_status", "Runs of a campaign: parameters, state (préparé, en file, en cours, terminé, interrompu, "
      "échoué), outputs, Slurm job, metrics of the finished runs (final time, Mcell-updates/s, *.npy diagnostics).",
      _obj({"name": {"type": "string"}}, ["name"]), t_campaign_status),
     ("create_campaign", "Make a campaign: a base ini ('editor', an example path from list_examples, or an "

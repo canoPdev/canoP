@@ -404,7 +404,7 @@ def confirm_delete():
     state.delete_dialog = False
     kind = state.delete_kind
     if driver.busy("build") or driver.busy("run"):
-        notify("Une compilation ou un run est en course : arrêtez-le d'abord.", "error")
+        notify("Une compilation ou un run est en cours : arrêtez-le d'abord.", "error")
         return
     settings = current_settings()
     path = delete_target(kind)
@@ -1042,13 +1042,13 @@ def settings_panel():
                                  items=("kokkos_arch_gpu_items[s_kokkos_backend] || []",), density="compact",
                                  hide_details=True, classes="mb-2",
                                  v_if="kokkos_is_gpu && (kokkos_arch_gpu_items[s_kokkos_backend] || []).length > 1")
-                html.Div("Kokkos (partagé) et pykokkos sont constructs avec canoP pour ce backend et ces "
-                         "architectures (GPU : celle du GPU des runs, ex. AMPERE80 pour un A100). L'environment, "
+                html.Div("Kokkos (partagé) et pykokkos sont construits avec canoP pour ce backend et ces "
+                         "architectures (GPU : celle du GPU des runs, ex. AMPERE80 pour un A100). L'environnement, "
                          "les options CMake et les options Slurm des runs sont propres à chaque backend : ils "
                          "changent avec lui.", classes="text-caption mb-2")
                 html.Div("Build de cette variante : {{ build_dir_resolved }}", classes="text-caption mb-2",
                          style="word-break: break-all")
-                v3.VTextarea(label=("'Environment ' + s_kokkos_backend + ' (modules…)'",), v_model=("s_env_setup",),
+                v3.VTextarea(label=("'Environnement ' + s_kokkos_backend + ' (modules…)'",), v_model=("s_env_setup",),
                              rows=5, density="compact", hide_details=True, classes="mb-2 mono")
                 v3.VTextarea(label=("'Options CMake ' + s_kokkos_backend",), v_model=("s_cmake_options",), rows=3,
                              auto_grow=True, density="compact", hide_details=True, classes="mb-2 mono")
@@ -1057,8 +1057,8 @@ def settings_panel():
                          "options.", classes="text-caption mb-2")
                 v3.VTextField(label="Jobs de compilation", v_model=("s_build_jobs",), type="number",
                               density="compact", hide_details=True, classes="mb-2",
-                              title="sure un nœud de calcul : les cœurs demandés (--cpus-per-task)")
-                v3.VSelect(label="Compiler sure", v_model=("s_build_launcher",), items=("build_launchers",),
+                              title="sur un nœud de calcul : les cœurs demandés (--cpus-per-task)")
+                v3.VSelect(label="Compiler sur", v_model=("s_build_launcher",), items=("build_launchers",),
                            density="compact", hide_details=True, classes="mb-2")
                 v3.VTextarea(label="Options Slurm de la compilation (#SBATCH)", v_model=("s_build_slurm_options",),
                              rows=2, auto_grow=True, density="compact", hide_details=True, classes="mb-2 mono",
@@ -1116,7 +1116,7 @@ def settings_panel():
                                   title="processus MPI x threads OpenMP")
                 v3.VTextField(label="Heures-cœur par soumission", v_model=("s_camp_max_core_hours",), type="number",
                               density="compact", hide_details=True, classes="mb-2",
-                              title="some sure les runs soumis de cœurs x durée Slurm demandée")
+                              title="somme sur les runs soumis de cœurs x durée Slurm demandée")
                 with html.Div(classes="d-flex ga-2"):
                     v3.VTextField(label="GPU par run", v_model=("s_camp_max_gpus",), type="number",
                                   density="compact", hide_details=True)
@@ -1159,7 +1159,7 @@ def params_tab():
 
 
 def structured_editor():
-    v3.VAlert("Chargez un fichier ini ou choisissez un example.", v_if="!ini_text", type="info",
+    v3.VAlert("Chargez un fichier ini ou choisissez un exemple.", v_if="!ini_text", type="info",
               variant="tonal", density="compact")
     with v3.VExpansionPanels(multiple=True, v_model=("open_sections", []), v_if="ini_text"):
         with v3.VExpansionPanel(
@@ -1509,10 +1509,10 @@ def main():
     proxy = code_server_proxy()
     if proxy:
         print("    via code-server : %s%s" % (proxy.replace("{{port}}", str(port)), query))
-        print("    (même address de base que celle où vous ouvrez code-server)\n")
+        print("    (même adresse de base que celle où vous ouvrez code-server)\n")
     elif os.path.exists(os.path.expanduser("~/.config/code-server")):
-        print("    (pas de code-server sure ce nœud, %s : pour passer par code-server," % socket.gethostname())
-        print("     lancez canop-studio depuis un terminal de code-server, sure son nœud)\n")
+        print("    (pas de code-server sur ce nœud, %s : pour passer par code-server," % socket.gethostname())
+        print("     lancez canop-studio depuis un terminal de code-server, sur son nœud)\n")
     print("    en direct       : http://localhost:%d/%s" % (port, query))
     print("    (tunnel ssh : ssh -L %d:localhost:%d %s)\n" % (port, port, socket.gethostname()))
     print("  La clé est gardée dans %s (supprimez-le pour en changer)." % key_file)
@@ -1520,8 +1520,8 @@ def main():
     if assistant:
         print("  Serveur MCP : http://127.0.0.1:%d/mcp  (jeton dans %s)"
               % (mcp_port, os.path.join(CONFIG_DIR, "mcp_token")))
-        print("  Claude Code ouvert sure le dépôt canoP le trouve tout seul (.mcp.json).")
-        print("  Ailleurs, une fois, sure ce nœud :\n")
+        print("  Claude Code ouvert sur le dépôt canoP le trouve tout seul (.mcp.json).")
+        print("  Ailleurs, une fois, sur ce nœud :\n")
         print("    " + state.mcp_command + "\n")
         write_endpoint(port, mcp_port, query, proxy)
     sys.stdout.flush()

@@ -73,8 +73,8 @@ def open_studio(args):
 def stop_studio(args):
     pid = terminate_studio()
     if pid is None:
-        return _text("canoP studio ne tourne pas sure %s." % HOST)
-    return _text("canoP studio (pid %d) arrêté. Les builds et runs déjà lancés contingent." % pid)
+        return _text("canoP studio ne tourne pas sur %s." % HOST)
+    return _text("canoP studio (pid %d) arrêté. Les builds et runs déjà lancés continuent." % pid)
 
 
 LOCAL_TOOLS = [
@@ -122,7 +122,7 @@ async def forward(name, arguments):
         await asyncio.sleep(1)  # restarting in place (update button): wait for it
         info = endpoint()
     if info is None:
-        return _text("canoP studio ne tourne pas sure %s : appelle d'abord open_studio." % HOST, True)
+        return _text("canoP studio ne tourne pas sur %s : appelle d'abord open_studio." % HOST, True)
     await asyncio.to_thread(_client_ready.wait)
     if _client["error"] is not None:
         return _text("mcp client unavailable in the studio environment: %s" % _client["error"], True)

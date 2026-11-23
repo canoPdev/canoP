@@ -85,6 +85,10 @@ class PhysicsSourceError(Exception):
     """pykokkos cannot translate the physics: its messages, at the lines of the files of the physics"""
 
 
+# the translation errors of pykokkos (its visitors), once it is imported
+TRANSLATION_ERRORS = ()
+
+
 def register_source(path, segments):
     """the lines of the assembled file path that come from the files of the physics: segments
     (first line, last line, file, its line for the first one)"""
@@ -164,7 +168,23 @@ def _errors_in_physics():
 
     static.StaticTranslator.check_symbols = check_symbols
     error_str = visitors_util.TranslationError.__str__
-    visitors_util.TranslationError.__str__ = lambda self: translate_locations(error_str(self))
+
+    def translation_error_str(self):
+        # at the line of the file of the physics, as the errors of check_symbols; the message of
+        # pykokkos reads the line of the error in the source of the function with a wrong offset for
+        # an assembled file (IndexError: the message was lost)
+        line = getattr(self.node, "lineno", None)
+        where = original_line(self.path, line) if self.path and line else None
+        if where is not None:
+            return 'File "%s", line %d:\n    %s\n %s' % (where[0], where[1], _code_line(*where), self.message)
+        try:
+            return translate_locations(error_str(self))
+        except Exception:  # noqa: BLE001
+            return "%s (line %s of %s)" % (self.message, line, self.path)
+
+    visitors_util.TranslationError.__str__ = translation_error_str
+    global TRANSLATION_ERRORS
+    TRANSLATION_ERRORS = (visitors_util.TranslationError,)
 
 
 # the errors that only the C++ compiler finds (an unknown attribute, a call with wrong arguments, a

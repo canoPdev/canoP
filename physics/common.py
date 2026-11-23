@@ -385,6 +385,8 @@ def _first_launch(workunit, launch):
             res = launch()
         except _jit.PhysicsSourceError as error:  # its message only, without the calls in pykokkos
             raise _jit.PhysicsSourceError(str(error)) from None
+        except _jit.TRANSLATION_ERRORS as error:
+            raise _jit.PhysicsSourceError("pykokkos cannot translate the physics:\n" + str(error)) from None
         except SystemExit:  # pykokkos stops without message after printing its errors
             raise RuntimeError("pykokkos stopped at the compilation of %s (see the messages above)"
                                % workunit.__name__) from None

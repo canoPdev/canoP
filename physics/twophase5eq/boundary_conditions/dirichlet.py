@@ -11,19 +11,62 @@ parameters of params (BCParameters, the names of the dictionary).
 """
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
     res = {}
-    for face in range(6):
-        fs = "face%d" % face
-        for k, d in (("mg", 1.0), ("ml", 0.0), ("ag", 0.0), ("P", 1.0)):
-            res[fs + "_" + k] = get_real("dirichlet", fs + "." + k, d)
-        for d in range(3):
-            res[fs + "_V" + AXES[d]] = get_real("dirichlet", fs + ".V" + AXES[d], 0.0) if d < dim else 0.0
+
+    res["face0_mg"] = get_real("dirichlet", "face0.mg", 1.0)
+    res["face0_ml"] = get_real("dirichlet", "face0.ml", 0.0)
+    res["face0_ag"] = get_real("dirichlet", "face0.ag", 0.0)
+    res["face0_P"] = get_real("dirichlet", "face0.P", 1.0)
+    res["face0_Vx"] = get_real("dirichlet", "face0.Vx", 0.0)
+    res["face0_Vy"] = get_real("dirichlet", "face0.Vy", 0.0)
+    res["face0_Vz"] = get_real("dirichlet", "face0.Vz", 0.0) if dim == 3 else 0.0
+
+    res["face1_mg"] = get_real("dirichlet", "face1.mg", 1.0)
+    res["face1_ml"] = get_real("dirichlet", "face1.ml", 0.0)
+    res["face1_ag"] = get_real("dirichlet", "face1.ag", 0.0)
+    res["face1_P"] = get_real("dirichlet", "face1.P", 1.0)
+    res["face1_Vx"] = get_real("dirichlet", "face1.Vx", 0.0)
+    res["face1_Vy"] = get_real("dirichlet", "face1.Vy", 0.0)
+    res["face1_Vz"] = get_real("dirichlet", "face1.Vz", 0.0) if dim == 3 else 0.0
+
+    res["face2_mg"] = get_real("dirichlet", "face2.mg", 1.0)
+    res["face2_ml"] = get_real("dirichlet", "face2.ml", 0.0)
+    res["face2_ag"] = get_real("dirichlet", "face2.ag", 0.0)
+    res["face2_P"] = get_real("dirichlet", "face2.P", 1.0)
+    res["face2_Vx"] = get_real("dirichlet", "face2.Vx", 0.0)
+    res["face2_Vy"] = get_real("dirichlet", "face2.Vy", 0.0)
+    res["face2_Vz"] = get_real("dirichlet", "face2.Vz", 0.0) if dim == 3 else 0.0
+
+    res["face3_mg"] = get_real("dirichlet", "face3.mg", 1.0)
+    res["face3_ml"] = get_real("dirichlet", "face3.ml", 0.0)
+    res["face3_ag"] = get_real("dirichlet", "face3.ag", 0.0)
+    res["face3_P"] = get_real("dirichlet", "face3.P", 1.0)
+    res["face3_Vx"] = get_real("dirichlet", "face3.Vx", 0.0)
+    res["face3_Vy"] = get_real("dirichlet", "face3.Vy", 0.0)
+    res["face3_Vz"] = get_real("dirichlet", "face3.Vz", 0.0) if dim == 3 else 0.0
+
+    res["face4_mg"] = get_real("dirichlet", "face4.mg", 1.0)
+    res["face4_ml"] = get_real("dirichlet", "face4.ml", 0.0)
+    res["face4_ag"] = get_real("dirichlet", "face4.ag", 0.0)
+    res["face4_P"] = get_real("dirichlet", "face4.P", 1.0)
+    res["face4_Vx"] = get_real("dirichlet", "face4.Vx", 0.0)
+    res["face4_Vy"] = get_real("dirichlet", "face4.Vy", 0.0)
+    res["face4_Vz"] = get_real("dirichlet", "face4.Vz", 0.0) if dim == 3 else 0.0
+
+    res["face5_mg"] = get_real("dirichlet", "face5.mg", 1.0)
+    res["face5_ml"] = get_real("dirichlet", "face5.ml", 0.0)
+    res["face5_ag"] = get_real("dirichlet", "face5.ag", 0.0)
+    res["face5_P"] = get_real("dirichlet", "face5.P", 1.0)
+    res["face5_Vx"] = get_real("dirichlet", "face5.Vx", 0.0)
+    res["face5_Vy"] = get_real("dirichlet", "face5.Vy", 0.0)
+    res["face5_Vz"] = get_real("dirichlet", "face5.Vz", 0.0) if dim == 3 else 0.0
+
     return res
 
 

@@ -7,15 +7,21 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    name = "gresho"
-    return {"x_c": get_real(name, "x_c", 0.5), "y_c": get_real(name, "y_c", 0.5), "m": get_real(name, "m", 1.0),
-            "mach": get_real(name, "mach", 0.01)}
+    res = {}
+
+    res["x_c"] = get_real("gresho", "x_c", 0.5)
+    res["y_c"] = get_real("gresho", "y_c", 0.5)
+
+    res["m"] = get_real("gresho", "m", 1.0)
+    res["mach"] = get_real("gresho", "mach", 0.01)
+
+    return res
 
 
 @pk.function

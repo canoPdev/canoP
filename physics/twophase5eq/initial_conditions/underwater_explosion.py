@@ -8,25 +8,36 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
-
-
-def _state(res, section, suffix, defaults):
-    """mg, ml, ag, P of a state: res[<name><suffix>]"""
-    for k, d in zip(("mg", "ml", "ag", "P"), defaults):
-        res[k + suffix] = get_real(section, k + suffix, d)
-    return res
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    uw = "underwater_explosion"
-    res = {"x_c": get_real(uw, "x_c", 0.5), "y_c": get_real(uw, "y_c", 0.375), "z_c": get_real(uw, "z_c", 0.5),
-           "radius": get_real(uw, "radius", 0.05), "y0": get_real(uw, "y0", 0.5)}
-    _state(res, uw, "_up", (1.27, 0.0, 1.0, 1.0E5))
-    _state(res, uw, "_down", (0.0, 1.0E3, 0.0, 1.0E5))
-    _state(res, uw, "_in", (1.27E3, 0.0, 1.0, 8.29E8))
+    res = {}
+
+    res["x_c"] = get_real("underwater_explosion", "x_c", 0.5)
+    res["y_c"] = get_real("underwater_explosion", "y_c", 0.375)
+    res["z_c"] = get_real("underwater_explosion", "z_c", 0.5)
+
+    res["radius"] = get_real("underwater_explosion", "radius", 0.05)
+    res["y0"] = get_real("underwater_explosion", "y0", 0.5)
+
+    res["mg_up"] = get_real("underwater_explosion", "mg_up", 1.27)
+    res["ml_up"] = get_real("underwater_explosion", "ml_up", 0.0)
+    res["ag_up"] = get_real("underwater_explosion", "ag_up", 1.0)
+    res["P_up"] = get_real("underwater_explosion", "P_up", 1.0E5)
+
+    res["mg_down"] = get_real("underwater_explosion", "mg_down", 0.0)
+    res["ml_down"] = get_real("underwater_explosion", "ml_down", 1.0E3)
+    res["ag_down"] = get_real("underwater_explosion", "ag_down", 0.0)
+    res["P_down"] = get_real("underwater_explosion", "P_down", 1.0E5)
+
+    res["mg_in"] = get_real("underwater_explosion", "mg_in", 1.27E3)
+    res["ml_in"] = get_real("underwater_explosion", "ml_in", 0.0)
+    res["ag_in"] = get_real("underwater_explosion", "ag_in", 1.0)
+    res["P_in"] = get_real("underwater_explosion", "P_in", 8.29E8)
+
     return res
 
 

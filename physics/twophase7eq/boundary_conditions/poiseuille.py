@@ -11,13 +11,18 @@ parameters of params (BCParameters, the names of the dictionary).
 """
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    return {"P0": get_real("poiseuille", "P0", 0.0240096), "gradP": get_real("poiseuille", "gradP", -8E-6)}
+    res = {}
+
+    res["P0"] = get_real("poiseuille", "P0", 0.0240096)
+    res["gradP"] = get_real("poiseuille", "gradP", -8E-6)
+
+    return res
 
 
 @pk.function

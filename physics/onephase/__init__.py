@@ -20,20 +20,26 @@ def variables(dim):
             "nonconservative": False}
 
 
-def _eos(prefix, name):
-    """the stiffened gas param.<prefix>.*: <name>_gamma, _q, _b, _pinf, _Cv, _mu, _eta, _kappa"""
-    values = {name + "_" + k: get_real("param", prefix + "." + k, d) for k, d in
-              (("gamma", 1.666), ("q", 0.0), ("b", 0.0), ("pinf", 0.0), ("Cv", 1.0), ("mu", 0.0), ("eta", 0.0),
-               ("kappa", 0.0))}
-    get_real("param", prefix + ".qp", 0.0)
-    return values
-
-
 def params(dim):
     """the parameters of the model (ModelParameters of the kernels, model.py make_params): equation
     of state (eosFluid), gravity, K and low Mach correction of the all-regime flux"""
-    res = _eos("eosFluid", "eos")
-    res.update({"gravity_" + a: get_real("param", "gravity_" + a, 0.0) for a in AXES})
+    res = {}
+
+    res["eos_gamma"] = get_real("param", "eosFluid.gamma", 1.666)
+    res["eos_q"] = get_real("param", "eosFluid.q", 0.0)
+    res["eos_b"] = get_real("param", "eosFluid.b", 0.0)
+    res["eos_pinf"] = get_real("param", "eosFluid.pinf", 0.0)
+    res["eos_Cv"] = get_real("param", "eosFluid.Cv", 1.0)
+    res["eos_mu"] = get_real("param", "eosFluid.mu", 0.0)
+    res["eos_eta"] = get_real("param", "eosFluid.eta", 0.0)
+    res["eos_kappa"] = get_real("param", "eosFluid.kappa", 0.0)
+    get_real("param", "eosFluid.qp", 0.0)
+
+    res["gravity_x"] = get_real("param", "gravity_x", 0.0)
+    res["gravity_y"] = get_real("param", "gravity_y", 0.0)
+    res["gravity_z"] = get_real("param", "gravity_z", 0.0)
+
     res["lowmach"] = get_int("param", "lowmach_correction_enabled", 0)
     res["K"] = get_real("param", "K", 1.1)
+
     return res

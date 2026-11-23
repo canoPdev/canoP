@@ -7,17 +7,28 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    sq = "square_transport"
-    res = {a + "min": get_real(sq, a + "min", 0.2) for a in AXES}
-    res.update({a + "max": get_real(sq, a + "max", 0.5) for a in AXES})
-    res.update({"m_in": get_real(sq, "m_in", 2.0), "m_out": get_real(sq, "m_out", 1.0), "P": get_real(sq, "P", 10.0),
-                "Vx": get_real(sq, "Vx", 0.5), "Vy": get_real(sq, "Vy", 0.25), "Vz": get_real(sq, "Vz", 0.0)})
+    res = {}
+
+    res["xmin"] = get_real("square_transport", "xmin", 0.2)
+    res["ymin"] = get_real("square_transport", "ymin", 0.2)
+    res["zmin"] = get_real("square_transport", "zmin", 0.2)
+    res["xmax"] = get_real("square_transport", "xmax", 0.5)
+    res["ymax"] = get_real("square_transport", "ymax", 0.5)
+    res["zmax"] = get_real("square_transport", "zmax", 0.5)
+
+    res["m_in"] = get_real("square_transport", "m_in", 2.0)
+    res["m_out"] = get_real("square_transport", "m_out", 1.0)
+    res["P"] = get_real("square_transport", "P", 10.0)
+    res["Vx"] = get_real("square_transport", "Vx", 0.5)
+    res["Vy"] = get_real("square_transport", "Vy", 0.25)
+    res["Vz"] = get_real("square_transport", "Vz", 0.0)
+
     return res
 
 

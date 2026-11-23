@@ -23,21 +23,36 @@ def variables(dim):
             "nonconservative": True}
 
 
-def _eos(prefix, name):
-    """the stiffened gas param.<prefix>.*: <name>_gamma, _q, _b, _pinf, _Cv, _mu, _eta, _kappa"""
-    values = {name + "_" + k: get_real("param", prefix + "." + k, d) for k, d in
-              (("gamma", 1.666), ("q", 0.0), ("b", 0.0), ("pinf", 0.0), ("Cv", 1.0), ("mu", 0.0), ("eta", 0.0),
-               ("kappa", 0.0))}
-    get_real("param", prefix + ".qp", 0.0)
-    return values
-
-
 def params(dim):
     """the parameters of the model (ModelParameters of the kernels, model.py make_params): equations
     of state of the gas and of the liquid, gravity, interface_mode (closure of the interface
     velocity and pressure)"""
-    res = _eos("eos_g", "eos_g")
-    res.update(_eos("eos_l", "eos_l"))
-    res.update({"gravity_" + a: get_real("param", "gravity_" + a, 0.0) for a in AXES})
+    res = {}
+
+    res["eos_g_gamma"] = get_real("param", "eos_g.gamma", 1.666)
+    res["eos_g_q"] = get_real("param", "eos_g.q", 0.0)
+    res["eos_g_b"] = get_real("param", "eos_g.b", 0.0)
+    res["eos_g_pinf"] = get_real("param", "eos_g.pinf", 0.0)
+    res["eos_g_Cv"] = get_real("param", "eos_g.Cv", 1.0)
+    res["eos_g_mu"] = get_real("param", "eos_g.mu", 0.0)
+    res["eos_g_eta"] = get_real("param", "eos_g.eta", 0.0)
+    res["eos_g_kappa"] = get_real("param", "eos_g.kappa", 0.0)
+    get_real("param", "eos_g.qp", 0.0)
+
+    res["eos_l_gamma"] = get_real("param", "eos_l.gamma", 1.666)
+    res["eos_l_q"] = get_real("param", "eos_l.q", 0.0)
+    res["eos_l_b"] = get_real("param", "eos_l.b", 0.0)
+    res["eos_l_pinf"] = get_real("param", "eos_l.pinf", 0.0)
+    res["eos_l_Cv"] = get_real("param", "eos_l.Cv", 1.0)
+    res["eos_l_mu"] = get_real("param", "eos_l.mu", 0.0)
+    res["eos_l_eta"] = get_real("param", "eos_l.eta", 0.0)
+    res["eos_l_kappa"] = get_real("param", "eos_l.kappa", 0.0)
+    get_real("param", "eos_l.qp", 0.0)
+
+    res["gravity_x"] = get_real("param", "gravity_x", 0.0)
+    res["gravity_y"] = get_real("param", "gravity_y", 0.0)
+    res["gravity_z"] = get_real("param", "gravity_z", 0.0)
+
     res["interface_mode"] = get_int("param", "interface_mode", 1)
+
     return res

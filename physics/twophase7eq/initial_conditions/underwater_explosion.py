@@ -8,27 +8,48 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
-
-
-def _state(res, section, suffix, defaults, velocity=None):
-    """rhog, rhol, ag, Pg, Pl, Vx, Vy, Vz of a state: res[<name><suffix>]"""
-    for k, d in zip(("rhog", "rhol", "ag", "Pg", "Pl"), defaults):
-        res[k + suffix] = get_real(section, k + suffix, d)
-    for a, v in zip(AXES, velocity or [0.0, 0.0, 0.0]):
-        res["V" + a + suffix] = v
-    return res
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    uw = "underwater_explosion"
-    res = {"x_c": get_real(uw, "x_c", 0.5), "y_c": get_real(uw, "y_c", 0.375), "z_c": get_real(uw, "z_c", 0.5),
-           "radius": get_real(uw, "radius", 0.05), "y0": get_real(uw, "y0", 0.5)}
-    _state(res, uw, "_up", (1.27, 1.27, 0.995, 1.0E5, 1.0E5))
-    _state(res, uw, "_down", (1.0E3, 1.0E3, 0.005, 1.0E5, 1.0E5))
-    _state(res, uw, "_in", (1.27E3, 1.27E3, 0.995, 8.29E8, 8.29E8))
+    res = {}
+
+    res["x_c"] = get_real("underwater_explosion", "x_c", 0.5)
+    res["y_c"] = get_real("underwater_explosion", "y_c", 0.375)
+    res["z_c"] = get_real("underwater_explosion", "z_c", 0.5)
+
+    res["radius"] = get_real("underwater_explosion", "radius", 0.05)
+    res["y0"] = get_real("underwater_explosion", "y0", 0.5)
+
+    res["rhog_up"] = get_real("underwater_explosion", "rhog_up", 1.27)
+    res["rhol_up"] = get_real("underwater_explosion", "rhol_up", 1.27)
+    res["ag_up"] = get_real("underwater_explosion", "ag_up", 0.995)
+    res["Pg_up"] = get_real("underwater_explosion", "Pg_up", 1.0E5)
+    res["Pl_up"] = get_real("underwater_explosion", "Pl_up", 1.0E5)
+    res["Vx_up"] = 0.0
+    res["Vy_up"] = 0.0
+    res["Vz_up"] = 0.0
+
+    res["rhog_down"] = get_real("underwater_explosion", "rhog_down", 1.0E3)
+    res["rhol_down"] = get_real("underwater_explosion", "rhol_down", 1.0E3)
+    res["ag_down"] = get_real("underwater_explosion", "ag_down", 0.005)
+    res["Pg_down"] = get_real("underwater_explosion", "Pg_down", 1.0E5)
+    res["Pl_down"] = get_real("underwater_explosion", "Pl_down", 1.0E5)
+    res["Vx_down"] = 0.0
+    res["Vy_down"] = 0.0
+    res["Vz_down"] = 0.0
+
+    res["rhog_in"] = get_real("underwater_explosion", "rhog_in", 1.27E3)
+    res["rhol_in"] = get_real("underwater_explosion", "rhol_in", 1.27E3)
+    res["ag_in"] = get_real("underwater_explosion", "ag_in", 0.995)
+    res["Pg_in"] = get_real("underwater_explosion", "Pg_in", 8.29E8)
+    res["Pl_in"] = get_real("underwater_explosion", "Pl_in", 8.29E8)
+    res["Vx_in"] = 0.0
+    res["Vy_in"] = 0.0
+    res["Vz_in"] = 0.0
+
     return res
 
 

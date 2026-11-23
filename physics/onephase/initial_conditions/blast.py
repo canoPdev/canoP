@@ -7,17 +7,26 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    name = "blast"
-    res = {a + "_c": get_real(name, a + "_c", 0.5) for a in AXES}
-    res.update({"radius": get_real(name, "radius", 0.25), "m_in": get_real(name, "m_in", 1.0),
-                "P_in": get_real(name, "P_in", 10.0), "m_out": get_real(name, "m_out", 1.2),
-                "P_out": get_real(name, "P_out", 1.0)})
+    res = {}
+
+    res["x_c"] = get_real("blast", "x_c", 0.5)
+    res["y_c"] = get_real("blast", "y_c", 0.5)
+    res["z_c"] = get_real("blast", "z_c", 0.5)
+
+    res["radius"] = get_real("blast", "radius", 0.25)
+
+    res["m_in"] = get_real("blast", "m_in", 1.0)
+    res["m_out"] = get_real("blast", "m_out", 1.2)
+
+    res["P_in"] = get_real("blast", "P_in", 10.0)
+    res["P_out"] = get_real("blast", "P_out", 1.0)
+
     return res
 
 
@@ -31,4 +40,5 @@ def initial_state(x: float, y: float, z: float, ip: ICParameters, domain: pk.Vie
     else:
         q.m = ip.m_out
         q.P = ip.P_out
+
     return q

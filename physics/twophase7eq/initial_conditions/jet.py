@@ -7,22 +7,24 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
-
-
-def _state(res, section, suffix, defaults, velocity=None):
-    """rhog, rhol, ag, Pg, Pl, Vx, Vy, Vz of a state: res[<name><suffix>]"""
-    for k, d in zip(("rhog", "rhol", "ag", "Pg", "Pl"), defaults):
-        res[k + suffix] = get_real(section, k + suffix, d)
-    for a, v in zip(AXES, velocity or [0.0, 0.0, 0.0]):
-        res["V" + a + suffix] = v
-    return res
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    return _state({}, "jet", "_out", (856.2, 856.2, 0.995, 1.0E5, 1.0E5))
+    res = {}
+
+    res["rhog_out"] = get_real("jet", "rhog_out", 856.2)
+    res["rhol_out"] = get_real("jet", "rhol_out", 856.2)
+    res["ag_out"] = get_real("jet", "ag_out", 0.995)
+    res["Pg_out"] = get_real("jet", "Pg_out", 1.0E5)
+    res["Pl_out"] = get_real("jet", "Pl_out", 1.0E5)
+    res["Vx_out"] = 0.0
+    res["Vy_out"] = 0.0
+    res["Vz_out"] = 0.0
+
+    return res
 
 
 @pk.function

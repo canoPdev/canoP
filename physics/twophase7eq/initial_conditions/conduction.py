@@ -7,17 +7,26 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    name = "conduction"
-    res = {a + "_c": get_real(name, a + "_c", 0.5) for a in AXES}
-    res.update({"radius": get_real(name, "radius", 0.1), "m_c": get_real(name, "m_c", 1.0),
-                "P_c": get_real(name, "P_c", 100.0), "m_out": get_real(name, "m_out", 1.0),
-                "P_out": get_real(name, "P_out", 1.0)})
+    res = {}
+
+    res["x_c"] = get_real("conduction", "x_c", 0.5)
+    res["y_c"] = get_real("conduction", "y_c", 0.5)
+    res["z_c"] = get_real("conduction", "z_c", 0.5)
+
+    res["radius"] = get_real("conduction", "radius", 0.1)
+
+    res["m_c"] = get_real("conduction", "m_c", 1.0)
+    res["m_out"] = get_real("conduction", "m_out", 1.0)
+
+    res["P_c"] = get_real("conduction", "P_c", 100.0)
+    res["P_out"] = get_real("conduction", "P_out", 1.0)
+
     return res
 
 

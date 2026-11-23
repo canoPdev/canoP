@@ -7,20 +7,28 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    name = "riemann_problem"
-    res = {"x0": get_real(name, "x0", 0.5)}
-    for side, sign in (("left", -1.0), ("right", 1.0)):
-        res["m_" + side] = get_real(name, "m_" + side, 1.0)
-        res["P_" + side] = get_real(name, "P_" + side, 0.4)
-        for d in range(3):
-            res["V%s_%s" % (AXES[d], side)] = \
-                get_real(name, "V%s_%s" % (AXES[d], side), sign * 2.0 if d == 0 else 0.0) if d < dim else 0.0
+    res = {}
+
+    res["x0"] = get_real("riemann_problem", "x0", 0.5)
+
+    res["m_left"] = get_real("riemann_problem", "m_left", 1.0)
+    res["P_left"] = get_real("riemann_problem", "P_left", 0.4)
+    res["Vx_left"] = get_real("riemann_problem", "Vx_left", -2.0)
+    res["Vy_left"] = get_real("riemann_problem", "Vy_left", 0.0)
+    res["Vz_left"] = get_real("riemann_problem", "Vz_left", 0.0) if dim == 3 else 0.0
+
+    res["m_right"] = get_real("riemann_problem", "m_right", 1.0)
+    res["P_right"] = get_real("riemann_problem", "P_right", 0.4)
+    res["Vx_right"] = get_real("riemann_problem", "Vx_right", 2.0)
+    res["Vy_right"] = get_real("riemann_problem", "Vy_right", 0.0)
+    res["Vz_right"] = get_real("riemann_problem", "Vz_right", 0.0) if dim == 3 else 0.0
+
     return res
 
 

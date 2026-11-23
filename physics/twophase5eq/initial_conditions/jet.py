@@ -7,20 +7,20 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
-
-
-def _state(res, section, suffix, defaults):
-    """mg, ml, ag, P of a state: res[<name><suffix>]"""
-    for k, d in zip(("mg", "ml", "ag", "P"), defaults):
-        res[k + suffix] = get_real(section, k + suffix, d)
-    return res
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    return _state({}, "jet", "_out", (856.2, 0.0, 1.0, 1.0E5))
+    res = {}
+
+    res["mg_out"] = get_real("jet", "mg_out", 856.2)
+    res["ml_out"] = get_real("jet", "ml_out", 0.0)
+    res["ag_out"] = get_real("jet", "ag_out", 1.0)
+    res["P_out"] = get_real("jet", "P_out", 1.0E5)
+
+    return res
 
 
 @pk.function

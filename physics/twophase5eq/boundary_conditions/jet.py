@@ -12,19 +12,30 @@ parameters of params (BCParameters, the names of the dictionary).
 """
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_int, get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    res = {"face": get_int("jet", "face", 0), "x_c": get_real("jet", "x_c", 0.0), "y_c": get_real("jet", "y_c", 0.5),
-           "z_c": get_real("jet", "z_c", 0.5)}
+    res = {}
+
+    res["face"] = get_int("jet", "face", 0)
+
+    res["x_c"] = get_real("jet", "x_c", 0.0)
+    res["y_c"] = get_real("jet", "y_c", 0.5)
+    res["z_c"] = get_real("jet", "z_c", 0.5)
+
     res["radius"] = get_real("jet", "radius", 0.02)
-    for k, d in zip(("mg", "ml", "ag", "P"), (0.0, 170.65, 0.0, 1.8E7)):
-        res[k + "_in"] = get_real("jet", k + "_in", d)
-    for d in range(3):
-        res["V%s_in" % AXES[d]] = get_real("jet", "V%s_in" % AXES[d], 0.0) if d < dim else 0.0
+
+    res["mg_in"] = get_real("jet", "mg_in", 0.0)
+    res["ml_in"] = get_real("jet", "ml_in", 170.65)
+    res["ag_in"] = get_real("jet", "ag_in", 0.0)
+    res["P_in"] = get_real("jet", "P_in", 1.8E7)
+    res["Vx_in"] = get_real("jet", "Vx_in", 0.0)
+    res["Vy_in"] = get_real("jet", "Vy_in", 0.0)
+    res["Vz_in"] = get_real("jet", "Vz_in", 0.0) if dim == 3 else 0.0
+
     return res
 
 

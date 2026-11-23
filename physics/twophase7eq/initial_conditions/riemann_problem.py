@@ -7,21 +7,38 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    name = "riemann_problem"
-    res = {"x0": get_real(name, "x0", 0.5)}
-    for side in ("_left", "_right"):
-        m = get_real(name, "m" + side, 1.0)
-        P = get_real(name, "P" + side, 1.0)
-        res.update({"rhog" + side: m, "rhol" + side: m, "ag" + side: get_real(name, "ag" + side, 0.5),
-                    "Pg" + side: P, "Pl" + side: P})
-        for a in AXES:
-            res["V" + a + side] = get_real(name, "V%s%s" % (a, side), 0.0)
+    res = {}
+
+    res["x0"] = get_real("riemann_problem", "x0", 0.5)
+
+    m_left = get_real("riemann_problem", "m_left", 1.0)
+    P_left = get_real("riemann_problem", "P_left", 1.0)
+    res["rhog_left"] = m_left
+    res["rhol_left"] = m_left
+    res["ag_left"] = get_real("riemann_problem", "ag_left", 0.5)
+    res["Pg_left"] = P_left
+    res["Pl_left"] = P_left
+    res["Vx_left"] = get_real("riemann_problem", "Vx_left", 0.0)
+    res["Vy_left"] = get_real("riemann_problem", "Vy_left", 0.0)
+    res["Vz_left"] = get_real("riemann_problem", "Vz_left", 0.0)
+
+    m_right = get_real("riemann_problem", "m_right", 1.0)
+    P_right = get_real("riemann_problem", "P_right", 1.0)
+    res["rhog_right"] = m_right
+    res["rhol_right"] = m_right
+    res["ag_right"] = get_real("riemann_problem", "ag_right", 0.5)
+    res["Pg_right"] = P_right
+    res["Pl_right"] = P_right
+    res["Vx_right"] = get_real("riemann_problem", "Vx_right", 0.0)
+    res["Vy_right"] = get_real("riemann_problem", "Vy_right", 0.0)
+    res["Vz_right"] = get_real("riemann_problem", "Vz_right", 0.0)
+
     return res
 
 

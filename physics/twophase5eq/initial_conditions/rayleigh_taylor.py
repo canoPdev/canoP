@@ -10,20 +10,30 @@ import math
 
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
+from physics.common import get_int, get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
     """the parameters, read in the input file"""
-    name = "rayleigh_taylor"
-    if get_int(name, "randomEnabled", 0):
+    res = {}
+
+    if get_int("rayleigh_taylor", "randomEnabled", 0):
         raise ValueError("rayleigh_taylor.randomEnabled = 1 is not available with pykokkos")
-    get_int(name, "rand_seed", 12)
-    return {"m_down": get_real(name, "m_down", 1.0), "m_up": get_real(name, "m_up", 2.0),
-            "gravity_x": get_real("param", "gravity_x", -0.1), "x0": get_real(name, "x0", 1.5),
-            "P0": get_real(name, "P0", 1.0), "amplitude": get_real(name, "amplitude", 0.01),
-            "mode": float(get_int(name, "perturb_mode", 1)), "width": get_real(name, "perturb_width", 0.05)}
+    get_int("rayleigh_taylor", "rand_seed", 12)
+
+    res["m_down"] = get_real("rayleigh_taylor", "m_down", 1.0)
+    res["m_up"] = get_real("rayleigh_taylor", "m_up", 2.0)
+
+    res["gravity_x"] = get_real("param", "gravity_x", -0.1)
+
+    res["x0"] = get_real("rayleigh_taylor", "x0", 1.5)
+    res["P0"] = get_real("rayleigh_taylor", "P0", 1.0)
+    res["amplitude"] = get_real("rayleigh_taylor", "amplitude", 0.01)
+    res["mode"] = float(get_int("rayleigh_taylor", "perturb_mode", 1))
+    res["width"] = get_real("rayleigh_taylor", "perturb_width", 0.05)
+
+    return res
 
 
 @pk.function

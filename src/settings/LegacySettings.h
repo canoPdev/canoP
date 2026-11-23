@@ -29,7 +29,7 @@ translate_legacy_settings(Settings & cm, int dim)
 {
   // ---- time
   cm.setInteger("run", "dimension", dim);
-  cm.setString("run", "solver_name", cm.getString("simulation", "model", "monofluid"));
+  cm.setString("run", "solver_name", cm.getString("simulation", "model", "onephase"));
   cm.setReal("run", "tBegin", cm.getReal("simulation", "tcurrent", 0.0));
   cm.setReal("run", "tEnd", cm.getReal("simulation", "tmax", 1.0));
   cm.setReal("hydro", "cfl", cm.getReal("simulation", "cfl", 0.9));

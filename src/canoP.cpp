@@ -4,8 +4,8 @@
 
 /**
  * \file canoP.cpp
- * \brief canoP main: finite volume solver, the models are those of physics (monofluid,
- *        bifluid5eq, bifluid7eq, ...).
+ * \brief canoP main: finite volume solver, the models are those of physics (onephase,
+ *        twophase5eq, twophase7eq, ...).
  *
  * Usage (as canoP-legacy): mpirun -np 4 ./canoP_2d settings.ini
  *                      or: mpirun -np 4 ./canoP_2d --ini settings.ini

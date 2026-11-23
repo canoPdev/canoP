@@ -21,7 +21,7 @@ somme = "somme"
 sur = "sur"
 
 [default.extend-identifiers]
-# sound speed of the liquid, left state (bifluid7eq hll.py)
+# sound speed of the liquid, left state (twophase7eq hll.py)
 cll = "cll"
 gam0 = "gam0"
 gam_int = "gam_int"

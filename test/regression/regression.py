@@ -106,9 +106,18 @@ def lua_value(value):
     return repr(value)
 
 
+# the models of canoP-legacy (names of its settings files): those of canoP
+LEGACY_MODELS = {"onephase": "monofluid", "twophase5eq": "bifluid5eq", "twophase7eq": "bifluid7eq"}
+
+
+def legacy_base(base):
+    """the name of the settings file of canoP-legacy of the base case of canoP"""
+    return re.sub(r"(?<=_)(%s)(?=_)" % "|".join(LEGACY_MODELS), lambda m: LEGACY_MODELS[m.group(1)], base)
+
+
 def write_lua(case, legacy_settings_dir, path):
     """canoP-legacy settings: the Lua file of the base case, then the overrides as Lua statements"""
-    with open(os.path.join(legacy_settings_dir, case.base + ".lua"), encoding="utf-8") as f:
+    with open(os.path.join(legacy_settings_dir, legacy_base(case.base) + ".lua"), encoding="utf-8") as f:
         lua = f.read()
     lines = ["", "-- regression test overrides"]
     defined = set()

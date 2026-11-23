@@ -290,8 +290,8 @@ def ini_add_section(text, section):
 
 
 def ini_model(text):
-    """Model of the physics of an ini (simulation.model, monofluid by default as in canoP)."""
-    return ini_get(text, "simulation", "model", "monofluid") or "monofluid"
+    """Model of the physics of an ini (simulation.model, onephase by default as in canoP)."""
+    return ini_get(text, "simulation", "model", "onephase") or "onephase"
 
 
 def physics_models(source_dir):

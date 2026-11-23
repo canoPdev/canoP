@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""The monofluid model (single phase Euler / Navier-Stokes): its variables (variables) and its parameters (params).
+"""The onephase model (single phase Euler / Navier-Stokes): its variables (variables) and its parameters (params).
 The physics is in model.py and the options of the input file are the files of the directories
 initial_conditions, boundary_conditions, refine_conditions, hyperbolic_fluxes, diffusion_fluxes,
 sources, relaxations.

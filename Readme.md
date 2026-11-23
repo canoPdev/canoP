@@ -14,10 +14,10 @@ canoP
 canoP is a computational fluid dynamic(CFD) code leveraging the [kalypsso](https://doi.org/10.1016/j.cpc.2026.110275)
 library for adaptive mesh refinement (with [p4est](https://github.com/cburstedde/p4est)) on heteregeneous massively parallel architectures (with [kokkos](https://github.com/kokkos)) to simulate multiphase flows. It currently implements:
 
-* a monofluid model: for a single phase,
-* a bifluid5eq model: for two phases with the so-called 5 equations homogeneous
+* a onephase model: for a single phase,
+* a twophase5eq model: for two phases with the so-called 5 equations homogeneous
   equilibrium model (see [Padioleau 2021](https://theses.hal.science/tel-03130146)),
-* a bifluid7eq model: for two phases with the so-called 7 equations
+* a twophase7eq model: for two phases with the so-called 7 equations
   Baer-Nunziato model (see [Chen 2019](https://www.theses.fr/2019AIXM0380)).
 
 The three models share one finite volume solver (``src/``, C++ with Kokkos) with the
@@ -25,20 +25,20 @@ schemes of canoP-legacy (canoP corrects a few inconsistencies of canoP-legacy, s
 ``test/regression/README.md``); the physics of the models is written in Python with
 [pykokkos](https://github.com/kokkos/pykokkos) (``physics``):
 
-* hyperbolic fluxes: HLL (monofluid, bifluid7eq), HLLC and all-regime with
-  optional low Mach correction (monofluid, bifluid5eq); as in canoP-legacy each
+* hyperbolic fluxes: HLL (onephase, twophase7eq), HLLC and all-regime with
+  optional low Mach correction (onephase, twophase5eq); as in canoP-legacy each
   face has a left and a right flux, which differ by the non-conservative
-  products (volume fraction of bifluid5eq, interface terms of bifluid7eq),
+  products (volume fraction of twophase5eq, interface terms of twophase7eq),
 * MUSCL reconstruction (``space_order = 2``) with the scalar limiters minmod,
   maxmod, mc, smart, superbee, sweby, charm and osher,
 * time integration: forward Euler (``time_order = 1``) or Runge-Kutta of order 2
   (SSP, Heun, ``time_order = 2``); canoP-legacy used the MUSCL-Hancock predictor
   for ``time_order = 2``. The rate sources (gravity) are in each stage, the
-  instantaneous relaxations (bifluid7eq) are applied after the time step.
+  instantaneous relaxations (twophase7eq) are applied after the time step.
   Forward Euler with the MUSCL reconstruction is anti-diffusive (the limiter only
   holds it): ``space_order = 2`` goes with ``time_order = 2``,
 * viscosity and thermal conductivity fluxes, gravity source term, pressure and
-  velocity relaxations (bifluid7eq),
+  velocity relaxations (twophase7eq),
 * AMR driven by the relative jumps of a variable (``refine_condition``): the criteria of
   canoP-legacy (``m_gradient``, ``any_gradient``, ...) or ``<name>_gradient`` for any variable of
   the model (``P_gradient``, ``T_gradient``, ``ag_gradient``, ...).
@@ -232,7 +232,7 @@ error, or the name quoted by the compiler; nvcc gives no column: on a GPU, the l
 message quotes a name, compile on the CPU first to find the others), e.g.
 
     canoP: error: physics (physics): PhysicsSourceError: pykokkos cannot translate the physics:
-    File ".../physics/monofluid/initial_conditions/blast.py", line 42:
+    File ".../physics/onephase/initial_conditions/blast.py", line 42:
         q.P = ip.P_out+a
      undefined symbol a used
 
@@ -254,7 +254,7 @@ be larger than log2(bx).
 
 To run it, go:
 
-    $ srun --ntasks 4 ./canoP_2d settings/settings_monofluid_blast.ini
+    $ srun --ntasks 4 ./canoP_2d settings/settings_onephase_blast.ini
 
 The options available for each model are listed by ``./canoP_2d --list``. At the beginning of a
 run canoP prints every parameter it reads, with its value (``; default`` when it is not in the

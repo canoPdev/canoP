@@ -51,9 +51,9 @@ class Case:
 
 #: conservative variables of each model, as written by canoP-legacy (vectors not expanded)
 CONSERVATIVE = {
-    "monofluid": ["m", "mE", "mV"],
-    "bifluid5eq": ["mg", "ml", "mV", "mE", "ag"],
-    "bifluid7eq": ["mg", "mgVg", "mgEg", "ml", "mlVl", "mlEl", "ag"],
+    "onephase": ["m", "mE", "mV"],
+    "twophase5eq": ["mg", "ml", "mV", "mE", "ag"],
+    "twophase7eq": ["mg", "mgVg", "mgEg", "ml", "mlVl", "mlEl", "ag"],
 }
 VECTORS = {"mV", "mgVg", "mlVl"}
 
@@ -112,73 +112,73 @@ SHOCK_TUBE_7EQ = dict(
 
 
 def _mono(name):
-    return "settings_monofluid_" + name
+    return "settings_onephase_" + name
 
 
 def _b5(name):
-    return "settings_bifluid5eq_" + name
+    return "settings_twophase5eq_" + name
 
 
 def _b7(name):
-    return "settings_bifluid7eq_" + name
+    return "settings_twophase7eq_" + name
 
 
 CASES = [
     # ---- legacy settings files (time_order = 1 for the cases compared with canoP-legacy)
-    Case("monofluid_blast", _mono("blast"), 5, 0.1),
-    Case("monofluid_gresho", _mono("gresho"), 5, 0.01),
-    Case("monofluid_rarefaction", _mono("rarefaction"), 5, 0.05, {"amr.periodic_y": 1}),
-    Case("monofluid_conduction", _mono("conduction"), 5, 0.005),
-    Case("monofluid_poiseuille", _mono("poiseuille"), 4, 5.0, reference="canop"),
-    Case("monofluid_rayleigh_taylor", _mono("rayleigh_taylor"), 4, 1.0),
+    Case("onephase_blast", _mono("blast"), 5, 0.1),
+    Case("onephase_gresho", _mono("gresho"), 5, 0.01),
+    Case("onephase_rarefaction", _mono("rarefaction"), 5, 0.05, {"amr.periodic_y": 1}),
+    Case("onephase_conduction", _mono("conduction"), 5, 0.005),
+    Case("onephase_poiseuille", _mono("poiseuille"), 4, 5.0, reference="canop"),
+    Case("onephase_rayleigh_taylor", _mono("rayleigh_taylor"), 4, 1.0),
     # gravity in the stages of the Runge-Kutta scheme
-    Case("monofluid_rayleigh_taylor_rk2", _mono("rayleigh_taylor"), 4, 1.0, {"simulation.time_order": 2},
+    Case("onephase_rayleigh_taylor_rk2", _mono("rayleigh_taylor"), 4, 1.0, {"simulation.time_order": 2},
          reference="canop"),
-    Case("bifluid5eq_underwater_explosion", _b5("underwater_explosion"), 5, 1e-4, reference="canop"),
+    Case("twophase5eq_underwater_explosion", _b5("underwater_explosion"), 5, 1e-4, reference="canop"),
     # the time step includes the inlet state (canoP-legacy: a first time step 75 times too large)
-    Case("bifluid5eq_jet", _b5("jet"), 5, 1e-3, reference="canop"),
-    Case("bifluid7eq_underwater_explosion", _b7("underwater_explosion"), 5, 5e-5, reference="canop"),
-    Case("bifluid7eq_jet", _b7("jet"), 5, 1e-3, reference="canop"),
+    Case("twophase5eq_jet", _b5("jet"), 5, 1e-3, reference="canop"),
+    Case("twophase7eq_underwater_explosion", _b7("underwater_explosion"), 5, 5e-5, reference="canop"),
+    Case("twophase7eq_jet", _b7("jet"), 5, 1e-3, reference="canop"),
     # ---- legacy mixture settings files with two different phases
-    Case("bifluid5eq_blast_two_phase", _b5("blast"), 5, 0.12, dict(TWO_PHASE, **WALLS)),
-    Case("bifluid5eq_gresho_two_phase", _b5("gresho"), 5, 0.01, TWO_PHASE),
-    Case("bifluid5eq_rayleigh_taylor_two_phase", _b5("rayleigh_taylor"), 4, 1.0, TWO_PHASE),
-    Case("bifluid5eq_conduction_two_phase", _b5("conduction"), 5, 0.005,
+    Case("twophase5eq_blast_two_phase", _b5("blast"), 5, 0.12, dict(TWO_PHASE, **WALLS)),
+    Case("twophase5eq_gresho_two_phase", _b5("gresho"), 5, 0.01, TWO_PHASE),
+    Case("twophase5eq_rayleigh_taylor_two_phase", _b5("rayleigh_taylor"), 4, 1.0, TWO_PHASE),
+    Case("twophase5eq_conduction_two_phase", _b5("conduction"), 5, 0.005,
          dict(TWO_PHASE, **{"param.eos_l.kappa": 3.0})),
     # canoP-legacy reads eos_g.eta of this model from param.eosFluid.eta: only eos_l.eta is set
-    Case("bifluid5eq_poiseuille_two_phase", _b5("poiseuille"), 4, 5.0,
+    Case("twophase5eq_poiseuille_two_phase", _b5("poiseuille"), 4, 5.0,
          dict(TWO_PHASE, **{"param.eos_l.mu": 3e-3, "param.eos_l.eta": 1e-3}), reference="canop"),
     # pressure relaxation only: canoP corrects the energy of the velocity relaxation
-    Case("bifluid7eq_blast_two_phase", _b7("blast"), 5, 0.12,
+    Case("twophase7eq_blast_two_phase", _b7("blast"), 5, 0.12,
          dict(TWO_PHASE, **WALLS, **{"callback.pressure_relaxation_term": "pressure_relaxation_enabled"})),
-    Case("bifluid7eq_rayleigh_taylor_two_phase", _b7("rayleigh_taylor"), 4, 1.0,
+    Case("twophase7eq_rayleigh_taylor_two_phase", _b7("rayleigh_taylor"), 4, 1.0,
          dict(TWO_PHASE, **RELAXATIONS), reference="canop"),
-    Case("bifluid7eq_conduction_two_phase", _b7("conduction"), 5, 0.005,
+    Case("twophase7eq_conduction_two_phase", _b7("conduction"), 5, 0.005,
          dict(TWO_PHASE, **{"param.eos_l.kappa": 3.0})),
-    Case("bifluid7eq_poiseuille_two_phase", _b7("poiseuille"), 4, 5.0,
+    Case("twophase7eq_poiseuille_two_phase", _b7("poiseuille"), 4, 5.0,
          dict(TWO_PHASE, **{"param.eos_l.mu": 3e-3, "param.eos_g.eta": 1e-3}), reference="canop"),
     # ---- two-phase shock tubes: every flux of the 5 equations model, every interface closure
     #      of the 7 equations model
-    Case("bifluid5eq_shock_tube_hllc", _b5("rarefaction"), 5, 0.1,
+    Case("twophase5eq_shock_tube_hllc", _b5("rarefaction"), 5, 0.1,
          dict(SHOCK_TUBE_5EQ, **{"callback.hydrodynamics_flux": "hllc_enabled"})),
-    Case("bifluid5eq_shock_tube_allregime", _b5("rarefaction"), 5, 0.1, SHOCK_TUBE_5EQ),
-    Case("bifluid5eq_shock_tube_lowmach", _b5("rarefaction"), 5, 0.1,
+    Case("twophase5eq_shock_tube_allregime", _b5("rarefaction"), 5, 0.1, SHOCK_TUBE_5EQ),
+    Case("twophase5eq_shock_tube_lowmach", _b5("rarefaction"), 5, 0.1,
          dict(SHOCK_TUBE_5EQ, **{"param.lowmach_correction_enabled": 1})),
 ] + [
-    Case("bifluid7eq_shock_tube_mode%d" % k, _b7("rarefaction"), 5, 0.1,
+    Case("twophase7eq_shock_tube_mode%d" % k, _b7("rarefaction"), 5, 0.1,
          dict(SHOCK_TUBE_7EQ, **{"param.interface_mode": k}))
     for k in range(1, 6)
 ] + [
     # ---- volume fraction transport (Abgrall), without the GRU scheme; the canoP-legacy executable
     #      does not have this initial condition (uncommitted GRU work of canoP-legacy)
-    Case("bifluid5eq_square_transport", _b5("gru_square"), 5, 0.1, reference="canop"),
-    # ---- monofluid options on the blast with reflective walls
-    Case("monofluid_blast_walls", _mono("blast"), 5, 0.15, WALLS),
-    Case("monofluid_blast_hll", _mono("blast"), 5, 0.15,
+    Case("twophase5eq_square_transport", _b5("gru_square"), 5, 0.1, reference="canop"),
+    # ---- onephase options on the blast with reflective walls
+    Case("onephase_blast_walls", _mono("blast"), 5, 0.15, WALLS),
+    Case("onephase_blast_hll", _mono("blast"), 5, 0.15,
          dict(WALLS, **{"callback.hydrodynamics_flux": "hll_enabled"})),
-    Case("monofluid_blast_hllc", _mono("blast"), 5, 0.15,
+    Case("onephase_blast_hllc", _mono("blast"), 5, 0.15,
          dict(WALLS, **{"callback.hydrodynamics_flux": "hllc_enabled"})),
-    Case("monofluid_blast_rk2", _mono("blast"), 5, 0.15, dict(WALLS, **{"simulation.time_order": 2}),
+    Case("onephase_blast_rk2", _mono("blast"), 5, 0.15, dict(WALLS, **{"simulation.time_order": 2}),
          reference="canop"),
 ] + [
     # canoP-legacy limits the slope of a cell with the differences of its faces in the order p4est
@@ -186,44 +186,44 @@ CASES = [
     # (left, right), so their reference is produced by canoP. maxmod and charm are not tested
     # here: they are outside the TVD region and the blast gives NaN after a few steps (with
     # canoP-legacy too); see the unit tests.
-    Case("monofluid_blast_" + lim, _mono("blast"), 5, 0.15, dict(WALLS, **{"callback.scalar_limiter": lim}),
+    Case("onephase_blast_" + lim, _mono("blast"), 5, 0.15, dict(WALLS, **{"callback.scalar_limiter": lim}),
          reference="canop" if lim in ("smart", "osher") else "legacy")
     for lim in ("mc", "smart", "superbee", "sweby", "osher")
 ] + [
-    Case("monofluid_blast_first_order", _mono("blast"), 5, 0.15,
+    Case("onephase_blast_first_order", _mono("blast"), 5, 0.15,
          dict(WALLS, **{"simulation.space_order": 1, "simulation.time_order": 1})),
     # first order: the canoP-legacy dirichlet ghost cell has no conservative state (NaN slopes)
-    Case("monofluid_blast_dirichlet", _mono("blast"), 5, 0.15,
+    Case("onephase_blast_dirichlet", _mono("blast"), 5, 0.15,
          dict(WALLS, **{"callback.boundary_condition": "dirichlet",
                         "simulation.space_order": 1, "simulation.time_order": 1,
                         "dirichlet.face0.m": 1.5, "dirichlet.face0.P": 2.0, "dirichlet.face0.Vx": 0.5,
                         "dirichlet.face3.m": 0.8, "dirichlet.face3.Vx": 0.2})),
-    Case("monofluid_blast_gravity", _mono("blast"), 5, 0.15,
+    Case("onephase_blast_gravity", _mono("blast"), 5, 0.15,
          dict(WALLS, **{"callback.gravity_term": "gravity_enabled",
                         "param.gravity_x": 0.3, "param.gravity_y": -1.0})),
-    Case("monofluid_blast_diffusion", _mono("blast"), 5, 0.15,
+    Case("onephase_blast_diffusion", _mono("blast"), 5, 0.15,
          dict(WALLS, **{"callback.viscosity_flux": "viscosity_enabled",
                         "callback.conductivity_flux": "conductivity_enabled",
                         "param.eosFluid.mu": 0.01, "param.eosFluid.eta": 0.005,
                         "param.eosFluid.kappa": 0.02}), reference="canop"),
-    Case("monofluid_gresho_noslip", _mono("gresho"), 5, 0.01,
+    Case("onephase_gresho_noslip", _mono("gresho"), 5, 0.01,
          dict(WALLS, **{"callback.boundary_condition": "noslip",
                         "callback.viscosity_flux": "viscosity_enabled", "param.eosFluid.mu": 0.01}),
          reference="canop"),
-    Case("monofluid_conduction_first_order", _mono("conduction"), 5, 0.005,
+    Case("onephase_conduction_first_order", _mono("conduction"), 5, 0.005,
          {"simulation.space_order": 1, "simulation.time_order": 1}),
     # ---- 3D
-    Case("monofluid_blast_walls_3d", _mono("blast"), 4, 0.15, WALLS, dim=3),
-    Case("monofluid_poiseuille_3d", _mono("poiseuille"), 4, 5.0, dim=3, reference="canop"),
-    Case("bifluid5eq_blast_two_phase_3d", _b5("blast"), 4, 0.12, dict(TWO_PHASE, **WALLS), dim=3),
-    Case("bifluid7eq_jet_3d", _b7("jet"), 4, 1e-3, dim=3, reference="canop"),
+    Case("onephase_blast_walls_3d", _mono("blast"), 4, 0.15, WALLS, dim=3),
+    Case("onephase_poiseuille_3d", _mono("poiseuille"), 4, 5.0, dim=3, reference="canop"),
+    Case("twophase5eq_blast_two_phase_3d", _b5("blast"), 4, 0.12, dict(TWO_PHASE, **WALLS), dim=3),
+    Case("twophase7eq_jet_3d", _b7("jet"), 4, 1e-3, dim=3, reference="canop"),
     # ---- AMR (reference produced by canoP)
-    Case("bifluid5eq_blast_amr", _b5("blast"), (4, 6), 0.05, reference="canop"),
-    Case("bifluid5eq_square_transport_amr", _b5("gru_square"), (4, 6), 0.1, reference="canop"),
-    Case("bifluid7eq_jet_amr", _b7("jet"), (4, 6), 1e-3, reference="canop"),
-    Case("monofluid_blast_amr_3d", _mono("blast"), (3, 4), 0.05, dim=3, reference="canop"),
+    Case("twophase5eq_blast_amr", _b5("blast"), (4, 6), 0.05, reference="canop"),
+    Case("twophase5eq_square_transport_amr", _b5("gru_square"), (4, 6), 0.1, reference="canop"),
+    Case("twophase7eq_jet_amr", _b7("jet"), (4, 6), 1e-3, reference="canop"),
+    Case("onephase_blast_amr_3d", _mono("blast"), (3, 4), 0.05, dim=3, reference="canop"),
     # refinement criterion on a primitive variable (not in canoP-legacy)
-    Case("monofluid_blast_amr_pressure", _mono("blast"), (4, 6), 0.05,
+    Case("onephase_blast_amr_pressure", _mono("blast"), (4, 6), 0.05,
          {"callback.refine_condition": "P_gradient"}, reference="canop"),
 ]
 

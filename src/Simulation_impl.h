@@ -52,7 +52,7 @@ Simulation<dim, device_t>::Simulation(ParallelEnv const & par_env,
                                                              Settings const &    settings)
   : SolverBase(par_env, params, settings.config_map())
   , m_settings(settings)
-  , m_model(settings.getString("simulation", "model", "monofluid"))
+  , m_model(settings.getString("simulation", "model", "onephase"))
   , m_block_sizes(kalypsso::get_block_sizes<dim>(settings.config_map()))
   , m_brick_sizes(kalypsso::get_brick_sizes<dim>(settings.config_map()))
   , m_is_brick_periodic(kalypsso::get_brick_periodicity<dim>(settings.config_map()))

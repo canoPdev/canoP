@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""The monofluid model (single phase Euler / Navier-Stokes) written with pykokkos: states,
+"""The onephase model (single phase Euler / Navier-Stokes) written with pykokkos: states,
 parameters, equation of state (stiffened gas), conversions, reconstruction of the face states and
 treatment of the faces of the domain. The options of the input file are the files of the
 directories of the model (initial_conditions/<name>.py, ...), see ../loops.py.

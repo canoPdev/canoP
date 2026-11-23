@@ -24,7 +24,8 @@ References
 The reference of a case is produced by canoP-legacy (``reference="legacy"``, uniform meshes:
 canoP-legacy refines cells, canoP blocks of cells) or by canoP (``reference="canop"``: AMR, and
 options where canoP differs from canoP-legacy on purpose, see below). The overrides of a case are
-applied to the Lua settings file of canoP-legacy of the same name. To produce the references
+applied to the Lua settings file of canoP-legacy of the same name, with the names of its models
+(monofluid, bifluid5eq, bifluid7eq for onephase, twophase5eq, twophase7eq). To produce the references
 again (all the cases, or the given ones):
 
     python3 regression.py reference [<case> ...] --legacy-root ~/canoP-legacy \
@@ -60,7 +61,7 @@ and the physical tests of ``test/physics`` check the corrections):
 * velocity relaxation of the 7 equations model: the internal energy of each phase changed by
   (V^2 - vk^2)/2 instead of (V - vk)^2/2, which removed sum_k mk (vk - V)^2 from the total energy;
   the kinetic energy lost now heats the phases and the total energy is conserved;
-* HLL flux of the monofluid model: it used the perfect gas sound speed and energy whatever the
+* HLL flux of the onephase model: it used the perfect gas sound speed and energy whatever the
   equation of state;
 * time step: it was the stable time step of the owned cells only, so the states imposed at the
   boundaries did not limit it (the first time step of the jet, with a fluid at rest and a fast
@@ -72,8 +73,8 @@ and the physical tests of ``test/physics`` check the corrections):
   5 equations model had no inlet velocity, the bubble of the underwater explosion was read from a
   section ``underwater-explosion`` and the liquid below from ``m_down`` (now ``ml_down``), and
   several settings files had keys that canoP-legacy did not read (``riemann_problem`` of
-  ``settings_bifluid5eq_rarefaction``, ``underwater_explosion`` of
-  ``settings_bifluid7eq_underwater_explosion``).
+  ``settings_twophase5eq_rarefaction``, ``underwater_explosion`` of
+  ``settings_twophase7eq_underwater_explosion``).
 
 canoP also differs from canoP-legacy for:
 

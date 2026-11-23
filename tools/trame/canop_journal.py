@@ -126,14 +126,15 @@ def archive_current_build_log():
                 return  # already there (copy2 keeps the date)
         except OSError:
             pass
-    text = open(src, errors="replace").read()[-2000:]
+    with open(src, encoding="utf-8", errors="replace") as fd:
+        text = fd.read()[-2000:]
     result = "failed" if re.search(r"\berror\b|Error [0-9]", text) else "finished"
     archive_build_log(result)
 
 
 def list_build_logs():
     state = app.state
-    items = [{"title": "compilation en cours ou dernière (%s)" % app.core.BUILD_LOG, "value": build_log()}]
+    items = [{"title": "compilation en course ou dernière (%s)" % app.core.BUILD_LOG, "value": build_log()}]
     if os.path.isdir(archive_dir()):
         for name in sorted(os.listdir(archive_dir()), reverse=True):
             parts = name[:-4].split("_")
@@ -216,7 +217,7 @@ def _matcher():
         try:
             rx = re.compile(text, re.IGNORECASE)
         except re.error as err:
-            state.jr_error = "expression invalide : %s" % err
+            state.jr_error = "expression invalid : %s" % err
             return None
         return rx.search
     low = text.lower()
@@ -233,7 +234,7 @@ def _on_search(**_):
         return
     found, n = [], 0
     try:
-        with open(state.jr_path, errors="replace") as fd:
+        with open(state.jr_path, encoding="utf-8", errors="replace") as fd:
             for number, line in enumerate(fd, 1):
                 if match(line):
                     n += 1
@@ -250,7 +251,7 @@ def context(number):
     lo, hi = max(1, int(number) - CONTEXT), int(number) + CONTEXT
     lines = []
     try:
-        with open(state.jr_path, errors="replace") as fd:
+        with open(state.jr_path, encoding="utf-8", errors="replace") as fd:
             for n, line in enumerate(fd, 1):
                 if n > hi:
                     break
@@ -267,10 +268,11 @@ def context(number):
 
 
 def _human(size):
-    for unit in ("o", "ko", "Mo", "Go"):
-        if size < 1024 or unit == "Go":
+    for unit in ("o", "ko", "Mo"):
+        if size < 1024:
             return "%.0f %s" % (size, unit) if unit == "o" else "%.1f %s" % (size, unit)
         size /= 1024.0
+    return "%.1f Go" % size
 
 
 def _push():
@@ -400,4 +402,5 @@ def logs_tab():
                  classes="text-caption mt-1 text-truncate")
         # the content of the tab only exists in the page while it is shown: what was sent before is lost,
         # so ask for the whole log when it appears (after the log box above)
-        client.LifeCycleMonitor(type="emit", events=("['mounted']",), mounted=(ctrl.journal_mounted,))  # emit: else it only logs
+        # (type emit: else it only logs)
+        client.LifeCycleMonitor(type="emit", events=("['mounted']",), mounted=(ctrl.journal_mounted,))

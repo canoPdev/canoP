@@ -13,7 +13,7 @@ derived_fields(f) receives the cell fields of the outputs as a dict
 {name: numpy array of the same length}. NaN and inf are shown as 0.
 """
 
-import numpy as np  # noqa: F401  (for the fields added to the run's copy)
+import numpy as np  # noqa: F401 (for the fields added to the run's copy)  # pylint: disable=unused-import
 
 
 def derived_fields(f):

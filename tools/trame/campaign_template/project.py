@@ -60,10 +60,14 @@ def _ini_get(text, section, key, default=""):
 def _outputs(job):
     """(prefix, output directory) of the run."""
     ini = _ini(job)
-    text = open(ini, errors="replace").read() if ini else ""
+    text = ""
+    if ini:
+        with open(ini, encoding="utf-8", errors="replace") as fd:
+            text = fd.read()
     out_dir = os.path.normpath(os.path.join(job.path, _ini_get(text, "output", "outputDir", "./") or "./"))
     # canoP writes io.output_prefix ("output" by default); older versions used output.outputPrefix
-    names = [n for n in (_ini_get(text, "io", "output_prefix"), _ini_get(text, "output", "outputPrefix"), "output") if n]
+    names = [n for n in (_ini_get(text, "io", "output_prefix"), _ini_get(text, "output", "outputPrefix"), "output")
+             if n]
     for name in names:
         if glob.glob(os.path.join(glob.escape(out_dir), glob.escape(name) + "_*.xmf")):
             return name, out_dir
@@ -159,11 +163,13 @@ def metrics(job):
     steps = sorted(glob.glob(os.path.join(glob.escape(out), glob.escape(prefix) + "_iter*.xmf")))
     result = {"n_outputs": len(steps)}
     if steps:
-        m = re.search(rb'<Time[^>]*Value="([^"]+)"', open(steps[-1], "rb").read(4096))
+        with open(steps[-1], "rb") as fd:
+            m = re.search(rb'<Time[^>]*Value="([^"]+)"', fd.read(4096))
         if m:
             result["t_final"] = float(m.group(1))
     try:
-        log = open(os.path.join(job.path, "canoP.log"), errors="replace").read()
+        with open(os.path.join(job.path, "canoP.log"), encoding="utf-8", errors="replace") as fd:
+            log = fd.read()
         m = re.findall(r"Mcell-updates/s\s*:\s*([0-9.eE+-]+)", log)
         if m:
             result["mcups"] = float(m[-1])

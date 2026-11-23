@@ -311,7 +311,7 @@ def example_inis(source_dir, model=None):
     for path in sorted(glob.glob(os.path.join(glob.escape(source_dir), "settings", "**", "*.ini"), recursive=True)):
         if model:
             try:
-                with open(path, errors="replace") as fd:
+                with open(path, encoding="utf-8", errors="replace") as fd:
                     if ini_model(fd.read()) != model:
                         continue
             except OSError:
@@ -363,7 +363,8 @@ def _axis_keys(expr):
     return keys if axes == 1 else None
 # for (const char * key : { "a", "b" }) cm.ignore("io", key);
 _LOOP_RE = re.compile(r'for\s*\(\s*const\s+char\s*\*\s*(\w+)\s*:\s*\{([^}]*)\}\s*\)\s*\w+\s*\.\s*'
-                      r'(getInteger64|getInteger|getReal|getFloat|getBool|getString|ignore)\s*\(\s*"([^"]*)"\s*,\s*(\w+)\s*[,)]')
+                      r'(getInteger64|getInteger|getReal|getFloat|getBool|getString|ignore)'
+                      r'\s*\(\s*"([^"]*)"\s*,\s*(\w+)\s*[,)]')
 
 
 def _call_args(src, pos):
@@ -401,6 +402,15 @@ def scan_code_parameters(source_dir):
     "material" + std::to_string(i)) is stored as '*'."""
     params = {}
     tables, links = {}, []  # names of the options (C++ tables) and the keys read with them
+
+    def add(rel, section, key, typ, default):
+        entry = params.setdefault((section, key), {"type": typ, "default": default, "files": set()})
+        if entry["type"] == "ignored" and typ != "ignored":
+            entry["type"] = typ  # read as well
+        entry["files"].add(rel)
+        if not entry["default"] and default:
+            entry["default"] = default
+
     roots = [
         os.path.join(source_dir, "src"),
         os.path.join(source_dir, "external", "kalypsso-core", "src"),
@@ -412,20 +422,11 @@ def scan_code_parameters(source_dir):
                     continue
                 path = os.path.join(dirpath, f)
                 try:
-                    with open(path, errors="replace") as fd:
+                    with open(path, encoding="utf-8", errors="replace") as fd:
                         src = fd.read()
                 except OSError:
                     continue
                 rel = os.path.relpath(path, source_dir)
-
-                def add(section, key, typ, default):
-                    entry = params.setdefault((section, key), {"type": typ, "default": default, "files": set()})
-                    if entry["type"] == "ignored" and typ != "ignored":
-                        entry["type"] = typ  # read as well
-                    entry["files"].add(rel)
-                    if not entry["default"] and default:
-                        entry["default"] = default
-
                 for m in _GETTER_RE.finditer(src):
                     args = _call_args(src, m.end())
                     if not args or len(args) < 2:
@@ -443,12 +444,12 @@ def scan_code_parameters(source_dir):
                     default = re.sub(r"^KALYPSSO_NUM\((.*)\)$", r"\1", default)
                     typ = _TYPES[m.group(1)] + ("[]" if m.group(2) else "")
                     for key in keys:
-                        add(section, key, typ, default)
+                        add(rel, section, key, typ, default)
                 for m in _LOOP_RE.finditer(src):
                     if m.group(1) != m.group(5):
                         continue
                     for key in re.findall(r'"([^"]+)"', m.group(2)):
-                        add(m.group(4).lower(), key.lower(), _TYPES[m.group(3)], "")
+                        add(rel, m.group(4).lower(), key.lower(), _TYPES[m.group(3)], "")
                 for m in _NAMED_TABLE_RE.finditer(src):
                     tables[m.group(1)] = re.findall(r'\{\s*"([^"]+)"\s*,', m.group(2))
                 for m in _FROM_NAME_RE.finditer(src):
@@ -480,7 +481,7 @@ def scan_physics_parameters(source_dir, timeout=180):
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "canop_physics.py")
     try:
         res = subprocess.run([sys.executable, "-I", script, source_dir], capture_output=True, text=True,
-                             timeout=timeout, stdin=subprocess.DEVNULL)
+                             timeout=timeout, stdin=subprocess.DEVNULL, check=False)
         data = json.loads(res.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired) as err:
         return {}, ["physics: %s" % (getattr(err, "stderr", None) or err)]
@@ -752,14 +753,14 @@ def clean_env():
 
 def tail(path, n=40):
     try:
-        with open(path, errors="replace") as fd:
+        with open(path, encoding="utf-8", errors="replace") as fd:
             return "".join(fd.readlines()[-n:])
     except OSError:
         return ""
 
 
 def _write_script(path, lines):
-    with open(path, "w") as fd:
+    with open(path, "w", encoding="utf-8") as fd:
         fd.write("\n".join(lines) + "\n")
     os.chmod(path, 0o755)
 
@@ -784,14 +785,12 @@ class Job:
         try:
             q = subprocess.run(
                 ["squeue", "-h", "-j", self.job_id, "-o", "%T"],
-                env=clean_env(), capture_output=True, text=True, timeout=30,
-            )
+                env=clean_env(), capture_output=True, text=True, timeout=30, check=False)
             state = q.stdout.strip()
             if not state:
                 a = subprocess.run(
                     ["sacct", "-n", "-X", "-P", "-j", self.job_id, "-o", "State"],
-                    env=clean_env(), capture_output=True, text=True, timeout=30,
-                )
+                    env=clean_env(), capture_output=True, text=True, timeout=30, check=False)
                 state = (a.stdout.strip().split() or ["FINISHED"])[0]
             self._slurm_state = state
         except (OSError, subprocess.TimeoutExpired):
@@ -835,7 +834,7 @@ class Job:
 
     def stop(self):
         if self.job_id:
-            subprocess.run(["scancel", self.job_id], env=clean_env())
+            subprocess.run(["scancel", self.job_id], env=clean_env(), check=False)
             self._slurm_checked = 0.0
             return
         if self.proc.poll() is None:
@@ -860,8 +859,9 @@ class Driver:
 
     @staticmethod
     def _launch(kind, script, log, cwd):
-        with open(log, "w") as out:
-            proc = subprocess.Popen(
+        with open(log, "w", encoding="utf-8") as out:
+            # (the job outlives this call)
+            proc = subprocess.Popen(  # pylint: disable=consider-using-with
                 ["bash", script], cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, env=clean_env(), start_new_session=True,
             )
@@ -913,7 +913,7 @@ class Driver:
                 os.remove(log)
             try:
                 res = subprocess.run(["sbatch", script], cwd=s.build, env=clean_env(), capture_output=True,
-                                     text=True, timeout=60)
+                                     text=True, timeout=60, check=False)
             except (OSError, subprocess.TimeoutExpired) as err:
                 return False, "sbatch failed: %s" % err
             if res.returncode != 0:
@@ -958,7 +958,7 @@ class Driver:
         run_dir = s.run_directory(name)
         os.makedirs(run_dir, exist_ok=True)
         ini_name = name + ".ini"
-        with open(os.path.join(run_dir, ini_name), "w") as fd:
+        with open(os.path.join(run_dir, ini_name), "w", encoding="utf-8") as fd:
             fd.write(ini_text if ini_text.endswith("\n") else ini_text + "\n")
         out_dir = ini_get(ini_text, "output", "outputDir", "./") or "./"
         os.makedirs(os.path.join(run_dir, out_dir), exist_ok=True)
@@ -982,8 +982,9 @@ class Driver:
             if s.omp_threads > 0:
                 header.append("#SBATCH --cpus-per-task=%d" % s.omp_threads)
             if s.gpu:
-                header.append("#SBATCH --gpus-per-task=%d" % max(1, s.gpus_per_task)
-                              if s.gpu_request == "gpus-per-task" else "#SBATCH --gres=gpu:%d" % max(1, s.gpus_per_task))
+                ngpus = max(1, s.gpus_per_task)
+                header.append("#SBATCH --gpus-per-task=%d" % ngpus if s.gpu_request == "gpus-per-task"
+                              else "#SBATCH --gres=gpu:%d" % ngpus)
             script = os.path.join(run_dir, "canoP_job.slurm")
             _write_script(script, header + s.slurm_options.splitlines() + body)
             # an old log would be shown until the job starts
@@ -992,8 +993,7 @@ class Driver:
             try:
                 res = subprocess.run(
                     ["sbatch", script], cwd=run_dir, env=clean_env(),
-                    capture_output=True, text=True, timeout=60,
-                )
+                    capture_output=True, text=True, timeout=60, check=False)
             except (OSError, subprocess.TimeoutExpired) as err:
                 return False, "sbatch failed: %s" % err
             if res.returncode != 0:
@@ -1001,7 +1001,7 @@ class Driver:
             m = re.search(r"(\d+)", res.stdout)
             if not m:
                 return False, "cannot read the job id from sbatch: %s" % res.stdout
-            with open(os.path.join(run_dir, "canoP_job.id"), "w") as fd:
+            with open(os.path.join(run_dir, "canoP_job.id"), "w", encoding="utf-8") as fd:
                 fd.write(m.group(1) + "\n")
             self.jobs["run"] = Job("run", log, run_dir, job_id=m.group(1))
             return True, "%s, run directory %s" % (res.stdout.strip(), run_dir)
@@ -1037,14 +1037,16 @@ def kalypsso_kokkos_options(source):
     (same form as kokkos_options)."""
     out = {"backends": [], "host": [], "Cuda": [], "HIP": [], "SYCL": []}
     for path in glob.glob(os.path.join(glob.escape(source), "external", "*", "cmake", "build_or_find_kokkos.cmake")):
-        m = re.search(r"KOKKOS_BACKEND\s+PROPERTY\s+STRINGS\s+([^)]*)\)", open(path, errors="replace").read())
+        with open(path, encoding="utf-8", errors="replace") as fd:
+            m = re.search(r"KOKKOS_BACKEND\s+PROPERTY\s+STRINGS\s+([^)]*)\)", fd.read())
         if m:
             out["backends"] = [b for b in re.findall(r'"([^"]+)"', m.group(1)) if b != "Undefined"]
     arch = glob.glob(os.path.join(glob.escape(source), "external", "*", "external", "kokkos", "cmake",
                                   "kokkos_arch.cmake")) + \
         glob.glob(os.path.join(glob.escape(source), "external", "kokkos", "cmake", "kokkos_arch.cmake"))
     if arch:
-        text = open(arch[0], errors="replace").read()
+        with open(arch[0], encoding="utf-8", errors="replace") as fd:
+            text = fd.read()
         out["host"] = re.findall(r'^declare_and_check_host_arch\((\w+)\s+"([^"]*)"\)', text, re.M)
         for name, label, show in re.findall(r'^kokkos_arch_option\((\w+)\s+GPU\s+"([^"]*)"\s+"(\w+)"\)', text,
                                             re.M):
@@ -1066,7 +1068,7 @@ def slurm_partitions_info():
     "seconds", "cpus" (per node), "nodes", "gres"}], or [] without Slurm."""
     try:
         q = subprocess.run(["sinfo", "-h", "-o", "%P|%G|%l|%c|%D"], env=clean_env(), capture_output=True,
-                           text=True, timeout=20)
+                           text=True, timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return []
     parts = []
@@ -1083,9 +1085,9 @@ def slurm_partitions_info():
 
 
 def _duration(seconds):
-    """A time limit for people: 30 min, 1 h, 1 j 12 h, sans limite."""
+    """A time limit for people: 30 min, 1 h, 1 j 12 h, sans limit."""
     if seconds == float("inf"):
-        return "sans limite"
+        return "sans limit"
     d, r = divmod(int(seconds), 86400)
     h, r = divmod(r, 3600)
     m = r // 60
@@ -1118,7 +1120,7 @@ def slurm_jobs_alive(root):
     ids = []
     for path in glob.glob(os.path.join(glob.escape(root), "**", "canoP_job.id"), recursive=True):
         try:
-            with open(path) as fd:
+            with open(path, encoding="utf-8") as fd:
                 ids.append(fd.read().strip())
         except OSError:
             pass
@@ -1127,7 +1129,7 @@ def slurm_jobs_alive(root):
         return []
     try:
         q = subprocess.run(["squeue", "-h", "-j", ",".join(ids), "-o", "%i"],
-                           env=clean_env(), capture_output=True, text=True, timeout=30)
+                           env=clean_env(), capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return []
     return q.stdout.split()
@@ -1191,14 +1193,14 @@ def live_xdmf_main(main):
            % os.path.basename(f) for f in steps]
         + ["    </Grid>\n  </Domain>\n</Xdmf>\n"])
     try:
-        with open(live) as fd:
+        with open(live, encoding="utf-8") as fd:
             if fd.read() == text:
                 return live  # unchanged: keep the mtime so the reader is not reopened
     except OSError:
         pass
     try:
         tmp = live + ".tmp"
-        with open(tmp, "w") as fd:
+        with open(tmp, "w", encoding="utf-8") as fd:
             fd.write(text)
         os.replace(tmp, live)
     except OSError:

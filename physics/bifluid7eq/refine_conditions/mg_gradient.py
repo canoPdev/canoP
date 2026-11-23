@@ -16,9 +16,5 @@ NEEDS_PRIMITIVE = False
 @pk.function
 def indicator(Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], iOct: int, ia: int, ib: int,
               dim: int) -> float:
-    IEG: int = 1 + dim
-    IML: int = 2 + dim
-    IEL: int = 3 + 2 * dim
-    IAG: int = 4 + 2 * dim
     mg: float = scalar_gradient(Ug[iOct][0][ia], Ug[iOct][0][ib])
     return mg

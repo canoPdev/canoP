@@ -114,7 +114,7 @@ def scan_literal_reads(rec, path):
     """get_real("amr", "epsilon_refine", 0.01) and select(model, [...], "initial_condition", "none", ...)
     with literal section and key in a file of the package."""
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read(), path)
     except (OSError, SyntaxError):
         return

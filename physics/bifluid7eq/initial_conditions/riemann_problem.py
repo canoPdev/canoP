@@ -7,7 +7,7 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401
+from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
@@ -30,7 +30,9 @@ def initial_state(x: float, y: float, z: float, ip: ICParameters, domain: pk.Vie
                   dim: int) -> Prim:
     q: Prim = zero_prim()
     if x >= ip.x0:
-        q = two_phase_state(ip.rhog_right, ip.rhol_right, ip.ag_right, ip.Pg_right, ip.Pl_right, ip.Vx_right, ip.Vy_right, ip.Vz_right, dim)
+        q = two_phase_state(ip.rhog_right, ip.rhol_right, ip.ag_right, ip.Pg_right, ip.Pl_right,
+                            ip.Vx_right, ip.Vy_right, ip.Vz_right, dim)
     else:
-        q = two_phase_state(ip.rhog_left, ip.rhol_left, ip.ag_left, ip.Pg_left, ip.Pl_left, ip.Vx_left, ip.Vy_left, ip.Vz_left, dim)
+        q = two_phase_state(ip.rhog_left, ip.rhol_left, ip.ag_left, ip.Pg_left, ip.Pl_left,
+                            ip.Vx_left, ip.Vy_left, ip.Vz_left, dim)
     return q

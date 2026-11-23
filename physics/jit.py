@@ -105,7 +105,7 @@ def original_line(path, lineno):
 
 def _code_line(path, lineno):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return f.read().splitlines()[lineno - 1].strip()
     except (OSError, IndexError):
         return ""
@@ -172,7 +172,8 @@ def _errors_in_physics():
 # the kernel (a whole struct on one line); the function there has the name of the Python function,
 # and its statement the identifiers of a Python line of it
 _COMPILER_ERROR = re.compile(
-    r"^(?P<path>[^\s:()]+?)(?::(?P<line>\d+)(?::(?P<col>\d+))?|\((?P<nline>\d+)\)):\s*(?:fatal\s+)?error:?\s*(?P<msg>.*)$")
+    r"^(?P<path>[^\s:()]+?)(?::(?P<line>\d+)(?::(?P<col>\d+))?|\((?P<nline>\d+)\)):"
+    r"\s*(?:fatal\s+)?error:?\s*(?P<msg>.*)$")
 _DEFINITION = re.compile(r"KOKKOS_(?:INLINE_)?FUNCTION\s+[^;{}()]*?\b(\w+)\s*\(")
 _WORKUNIT = re.compile(r"operator\s*\(\s*\)\s*\(\s*const\s+(\w+?)_tag\b")
 _QUOTED = re.compile(r"""['"\u2018\u2019]([^'"\u2018\u2019]+)['"\u2018\u2019]""")
@@ -232,9 +233,9 @@ def _function_at(tree, lineno):
     found = None
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.lineno <= lineno <= node.end_lineno:
-            if found is None or node.lineno >= found[1]:
-                found = (node.name, node.lineno, node.end_lineno)
-    return found
+            if found is None or node.lineno >= found.lineno:
+                found = node
+    return None if found is None else (found.name, found.lineno, found.end_lineno)
 
 
 def _quoted_names(message):
@@ -254,7 +255,7 @@ def _quoted_names(message):
 def _python_location(assembled, generated, line, col, message):
     """(file, line, function, line of code) in the physics of a compiler error, or None"""
     try:
-        text = Path(assembled).read_text()
+        text = Path(assembled).read_text(encoding="utf-8")
         tree = ast.parse(text)
     except (OSError, SyntaxError):
         return None
@@ -263,7 +264,7 @@ def _python_location(assembled, generated, line, col, message):
     span, statement = None, set()
     if col:
         try:
-            cline = Path(generated).read_text().split("\n")[line - 1]
+            cline = Path(generated).read_text(encoding="utf-8").split("\n")[line - 1]
         except (OSError, IndexError):
             cline = ""
         here = min(col - 1, len(cline))
@@ -301,7 +302,7 @@ def _python_location(assembled, generated, line, col, message):
     if where is None:
         return None
     try:
-        function = _function_at(ast.parse(Path(where[0]).read_text()), where[1])
+        function = _function_at(ast.parse(Path(where[0]).read_text(encoding="utf-8")), where[1])
     except (OSError, SyntaxError):
         function = None
     return where[0], where[1], function[0] if function else "", _code_line(*where)
@@ -374,7 +375,7 @@ def _log(message):
 @contextlib.contextmanager
 def _file_lock(path):
     """exclusive lock of a file, shared by the processes (POSIX lock: shared by the nodes on GPFS)"""
-    with open(path, "w") as lock:
+    with open(path, "w", encoding="utf-8") as lock:
         fcntl.lockf(lock, fcntl.LOCK_EX)
         try:
             yield
@@ -496,7 +497,7 @@ def _recipe(self, output_dir, cmake_args, module_name):
 def _read_variables(path):
     """KEY = value lines of a file written by CMake (flags.make)"""
     values = {}
-    for line in Path(path).read_text().splitlines():
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
         if "=" in line and not line.lstrip().startswith("#"):
             key, value = line.split("=", 1)
             values[key.strip()] = value.strip()

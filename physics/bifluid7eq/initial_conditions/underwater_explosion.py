@@ -8,7 +8,7 @@ initial_state: the primitive state at x, y, z; ip: the parameters of params (ICP
 names of the dictionary)."""
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401
+from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
@@ -40,7 +40,8 @@ def initial_state(x: float, y: float, z: float, ip: ICParameters, domain: pk.Vie
         if dist2(x, y, z, ip.x_c, ip.y_c, ip.z_c, dim) < ip.radius * ip.radius:
             q = two_phase_state(ip.rhog_in, ip.rhol_in, ip.ag_in, ip.Pg_in, ip.Pl_in, ip.Vx_in, ip.Vy_in, ip.Vz_in, dim)
         else:
-            q = two_phase_state(ip.rhog_down, ip.rhol_down, ip.ag_down, ip.Pg_down, ip.Pl_down, ip.Vx_down, ip.Vy_down, ip.Vz_down, dim)
+            q = two_phase_state(ip.rhog_down, ip.rhol_down, ip.ag_down, ip.Pg_down, ip.Pl_down,
+                                ip.Vx_down, ip.Vy_down, ip.Vz_down, dim)
     else:
         q = two_phase_state(ip.rhog_up, ip.rhol_up, ip.ag_up, ip.Pg_up, ip.Pl_up, ip.Vx_up, ip.Vy_up, ip.Vz_up, dim)
     return q

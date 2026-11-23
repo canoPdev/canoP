@@ -63,7 +63,7 @@ def _studio_process():
     listening yet (starting, or restarting in place after the update button
     or SIGUSR1: same pid, ports closed for a few seconds), or None."""
     try:
-        with open(endpoint_file()) as fd:
+        with open(endpoint_file(), encoding="utf-8") as fd:
             info = json.load(fd)
     except (OSError, ValueError):
         return None
@@ -84,9 +84,12 @@ class _LaunchLock:
     """Serialises the starts of the studio of this node (the MCP bridges of
     several Claude sessions and the VS Code extension may ask at once)."""
 
+    def __init__(self):
+        self.fd = None
+
     def __enter__(self):
         os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
-        self.fd = open(os.path.join(CONFIG_DIR, "launch-%s.lock" % HOST), "w")
+        self.fd = open(os.path.join(CONFIG_DIR, "launch-%s.lock" % HOST), "w", encoding="utf-8")
         fcntl.flock(self.fd, fcntl.LOCK_EX)
         return self
 
@@ -97,7 +100,7 @@ class _LaunchLock:
 
 def _tail(path, n=30):
     try:
-        with open(path, errors="replace") as fd:
+        with open(path, encoding="utf-8", errors="replace") as fd:
             return "".join(fd.readlines()[-n:])
     except OSError:
         return ""
@@ -127,6 +130,8 @@ def _ensure_studio_locked():
     if info is None:
         log = log_file()
         with open(log, "ab") as out:
+            # (the studio outlives this call)
+            # pylint: disable-next=consider-using-with
             subprocess.Popen([os.path.join(HERE, "canop-studio")], stdin=subprocess.DEVNULL, stdout=out,
                              stderr=subprocess.STDOUT, start_new_session=True,
                              env=dict(os.environ, CANOP_STUDIO_LOG=log, PYTHONUNBUFFERED="1"),

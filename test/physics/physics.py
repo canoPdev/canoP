@@ -48,12 +48,13 @@ def check(name, value, tol):
 def outflow(args):
     ok = True
     cases = [
-        (Case("outflow_monofluid", "settings_monofluid_rarefaction", 5, 0.05, reference=None), ["m", "mE", "mV_x", "mV_y"]),
-        (Case("outflow_bifluid5eq", "settings_bifluid5eq_rarefaction", 5, 0.1, dict(SHOCK_TUBE_5EQ, **{"amr.periodic_y": 0}),
-              reference=None),
+        (Case("outflow_monofluid", "settings_monofluid_rarefaction", 5, 0.05, reference=None),
+         ["m", "mE", "mV_x", "mV_y"]),
+        (Case("outflow_bifluid5eq", "settings_bifluid5eq_rarefaction", 5, 0.1,
+              dict(SHOCK_TUBE_5EQ, **{"amr.periodic_y": 0}), reference=None),
          ["mg", "ml", "ag", "mE", "mV_x", "mV_y"]),
-        (Case("outflow_bifluid7eq", "settings_bifluid7eq_rarefaction", 5, 0.1, dict(SHOCK_TUBE_7EQ, **{"amr.periodic_y": 0}),
-              reference=None),
+        (Case("outflow_bifluid7eq", "settings_bifluid7eq_rarefaction", 5, 0.1,
+              dict(SHOCK_TUBE_7EQ, **{"amr.periodic_y": 0}), reference=None),
          ["mg", "ml", "ag", "mgEg", "mgVg_x", "mgVg_y", "mlVl_y"]),
     ]
     for case, names in cases:
@@ -92,7 +93,8 @@ def mirror(args):
             return False
         for n in names:
             a, b = df[n][sel][of], dh[n][oh]
-            ok = check("%s: max |half - full| / max" % n, np.abs(a - b).max() / max(np.abs(a).max(), 1e-300), 1e-12) and ok
+            ok = check("%s: max |half - full| / max" % n, np.abs(a - b).max() / max(np.abs(a).max(), 1e-300),
+                       1e-12) and ok
     return ok
 
 
@@ -107,7 +109,8 @@ def energy(args):
     print(case.name + ": closed domain, pressure and velocity relaxations")
     ok = True
     for n in ["mg", "ml"]:
-        ok = check("relative change of the integral of %s" % n, abs(d1[n].sum() - d0[n].sum()) / d0[n].sum(), 1e-13) and ok
+        ok = check("relative change of the integral of %s" % n, abs(d1[n].sum() - d0[n].sum()) / d0[n].sum(),
+                   1e-13) and ok
     E0, E1 = (d0["mgEg"] + d0["mlEl"]).sum(), (d1["mgEg"] + d1["mlEl"]).sum()
     return check("relative change of the total energy", abs(E1 - E0) / E0, 1e-13) and ok
 

@@ -31,8 +31,8 @@ Functions called by the loops:
   (boundary_conditions), riemann (hyperbolic_fluxes), diffusion_flux and inv_dt
   (diffusion_fluxes), sources (sources), relaxations (relaxations), indicator (refine_conditions).
 """
-import math
-
+# the functions of the model and of the options are those of the file of the kernel
+# pylint: disable=undefined-variable
 import pykokkos as pk
 
 
@@ -47,12 +47,15 @@ def cell_index(i: int, j: int, k: int, n: int, g: int, dim: int) -> int:
     return (i + g) + n * (j + g)
 
 
+# (bit is in the file of every kernel: changed, it recompiles them all)
+# pylint: disable=unused-variable
 @pk.function
 def bit(mask: int, b: int) -> int:
     p2: int = 1
     for t in range(b):
         p2 = p2 * 2
     return (mask // p2) % 2
+# pylint: enable=unused-variable
 
 
 # =============================================================================

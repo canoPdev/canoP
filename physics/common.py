@@ -138,12 +138,13 @@ def option_host(model, category, name):
     with pykokkos and without the import of the model (the classes of its kernels exist in the
     file of a kernel only)"""
     path = option_path(model, category, name)
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         text = f.read()
     tree = ast.parse(text, filename=path)
     tree.body = [n for n in tree.body if not _is_pk(n, text) and not (isinstance(n, ast.ImportFrom) and n.level > 0)]
     namespace = {"__name__": "physics_option_%s_%s_%s" % (model, category, name), "__file__": path}
-    exec(compile(tree, path, "exec"), namespace)
+    # the host side of the file: what remains without its functions of pykokkos and relative imports
+    exec(compile(tree, path, "exec"), namespace)  # pylint: disable=exec-used
     return namespace
 
 
@@ -219,15 +220,18 @@ def params_view(values):
     return device_array([float(v) for v in values] or [0.0], np.float64)
 
 
-def parameters_class(cls, function, view, params):
+def parameters_class(cls, function, view_name, params):
     """the class of named parameters cls of the kernels and the function that reads it in the view
-    of the values, from the dictionary params {name: value} (int values: int fields)"""
-    fields = [(k, "int" if type(v) is int else "float") for k, v in params.items()] or [("unused", "float")]
+    of the values view_name, from the dictionary params {name: value} (int values, not bool: int
+    fields)"""
+    fields = ([(k, "int" if isinstance(v, int) and not isinstance(v, bool) else "float") for k, v in params.items()]
+              or [("unused", "float")])
     init = ", ".join("%s: %s" % f for f in fields)
     body = "\n".join("        self.%s: %s = %s" % (k, t, k) for k, t in fields)
-    reads = ", ".join(("int(%s[%d])" if t == "int" else "%s[%d]") % (view, i) for i, (_, t) in enumerate(fields))
+    reads = ", ".join(("int(%s[%d])" if t == "int" else "%s[%d]") % (view_name, i) for i, (_, t) in enumerate(fields))
     return ["@pk.classtype\nclass %s:\n    def __init__(self, %s):\n%s" % (cls, init, body),
-            "@pk.function\ndef %s(%s: pk.View1D[pk.double]) -> %s:\n    return %s(%s)" % (function, view, cls, cls, reads)]
+            "@pk.function\ndef %s(%s: pk.View1D[pk.double]) -> %s:\n    return %s(%s)"
+            % (function, view_name, cls, cls, reads)]
 
 
 # =============================================================================
@@ -248,7 +252,7 @@ def _piece(src, origin):
 def entities(path, rename=None):
     """the functions and classes of pykokkos of a file (without its imports and its host side), the
     functions of rename renamed"""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         text = f.read()
     lines = text.split("\n")
     res = []
@@ -265,7 +269,7 @@ def entities(path, rename=None):
 def option_entities(path, suffix, classes=None):
     """the functions and classes of pykokkos of the file of an option, its functions renamed
     <function>_<suffix> (definitions and calls), its classes renamed by classes {old: new}"""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         text = f.read()
     functions = [n.name for n in ast.parse(text, filename=path).body
                  if _is_pk(n, text) and isinstance(n, ast.FunctionDef)]
@@ -283,7 +287,7 @@ def option_entities(path, suffix, classes=None):
 def loop(names):
     """functions of loops.py"""
     path = os.path.join(HERE, "loops.py")
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         text = f.read()
     lines = text.split("\n")
     found = {}
@@ -307,7 +311,8 @@ def kernel_source(model, kernel, classes, parts, glue):
         blocks.append(("calls of the options of the run (common.Physics)", list(glue)))
     blocks.append(("loops.py", loop(["cell_index", "bit", kernel])))
     text = ('"""The kernel %s of the model %s, assembled by physics.common.kernel_module (generated:\n'
-            'edit the files of the model and loops.py)."""\nimport math\n\nimport pykokkos as pk\n\n\n' % (kernel, model))
+            'edit the files of the model and loops.py)."""\nimport math\n\nimport pykokkos as pk\n\n\n'
+            % (kernel, model))
     segments = []
     for title, pieces in blocks:
         text += "# %s\n# %s\n# %s\n" % ("=" * 77, title, "=" * 77)
@@ -334,7 +339,7 @@ def kernel_module(model, kernel, classes, parts=(), glue=()):
     if not os.path.exists(path):
         os.makedirs(directory, exist_ok=True)
         tmp = "%s.%d.tmp" % (path, os.getpid())
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             f.write(text)
         os.replace(tmp, path)
     name = "physics_kernel_%s_%s_%s" % (model, kernel, digest)
@@ -357,7 +362,7 @@ def kernel_module(model, kernel, classes, parts=(), glue=()):
 def _file_lock(path):
     """exclusive lock of a file, shared by the processes of a run (MPI) and of the tests (POSIX
     lock: shared by the nodes on GPFS)"""
-    with open(path, "w") as lock:
+    with open(path, "w", encoding="utf-8") as lock:
         fcntl.lockf(lock, fcntl.LOCK_EX)
         try:
             yield
@@ -434,6 +439,9 @@ class Physics:
         self.length = length
         self.scaling = scaling
         self.ncells = bx**dim
+        # the mesh, given by canoP after each change (update_mesh)
+        self.num_owned = self.num_all = self.first_outside = self.num_outside = 0
+        self.centers = self.dx = self.level = self.border = self.bc_in = self.bc_faces = None
         self.domain = params_view(list(xmin) + list(length))
         self.periodic = device_array([1 if periodic[d] else 0 for d in range(3)], np.int32)
         self.space_order = get_int("simulation", "space_order", 1)
@@ -493,7 +501,7 @@ class Physics:
                         option_entities(option_path(self.model, category, name), "%s_%s" % (short, name), renamed)))
         return res
 
-    def _option_classes(self, category, cls, function, view, selected, values):
+    def _option_classes(self, category, cls, function, view_name, selected, values):
         """the classes of named parameters of every option of a category (the names of the parameters
         of the option of the run must be those of its defaults)"""
         res = []
@@ -502,7 +510,7 @@ class Physics:
             if name == selected and list(names) != list(values):
                 raise ValueError("physics/%s/%s/%s.py: the names of params depend on the input file (%s, %s)"
                                  % (self.model, category, name, list(names), list(values)))
-            res += parameters_class("%s_%s" % (cls, name), "%s_%s" % (function, name), view, names)
+            res += parameters_class("%s_%s" % (cls, name), "%s_%s" % (function, name), view_name, names)
         return res
 
     def _kernels(self, initial, boundary):
@@ -551,7 +559,8 @@ class Physics:
                                                           for k, n in enumerate(o["diffusion_fluxes"])})
             + ["return res"])
         inv_dt = _function(
-            "inv_dt(hyperbolic: int, diffusion0: int, diffusion1: int, q: Prim, p: Params, h: float, dim: int) -> float",
+            "inv_dt(hyperbolic: int, diffusion0: int, diffusion1: int, q: Prim, p: Params, h: float, "
+            "dim: int) -> float",
             ["invdt: float = -1.0",
              "if hyperbolic != 0:", "    invdt = pk.fmax(invdt, hyperbolic_inv_dt(q, p, h, dim))",
              "if diffusion0 != 0:", "    invdt = pk.fmax(invdt, diffusion_inv_dt(diffusion0, q, p, h, dim))",
@@ -561,7 +570,8 @@ class Physics:
             "source(k: int, w: Cons, q: Prim, p: Params, dt: float, dim: int) -> None",
             _switch("k", {k + 1: ["source_src_%s(w, q, p, dt, dim)" % n] for k, n in enumerate(o["sources"])}))
         sources = _function(
-            "sources(source0: int, source1: int, source2: int, w: Cons, q: Prim, p: Params, dt: float, dim: int) -> None",
+            "sources(source0: int, source1: int, source2: int, w: Cons, q: Prim, p: Params, dt: float, "
+            "dim: int) -> None",
             ["source(source%d, w, q, p, dt, dim)" % k for k in range(3)])
         relaxation = _function(
             "relaxation(k: int, w: Cons, qn: Prim, p: Params, dim: int) -> None",

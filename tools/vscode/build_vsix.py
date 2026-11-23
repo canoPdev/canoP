@@ -54,7 +54,7 @@ def main():
         sys.exit(__doc__)
     out = sys.argv[1]
     script = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else ""
-    with open(os.path.join(HERE, "package.json")) as fd:
+    with open(os.path.join(HERE, "package.json"), encoding="utf-8") as fd:
         pkg = json.load(fd)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -63,7 +63,7 @@ def main():
             name=pkg["name"], version=pkg["version"], publisher=pkg["publisher"], display=pkg["displayName"],
             description=pkg["description"], engine=pkg["engines"]["vscode"]))
         for rel in FILES:
-            with open(os.path.join(HERE, rel)) as fd:
+            with open(os.path.join(HERE, rel), encoding="utf-8") as fd:
                 text = fd.read()
             if rel == "extension.js":
                 text = text.replace("__CANOP_STUDIO_SCRIPT__", json.dumps(script)[1:-1])

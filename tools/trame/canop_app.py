@@ -30,7 +30,7 @@ import numpy as np  # noqa: E402
 from trame.app import get_server  # noqa: E402
 from trame.ui.vuetify3 import SinglePageWithDrawerLayout  # noqa: E402
 from trame.widgets import client, html  # noqa: E402
-from trame.widgets import vtk as vtkw  # noqa: E402
+from trame.widgets import vtk as vtkw  # noqa: E402 (app.vtkw of the views)  # pylint: disable=unused-import
 from trame.widgets import vuetify3 as v3  # noqa: E402
 from trame_vtk.modules.vtk.serializers.mesh import mesh as serialize_mesh  # noqa: E402
 from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy  # noqa: E402
@@ -67,7 +67,7 @@ server = get_server(client_type="vue3")
 assistant = None  # canop_assistant, when the LLM/MCP part is enabled
 state, ctrl = server.state, server.controller
 
-SETTING_KEYS = [f for f in core.Settings().to_dict()]
+SETTING_KEYS = list(core.Settings().to_dict())
 
 
 # --------------------------------------------------------------------------
@@ -77,7 +77,7 @@ SETTING_KEYS = [f for f in core.Settings().to_dict()]
 
 def load_settings():
     try:
-        with open(SETTINGS_FILE) as fd:
+        with open(SETTINGS_FILE, encoding="utf-8") as fd:
             data = json.load(fd)
     except (OSError, ValueError):
         data = {}
@@ -88,7 +88,7 @@ def save_settings():
     data = {"settings": current_settings().to_dict(), "ini_path": state.ini_path}
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        with open(SETTINGS_FILE, "w") as fd:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as fd:
             json.dump(data, fd, indent=1)
     except OSError:
         pass
@@ -151,7 +151,7 @@ def viewed_run_ini():
     if state.view_run:
         inis = sorted(glob.glob(os.path.join(glob.escape(state.view_run), "*.ini")))
         if inis:
-            with open(inis[0], errors="replace") as fd:
+            with open(inis[0], encoding="utf-8", errors="replace") as fd:
                 return os.path.splitext(os.path.basename(inis[0]))[0], fd.read()
     return run_name(), state.ini_text or ""
 
@@ -224,7 +224,7 @@ def load_ini(path=None):
     if not os.path.isfile(path):
         notify("Fichier introuvable : %s" % path, "error")
         return
-    with open(path, errors="replace") as fd:
+    with open(path, encoding="utf-8", errors="replace") as fd:
         text = fd.read()
     state.ini_path = path
     state.ini_saved = text
@@ -249,7 +249,7 @@ def save_ini():
         return
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with open(path, "w") as fd:
+        with open(path, "w", encoding="utf-8") as fd:
             text = state.ini_text or ""
             fd.write(text if text.endswith("\n") else text + "\n")
     except OSError as err:
@@ -354,8 +354,8 @@ driver = core.Driver()
 
 
 @ctrl.add("build")
-def build(configure=False):
-    ok, msg = driver.start_build(current_settings(), configure=configure, build=True)
+def build(reconfigure=False):
+    ok, msg = driver.start_build(current_settings(), configure=reconfigure, build=True)
     notify(msg, "info" if ok else "error")
     if ok:
         state.log_tab = "build"
@@ -404,7 +404,7 @@ def confirm_delete():
     state.delete_dialog = False
     kind = state.delete_kind
     if driver.busy("build") or driver.busy("run"):
-        notify("Une compilation ou un run est en cours : arrêtez-le d'abord.", "error")
+        notify("Une compilation ou un run est en course : arrêtez-le d'abord.", "error")
         return
     settings = current_settings()
     path = delete_target(kind)
@@ -438,7 +438,7 @@ def restart_studio():
         sys.stdout.flush()
         sys.stderr.flush()
         # keep the same ports (hence the same address), whatever the port file says
-        args = [a for a in sys.argv[1:]]
+        args = list(sys.argv[1:])
         for flag, value in (("--port", _ports.get("port")), ("--mcp-port", _ports.get("mcp"))):
             if value and not any(a == flag or a.startswith(flag + "=") for a in args):
                 args += [flag, str(value)]
@@ -792,7 +792,7 @@ def restore_run_view():
     run_dir = viewed_run_dir()
     _run_view["dir"] = run_dir
     try:
-        with open(os.path.join(run_dir, VIEW_FILE)) as fd:
+        with open(os.path.join(run_dir, VIEW_FILE), encoding="utf-8") as fd:
             saved = json.load(fd)
     except (OSError, ValueError):
         return
@@ -813,7 +813,7 @@ def save_run_view(**_):
     view = {key: state[key] for key in VIEW_KEYS + tuple(canop_view.SAVED_KEYS) if key in state}
     try:
         tmp = os.path.join(run_dir, "." + VIEW_FILE + ".tmp")
-        with open(tmp, "w") as fd:
+        with open(tmp, "w", encoding="utf-8") as fd:
             json.dump(view, fd, indent=1)
         os.replace(tmp, os.path.join(run_dir, VIEW_FILE))
     except OSError:
@@ -1042,13 +1042,13 @@ def settings_panel():
                                  items=("kokkos_arch_gpu_items[s_kokkos_backend] || []",), density="compact",
                                  hide_details=True, classes="mb-2",
                                  v_if="kokkos_is_gpu && (kokkos_arch_gpu_items[s_kokkos_backend] || []).length > 1")
-                html.Div("Kokkos (partagé) et pykokkos sont construits avec canoP pour ce backend et ces "
-                         "architectures (GPU : celle du GPU des runs, ex. AMPERE80 pour un A100). L'environnement, "
+                html.Div("Kokkos (partagé) et pykokkos sont constructs avec canoP pour ce backend et ces "
+                         "architectures (GPU : celle du GPU des runs, ex. AMPERE80 pour un A100). L'environment, "
                          "les options CMake et les options Slurm des runs sont propres à chaque backend : ils "
                          "changent avec lui.", classes="text-caption mb-2")
                 html.Div("Build de cette variante : {{ build_dir_resolved }}", classes="text-caption mb-2",
                          style="word-break: break-all")
-                v3.VTextarea(label=("'Environnement ' + s_kokkos_backend + ' (modules…)'",), v_model=("s_env_setup",),
+                v3.VTextarea(label=("'Environment ' + s_kokkos_backend + ' (modules…)'",), v_model=("s_env_setup",),
                              rows=5, density="compact", hide_details=True, classes="mb-2 mono")
                 v3.VTextarea(label=("'Options CMake ' + s_kokkos_backend",), v_model=("s_cmake_options",), rows=3,
                              auto_grow=True, density="compact", hide_details=True, classes="mb-2 mono")
@@ -1057,8 +1057,8 @@ def settings_panel():
                          "options.", classes="text-caption mb-2")
                 v3.VTextField(label="Jobs de compilation", v_model=("s_build_jobs",), type="number",
                               density="compact", hide_details=True, classes="mb-2",
-                              title="sur un nœud de calcul : les cœurs demandés (--cpus-per-task)")
-                v3.VSelect(label="Compiler sur", v_model=("s_build_launcher",), items=("build_launchers",),
+                              title="sure un nœud de calcul : les cœurs demandés (--cpus-per-task)")
+                v3.VSelect(label="Compiler sure", v_model=("s_build_launcher",), items=("build_launchers",),
                            density="compact", hide_details=True, classes="mb-2")
                 v3.VTextarea(label="Options Slurm de la compilation (#SBATCH)", v_model=("s_build_slurm_options",),
                              rows=2, auto_grow=True, density="compact", hide_details=True, classes="mb-2 mono",
@@ -1116,7 +1116,7 @@ def settings_panel():
                                   title="processus MPI x threads OpenMP")
                 v3.VTextField(label="Heures-cœur par soumission", v_model=("s_camp_max_core_hours",), type="number",
                               density="compact", hide_details=True, classes="mb-2",
-                              title="somme sur les runs soumis de cœurs x durée Slurm demandée")
+                              title="some sure les runs soumis de cœurs x durée Slurm demandée")
                 with html.Div(classes="d-flex ga-2"):
                     v3.VTextField(label="GPU par run", v_model=("s_camp_max_gpus",), type="number",
                                   density="compact", hide_details=True)
@@ -1159,7 +1159,7 @@ def params_tab():
 
 
 def structured_editor():
-    v3.VAlert("Chargez un fichier ini ou choisissez un exemple.", v_if="!ini_text", type="info",
+    v3.VAlert("Chargez un fichier ini ou choisissez un example.", v_if="!ini_text", type="info",
               variant="tonal", density="compact")
     with v3.VExpansionPanels(multiple=True, v_model=("open_sections", []), v_if="ini_text"):
         with v3.VExpansionPanel(
@@ -1384,7 +1384,7 @@ def persistent_secret(path):
     others could read it."""
     try:
         if os.stat(path).st_mode & 0o077 == 0:
-            with open(path) as fd:
+            with open(path, encoding="utf-8") as fd:
                 key = fd.read().strip()
             if len(key) >= 24:
                 return key
@@ -1431,7 +1431,7 @@ def write_endpoint(port, mcp_port, query, proxy):
 
     def _remove():
         try:
-            with open(path) as fd:
+            with open(path, encoding="utf-8") as fd:
                 if json.load(fd).get("pid") == os.getpid():
                     os.remove(path)
         except (OSError, ValueError):
@@ -1493,14 +1493,14 @@ def main():
         # the port of the previous start first, so that the address stays the same
         port_file = os.path.join(CONFIG_DIR, "port-%s" % socket.gethostname())
         try:
-            with open(port_file) as fd:
+            with open(port_file, encoding="utf-8") as fd:
                 last = [int(fd.read().strip())]
         except (OSError, ValueError):
             last = []
         port = next((p for p in last + list(range(8090, 8200)) if port_is_free(host, p)), 0)
         if not port:
             sys.exit("canop-studio: aucun port libre entre 8090 et 8199, utilisez --port")
-        with open(port_file, "w") as out:
+        with open(port_file, "w", encoding="utf-8") as out:
             out.write(str(port))
 
     _ports.update(port=port, mcp=mcp_port)
@@ -1509,18 +1509,19 @@ def main():
     proxy = code_server_proxy()
     if proxy:
         print("    via code-server : %s%s" % (proxy.replace("{{port}}", str(port)), query))
-        print("    (même adresse de base que celle où vous ouvrez code-server)\n")
+        print("    (même address de base que celle où vous ouvrez code-server)\n")
     elif os.path.exists(os.path.expanduser("~/.config/code-server")):
-        print("    (pas de code-server sur ce nœud, %s : pour passer par code-server," % socket.gethostname())
-        print("     lancez canop-studio depuis un terminal de code-server, sur son nœud)\n")
+        print("    (pas de code-server sure ce nœud, %s : pour passer par code-server," % socket.gethostname())
+        print("     lancez canop-studio depuis un terminal de code-server, sure son nœud)\n")
     print("    en direct       : http://localhost:%d/%s" % (port, query))
     print("    (tunnel ssh : ssh -L %d:localhost:%d %s)\n" % (port, port, socket.gethostname()))
     print("  La clé est gardée dans %s (supprimez-le pour en changer)." % key_file)
     print("  Ctrl-C pour arrêter le serveur.\n")
     if assistant:
-        print("  Serveur MCP : http://127.0.0.1:%d/mcp  (jeton dans %s)" % (mcp_port, os.path.join(CONFIG_DIR, "mcp_token")))
-        print("  Claude Code ouvert sur le dépôt canoP le trouve tout seul (.mcp.json).")
-        print("  Ailleurs, une fois, sur ce nœud :\n")
+        print("  Serveur MCP : http://127.0.0.1:%d/mcp  (jeton dans %s)"
+              % (mcp_port, os.path.join(CONFIG_DIR, "mcp_token")))
+        print("  Claude Code ouvert sure le dépôt canoP le trouve tout seul (.mcp.json).")
+        print("  Ailleurs, une fois, sure ce nœud :\n")
         print("    " + state.mcp_command + "\n")
         write_endpoint(port, mcp_port, query, proxy)
     sys.stdout.flush()

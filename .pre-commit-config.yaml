@@ -29,6 +29,13 @@ repos:
       - id: cmake-format
         args: ['--config=.cmake-format.py', '--in-place']
       - id: cmake-lint
+  # pylint: the Python of canoP (configuration .pylintrc; the packages of the studio are not needed)
+  - repo: https://github.com/pylint-dev/pylint
+    rev: v4.1.4
+    hooks:
+      - id: pylint
+        files: ^(physics|tools|test)/
+        additional_dependencies: [numpy]
   # Fix typos
   - repo: https://github.com/crate-ci/typos
     rev: v1.23.1

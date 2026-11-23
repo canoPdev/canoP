@@ -191,7 +191,7 @@ def t_list_examples(args):
     examples = []
     for path in app.core.example_inis(source, model):
         try:
-            with open(os.path.join(source, path), errors="replace") as fd:
+            with open(os.path.join(source, path), encoding="utf-8", errors="replace") as fd:
                 examples.append({"path": path, "model": app.core.ini_model(fd.read())})
         except OSError:
             pass
@@ -655,7 +655,7 @@ def t_create_campaign(args):
     try:
         n_runs = len(list(c.state_points(c.parse_sweep(sweep))))
     except ValueError as err:
-        raise ToolError(str(err))
+        raise ToolError(str(err)) from err
     limit = app.current_settings().camp_max_runs
     if n_runs > limit and not _arg(args, "confirmed_by_user", "boolean", False):
         raise ToolError("%d runs, more than %d (limit of the Execution panel): ask the user to confirm, then "
@@ -666,8 +666,9 @@ def t_create_campaign(args):
         path = base if os.path.isabs(base) else os.path.join(app.current_settings().source, base)
         if not os.path.isfile(path):
             raise ToolError("base ini not found: %s (use list_examples, or 'editor')" % path)
-        text = open(path, errors="replace").read()
-    ok, msg, n = c.create_campaign(name, text, path, sweep)
+        with open(path, encoding="utf-8", errors="replace") as fd:
+            text = fd.read()
+    ok, msg, _ = c.create_campaign(name, text, path, sweep)
     if not ok:
         raise ToolError(msg)
     _state().camp_names = c.campaign_names()
@@ -719,7 +720,7 @@ async def t_wait_campaign(args):
     while True:
         c._slurm["time"] = 0.0
         info = await loop.run_in_executor(None, c.summary, name)
-        alive = info["states"].get("en file", 0) + info["states"].get("en cours", 0)
+        alive = info["states"].get("en file", 0) + info["states"].get("en course", 0)
         if not alive or time.time() - start > timeout:
             break
         await asyncio.sleep(15)
@@ -867,7 +868,7 @@ TOOLS = [
           ["start", "end"]), t_sample_line),
     ("list_campaigns", "Campaigns (signac projects in <sources>/_campaigns): sweep, number of runs, states. "
      "'hors-campagne' holds the runs of the Run tab.", _obj(), t_list_campaigns),
-    ("campaign_status", "Runs of a campaign: parameters, state (préparé, en file, en cours, terminé, interrompu, "
+    ("campaign_status", "Runs of a campaign: parameters, state (préparé, en file, en course, terminé, interrompu, "
      "échoué), outputs, Slurm job, metrics of the finished runs (final time, Mcell-updates/s, *.npy diagnostics).",
      _obj({"name": {"type": "string"}}, ["name"]), t_campaign_status),
     ("create_campaign", "Make a campaign: a base ini ('editor', an example path from list_examples, or an "
@@ -955,7 +956,7 @@ def mcp_token():
     """Persistent token, so that the MCP client configuration survives restarts."""
     path = os.path.join(app.CONFIG_DIR, "mcp_token")
     try:
-        with open(path) as fd:
+        with open(path, encoding="utf-8") as fd:
             token = fd.read().strip()
         if token:
             return token

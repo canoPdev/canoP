@@ -16,9 +16,6 @@ NEEDS_PRIMITIVE = True
 @pk.function
 def indicator(Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], iOct: int, ia: int, ib: int,
               dim: int) -> float:
-    eps: float = 0.0
-    for k in range(1):
-        ya: float = Ug[iOct][0][ia] / (Ug[iOct][0][ia] + Ug[iOct][1][ia])
-        yb: float = Ug[iOct][0][ib] / (Ug[iOct][0][ib] + Ug[iOct][1][ib])
-        eps = pk.fmax(eps, scalar_gradient(ya, yb))
-    return eps
+    ya: float = Ug[iOct][0][ia] / (Ug[iOct][0][ia] + Ug[iOct][1][ia])
+    yb: float = Ug[iOct][0][ib] / (Ug[iOct][0][ib] + Ug[iOct][1][ib])
+    return pk.fmax(0.0, scalar_gradient(ya, yb))

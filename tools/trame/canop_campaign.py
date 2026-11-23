@@ -13,7 +13,7 @@ changes in the base ini, and its workspace directory is the run directory
 State of a job, from its files and from Slurm:
     préparé      ini written, not submitted
     en file      Slurm job pending
-    en cours     Slurm job running
+    en course     Slurm job running
     terminé      <prefix>_main.xmf complete
     interrompu   outputs but no job and no complete main file
     échoué       submitted, no longer in Slurm, no output
@@ -76,7 +76,7 @@ DEFAULTS = {"camp_names": [], "camp_name": "", "camp_jobs": [], "camp_columns": 
             "editor_run": None, "camp_target": OUTSIDE, "run_launch": {}, "run_launch_defaults": {},
             "run_launch_effective": None}
 
-STATES = {"préparé": "grey", "en file": "orange", "en cours": "primary", "terminé": "success",
+STATES = {"préparé": "grey", "en file": "orange", "en course": "primary", "terminé": "success",
           "interrompu": "error", "échoué": "error"}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
@@ -239,7 +239,7 @@ def resources(job):
     gpus = (nprocs * gpt if settings.gpu_request == "gpus-per-task" else gpt) if settings.gpu else 0
     return {"nprocs": nprocs, "omp_threads": threads, "cores": nprocs * max(threads, 1), "gpus": gpus,
             "gpus_per_task": gpt,
-            "nodes": int(str(nodes).split("-")[-1]) if str(nodes).strip() else 1, "time": time_,
+            "nodes": int(str(nodes).rsplit("-", maxsplit=1)[-1]) if str(nodes).strip() else 1, "time": time_,
             "hours": hours(time_), "partition": own.get("partition") or
             _slurm_option(settings.slurm_options, "--partition", "-p")}
 
@@ -252,22 +252,22 @@ def check_limits(name, job_ids):
     for job_id in job_ids:
         r = resources(proj.open_job(id=job_id))
         if r["nodes"] > settings.camp_max_nodes:
-            problems.append("run %s : %d nœuds (limite %d)" % (job_id[:8], r["nodes"], settings.camp_max_nodes))
+            problems.append("run %s : %d nœuds (limit %d)" % (job_id[:8], r["nodes"], settings.camp_max_nodes))
         if r["cores"] > settings.camp_max_cores:
-            problems.append("run %s : %d cœurs (limite %d)" % (job_id[:8], r["cores"], settings.camp_max_cores))
+            problems.append("run %s : %d cœurs (limit %d)" % (job_id[:8], r["cores"], settings.camp_max_cores))
         if r["gpus"] > settings.camp_max_gpus:
-            problems.append("run %s : %d GPU (limite %d)" % (job_id[:8], r["gpus"], settings.camp_max_gpus))
+            problems.append("run %s : %d GPU (limit %d)" % (job_id[:8], r["gpus"], settings.camp_max_gpus))
         if r["hours"] is None:
             unknown += 1
         else:
             core_hours += r["cores"] * r["hours"]
             gpu_hours += r["gpus"] * r["hours"]
     if len(job_ids) > settings.camp_max_submit:
-        problems.append("%d runs à soumettre (limite %d)" % (len(job_ids), settings.camp_max_submit))
+        problems.append("%d runs à soumettre (limit %d)" % (len(job_ids), settings.camp_max_submit))
     if gpu_hours > settings.camp_max_gpu_hours:
-        problems.append("%.0f heures-GPU demandées (limite %d)" % (gpu_hours, settings.camp_max_gpu_hours))
+        problems.append("%.0f heures-GPU demandées (limit %d)" % (gpu_hours, settings.camp_max_gpu_hours))
     if core_hours > settings.camp_max_core_hours:
-        problems.append("%.0f heures-cœur demandées (limite %d)" % (core_hours, settings.camp_max_core_hours))
+        problems.append("%.0f heures-cœur demandées (limit %d)" % (core_hours, settings.camp_max_core_hours))
     if unknown:
         problems.append("%d run(s) sans durée Slurm (--time) : heures-cœur inconnues" % unknown)
     return problems
@@ -280,22 +280,22 @@ def flow(name, *args, wait=True):
         return subprocess.Popen(cmd, cwd=os.path.join(root(), name), env=core.clean_env(),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     q = subprocess.run(cmd, cwd=os.path.join(root(), name), env=core.clean_env(), capture_output=True, text=True,
-                       timeout=600)
+                       timeout=600, check=False)
     return q.returncode, (q.stdout + q.stderr)
 
 
 def latest_run():
     """Directory of the most recent run of all campaigns, or None."""
-    best = None
+    best_time, best_path = None, None
     for name in campaign_names():
         ws = os.path.join(root(), name, "workspace")
         if os.path.isdir(ws):
             for entry in os.listdir(ws):
                 path = os.path.join(ws, entry)
                 t = os.path.getmtime(path)
-                if best is None or t > best[0]:
-                    best = (t, path)
-    return best[1] if best else None
+                if best_time is None or t > best_time:
+                    best_time, best_path = t, path
+    return best_path
 
 
 def job_ini_text(proj, job):
@@ -380,7 +380,7 @@ def job_name(campaign, job):
 
 def write_job_ini(campaign, proj, job):
     path = os.path.join(job.path, job_name(campaign, job) + ".ini")
-    with open(path, "w") as fd:
+    with open(path, "w", encoding="utf-8") as fd:
         fd.write(ini_for(proj.doc["base_ini"], job.sp()))
     return path
 
@@ -390,7 +390,7 @@ def _slurm_jobs():
     if time.time() - _slurm["time"] > 10:
         try:
             q = subprocess.run(["squeue", "-h", "--me", "-o", "%i|%T|%j"], env=core.clean_env(),
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, text=True, timeout=20, check=False)
             if q.returncode == 0:
                 _slurm["jobs"] = [tuple(line.split("|", 2)) for line in q.stdout.splitlines() if line.count("|") >= 2]
         except (OSError, subprocess.TimeoutExpired):
@@ -429,7 +429,7 @@ def job_files(campaign, proj, job):
     job_id = ""
     elapsed = None
     try:
-        with open(os.path.join(job.path, "canoP_job.id")) as fd:
+        with open(os.path.join(job.path, "canoP_job.id"), encoding="utf-8") as fd:
             job_id = fd.read().strip()
         # canoP_job.id is written when the run starts, canoP.log until it ends
         elapsed = os.path.getmtime(os.path.join(job.path, core.RUN_LOG)) - \
@@ -452,7 +452,7 @@ def jobs_table(name):
         if st == "PENDING":
             state = "en file"
         elif st or job.path == _driver_run_dir():
-            state = "en cours"
+            state = "en course"
         elif f["complete"]:
             state = "terminé"
         elif f["n_outputs"]:
@@ -516,7 +516,7 @@ def refresh():
                        "created": proj.doc.get("created", ""), "n": len(rows),
                        "counts": ", ".join("%d %s" % (n, s) for s, n in counts.items()),
                        "n_prepared": counts.get("préparé", 0),
-                       "n_alive": counts.get("en file", 0) + counts.get("en cours", 0),
+                       "n_alive": counts.get("en file", 0) + counts.get("en course", 0),
                        "outside": proj.doc.get("kind") == "outside"}
     state.camp_import_n = len(old_build_runs()) if state.camp_name == OUTSIDE else 0
     if state.camp_selected:
@@ -674,7 +674,8 @@ def add_runs(name, sweep_text):
         known.setdefault(tuple(n), [])
         known[tuple(n)] += [v for v in vals if v not in known[tuple(n)]]
     proj.doc["sweep"] = [[list(n), v] for n, v in known.items()]
-    return True, "%d run(s) ajouté(s) à %s (%d déjà là)" % (len(new), name, len(list(state_points(sweep))) - len(new)), new
+    already = len(list(state_points(sweep))) - len(new)
+    return True, "%d run(s) ajouté(s) à %s (%d déjà là)" % (len(new), name, already), new
 
 
 def create():
@@ -760,11 +761,11 @@ def delete():
         return
     _slurm["time"] = 0.0  # fresh Slurm states
     _, rows = jobs_table(name)
-    alive = [r["job_id"] for r in rows if r["state"] in ("en file", "en cours") and r["job_id"].isdigit()]
+    alive = [r["job_id"] for r in rows if r["state"] in ("en file", "en course") and r["job_id"].isdigit()]
     if alive:
         try:
             q = subprocess.run(["scancel"] + alive, env=core.clean_env(), capture_output=True, text=True,
-                               timeout=30)
+                               timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired) as err:
             app.notify("Refusé : scancel impossible (%s), rien n'a été supprimé." % err, "error")
             return
@@ -802,7 +803,7 @@ def git_state(source):
 
     def git(*args):
         q = subprocess.run(["git", "-C", source] + list(args), env=env, capture_output=True,
-                           text=True, timeout=20)
+                           text=True, timeout=20, check=False)
         # rstrip: the first line of status and submodule status starts with a column of state
         return q.stdout.rstrip() if q.returncode == 0 else None
     try:
@@ -841,7 +842,7 @@ def _record_build_commit():
         info = git_state(app.current_settings().source)
         if info:
             os.makedirs(build, exist_ok=True)
-            with open(pending, "w") as fd:
+            with open(pending, "w", encoding="utf-8") as fd:
                 json.dump(dict(info, dim=app.current_settings().dim, variant=app.current_settings().variant,
                            cmake=app.current_settings().cmake_args()), fd, indent=1)
     elif job is _build_watch["job"] and _build_watch["state"] in ("running", "pending") and \
@@ -861,7 +862,7 @@ def canop_version():
     settings = app.current_settings()
     exe = settings.executable()
     try:
-        with open(os.path.join(settings.build, BUILD_INFO)) as fd:
+        with open(os.path.join(settings.build, BUILD_INFO), encoding="utf-8") as fd:
             info = json.load(fd)
         if info.get("dim") == settings.dim and exe and os.path.getmtime(exe) <= \
                 os.path.getmtime(os.path.join(settings.build, BUILD_INFO)) + 5:
@@ -886,7 +887,7 @@ def _version_text(v):
 
 
 def _alive_ids(rows):
-    return [r["slurm_id"] for r in rows if r["state"] in ("en file", "en cours") and r["slurm_id"]]
+    return [r["slurm_id"] for r in rows if r["state"] in ("en file", "en course") and r["slurm_id"]]
 
 
 def _scancel(ids):
@@ -894,7 +895,8 @@ def _scancel(ids):
     if not ids:
         return True, ""
     try:
-        q = subprocess.run(["scancel"] + ids, env=core.clean_env(), capture_output=True, text=True, timeout=30)
+        q = subprocess.run(["scancel"] + ids, env=core.clean_env(), capture_output=True, text=True, timeout=30,
+                           check=False)
     except (OSError, subprocess.TimeoutExpired) as err:
         return False, str(err)
     return q.returncode == 0, q.stderr.strip()
@@ -1031,17 +1033,17 @@ def clear_view():
 
 def _on_editor_text(ini_text=None, **_):
     """Edits of a bound run go to its ini (file and job document)."""
-    campaign, job = editor_job()
+    _, job = editor_job()
     if job is None or ini_text is None:
         return
     path = app.state.ini_path
     try:
-        with open(path, errors="replace") as fd:
+        with open(path, encoding="utf-8", errors="replace") as fd:
             if fd.read() == ini_text:
                 return
     except OSError:
         pass
-    with open(path, "w") as fd:
+    with open(path, "w", encoding="utf-8") as fd:
         fd.write(ini_text)
     job.doc["ini"] = ini_text
     app.state.ini_saved = ini_text  # it is saved, in the run
@@ -1089,7 +1091,7 @@ RUN_LAUNCH_KEYS = ("nprocs", "omp_threads", "nodes", "time", "partition", "gpus_
 def _load_run_launch():
     """Fields of the Run tab's execution section, for the run of the editor."""
     state = app.state
-    campaign, job = editor_job()
+    _, job = editor_job()
     if job is None:
         state.run_launch, state.run_launch_defaults, state.run_launch_effective = {}, {}, None
         return
@@ -1112,7 +1114,7 @@ def _load_run_launch():
 
 def _on_run_launch(run_launch=None, **_):
     """Save the Run tab's execution settings of the run of the editor (job.doc["launch"])."""
-    campaign, job = editor_job()
+    _, job = editor_job()
     if job is None or not isinstance(run_launch, dict):
         return
     clean = {}
@@ -1149,7 +1151,7 @@ def launch_editor_run():
     _slurm["time"] = 0.0
     _, rows = jobs_table(campaign)
     row = next((r for r in rows if r["id"] == job.id), None)
-    if row and row["state"] in ("en file", "en cours"):
+    if row and row["state"] in ("en file", "en course"):
         app.notify("Ce run est encore %s dans Slurm : arrêtez-le d'abord." % row["state"], "error")
         return
     text = state.ini_text or ""
@@ -1179,9 +1181,9 @@ def launch_editor_run():
 
 
 def _resend_journal():
-    journal = getattr(app, "canop_journal", None)
-    if journal is not None:
-        journal._resend()  # new log of a relaunched run
+    module = getattr(app, "canop_journal", None)
+    if module is not None:
+        module._resend()  # new log of a relaunched run
 
 
 def add_to_campaign():
@@ -1204,7 +1206,7 @@ def add_to_campaign():
     job.doc["ini"] = text
     job.doc["from"] = state.ini_path or ""
     ini = os.path.join(job.path, job_name(target, job) + ".ini")
-    with open(ini, "w") as fd:
+    with open(ini, "w", encoding="utf-8") as fd:
         fd.write(text)
     app.load_ini(ini)  # the editor is now bound to the new run
     _update_editor_run()
@@ -1241,7 +1243,7 @@ def import_build_runs():
             errors.append("%s : job Slurm %s encore actif" % (os.path.basename(src), ", ".join(alive)))
             continue
         ini = sorted(glob.glob(os.path.join(glob.escape(src), "*.ini")))[0]
-        with open(ini, errors="replace") as fd:
+        with open(ini, encoding="utf-8", errors="replace") as fd:
             text = fd.read()
         sp = {"name": os.path.basename(src),
               "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(ini))),
@@ -1274,7 +1276,7 @@ def run_header():
     v3, html, ctrl = app.v3, app.html, app.ctrl
     with html.Div(classes="d-flex align-center ga-3 flex-wrap"):
         run_buttons()
-        v3.VAutocomplete(label="Exemples fournis avec le code", v_model=("example_choice",), items=("examples",),
+        v3.VAutocomplete(label="Examples fournis avec le code", v_model=("example_choice",), items=("examples",),
                          density="compact", hide_details=True, style="max-width: 380px; min-width: 260px",
                          update_modelValue=(ctrl.load_example, "[$event]"))
         v3.VSelect(v_if="ini_text", v_model=("camp_target",), items=("camp_names",), label="Campagne",
@@ -1283,11 +1285,11 @@ def run_header():
                 variant="tonal", prepend_icon="mdi-plus-box-multiple",
                 title="Crée un nouveau run de cette campagne avec l'ini de l'éditeur")
     with html.Div(classes="text-caption mono mt-2", style="word-break: break-all"):
-        html.Div("Éditeur vide : choisissez un exemple, ou « Charger dans l'éditeur » un run d'une campagne.",
+        html.Div("Éditeur vide : choisissez un example, ou « Charger dans l'éditeur » un run d'une campagne.",
                  v_if="!ini_text", classes="text-medium-emphasis")
         with html.Div(v_else_if="editor_run"):
             html.Span("Run {{ editor_run.campaign }} / {{ editor_run.short }}", classes="font-weight-bold")
-            html.Span(" — les modifications sont écrites dans {{ editor_run.ini }} ; « Lancer » relance ce run sur "
+            html.Span(" — les modifications sont écrites dans {{ editor_run.ini }} ; « Lancer » relance ce run sure "
                       "place.")
         with html.Div(v_else=True):
             html.Span("Pas de run", classes="font-weight-bold")
@@ -1315,7 +1317,7 @@ def run_buttons():
     with html.Div(classes="d-flex align-center ga-2"):
         v3.VBtn("Lancer", click=ctrl.run_editor, prepend_icon="mdi-play", color="primary", size="small",
                 disabled=("!executable || !editor_run || run_state === 'running' || run_state === 'pending'",),
-                title="Relance sur place le run dont l'ini est dans l'éditeur")
+                title="Relance sure place le run dont l'ini est dans l'éditeur")
         v3.VBtn("Arrêter", click=ctrl.stop_editor, prepend_icon="mdi-stop", color="error", variant="tonal",
                 size="small", disabled=("run_state !== 'running' && run_state !== 'pending'",))
         v3.VChip("run : {{ run_state }}", v_show="run_state", size="small",
@@ -1356,7 +1358,7 @@ def _shown_run_in_slurm():
     except Exception:
         return False
     try:
-        with open(os.path.join(job.path, "canoP_job.id")) as fd:
+        with open(os.path.join(job.path, "canoP_job.id"), encoding="utf-8") as fd:
             file_id = fd.read().strip()
     except OSError:
         file_id = ""
@@ -1461,7 +1463,8 @@ def campaign_tab():
                     html.Div("{{ camp_detail.path }}", classes="text-caption mono mb-2",
                              style="word-break: break-all")
                     html.Div("{{ camp_detail.n_outputs }} sortie(s){{ camp_detail.t ? ', dernière à t = ' + "
-                             "camp_detail.t : '' }}{{ camp_detail.launched ? ' — lancé le ' + camp_detail.launched : '' }}",
+                             "camp_detail.t : '' }}"
+                             "{{ camp_detail.launched ? ' — lancé le ' + camp_detail.launched : '' }}",
                              classes="text-caption mb-1")
                     with html.Div(v_if="camp_detail.canop", classes="text-caption mb-2"):
                         html.Span("canoP ", classes="font-weight-bold")
@@ -1487,7 +1490,8 @@ def campaign_tab():
                             html.Span("Visualiser")
                         v3.VBtn("Supprimer", click="camp_job_delete_dialog = true", size="small",
                                 variant="tonal", color="error", prepend_icon="mdi-delete")
-                    html.Div("{{ camp_info.outside ? 'Ce run' : 'Paramètres de ce run (différences avec l\\'ini de base)' }}",
+                    html.Div("{{ camp_info.outside ? 'Ce run' : "
+                             "'Paramètres de ce run (différences avec l\\'ini de base)' }}",
                              classes="text-subtitle-2 mb-1")
                     with v3.VTable(density="compact"):
                         with html.Tbody():
@@ -1527,7 +1531,7 @@ def campaign_tab():
         with v3.VCard():
             v3.VCardTitle("Arrêter {{ camp_info ? camp_info.n_alive : 0 }} run(s) ?")
             with v3.VCardText():
-                html.Div("Les runs de {{ camp_name }} en file ou en cours sont annulés (scancel). Leurs fichiers "
+                html.Div("Les runs de {{ camp_name }} en file ou en course sont annulés (scancel). Leurs fichiers "
                          "restent.")
             with v3.VCardActions():
                 v3.VSpacer()
@@ -1555,7 +1559,7 @@ def campaign_tab():
                 html.Div("La campagne et ses {{ camp_info ? camp_info.n : 0 }} run(s), sorties comprises, seront "
                          "supprimés définitivement :")
                 html.Div("{{ camp_info ? camp_info.path : '' }}", classes="mono my-2", style="word-break: break-all")
-                html.Div("Les runs encore en file ou en cours dans Slurm sont d'abord annulés (scancel).",
+                html.Div("Les runs encore en file ou en course dans Slurm sont d'abord annulés (scancel).",
                          classes="text-caption")
             with v3.VCardActions():
                 v3.VSpacer()

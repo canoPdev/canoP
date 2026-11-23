@@ -12,7 +12,7 @@ parameters of params (BCParameters, the names of the dictionary).
 """
 import pykokkos as pk
 
-from physics.common import AXES, get_int, get_real  # noqa: F401
+from physics.common import AXES, get_int, get_real  # noqa: F401  # pylint: disable=unused-import
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 

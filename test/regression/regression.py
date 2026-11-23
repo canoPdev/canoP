@@ -94,7 +94,7 @@ def write_ini(case, path):
         if not cp.has_section(section):
             cp.add_section(section)
         cp.set(section, name, format_value(value))
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         cp.write(f)
 
 
@@ -108,7 +108,7 @@ def lua_value(value):
 
 def write_lua(case, legacy_settings_dir, path):
     """canoP-legacy settings: the Lua file of the base case, then the overrides as Lua statements"""
-    with open(os.path.join(legacy_settings_dir, case.base + ".lua")) as f:
+    with open(os.path.join(legacy_settings_dir, case.base + ".lua"), encoding="utf-8") as f:
         lua = f.read()
     lines = ["", "-- regression test overrides"]
     defined = set()
@@ -122,7 +122,7 @@ def write_lua(case, legacy_settings_dir, path):
                 lines.append("%s = %s or {}" % (table, table))
                 defined.add(table)
         lines.append("%s = %s" % (key, lua_value(value)))
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(lua + "\n".join(lines) + "\n")
 
 
@@ -228,10 +228,10 @@ def final_output(workdir, prefix, legacy):
 # runs
 # =============================================================================
 def run(cmd, workdir, env=None, log="run.log"):
-    with open(os.path.join(workdir, log), "w") as out:
-        res = subprocess.run(cmd, cwd=workdir, stdout=out, stderr=subprocess.STDOUT, env=env)
+    with open(os.path.join(workdir, log), "w", encoding="utf-8") as out:
+        res = subprocess.run(cmd, cwd=workdir, stdout=out, stderr=subprocess.STDOUT, env=env, check=False)
     if res.returncode != 0:
-        with open(os.path.join(workdir, log)) as f:
+        with open(os.path.join(workdir, log), encoding="utf-8") as f:
             tail = f.readlines()[-20:]
         raise RuntimeError("%s failed (exit code %d):\n%s" % (" ".join(cmd), res.returncode, "".join(tail)))
 
@@ -258,7 +258,7 @@ def run_legacy(case, legacy_root, ld_path, workdir):
         env["LD_LIBRARY_PATH"] = ld_path + ":" + env.get("LD_LIBRARY_PATH", "")
     exe = os.path.join(legacy_root, "build", "src", "canoP_%dd" % case.dim)
     run([exe, "case.lua"], workdir, env)
-    with open(os.path.join(workdir, "run.log")) as f:
+    with open(os.path.join(workdir, "run.log"), encoding="utf-8") as f:
         nsteps = sum(1 for line in f if re.match(r"^\[p4est\] \[\d+\] t =", line))
     return final_output(workdir, case.name, legacy=True), nsteps
 

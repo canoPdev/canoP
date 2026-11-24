@@ -292,6 +292,10 @@ def loop(names):
     return [found[n] for n in names]
 
 
+# functions of loops.py used by one kernel only
+_LOOP_HELPERS = {"fluxes_kernel": ["face_gradient"]}
+
+
 def kernel_source(model, kernel, classes, parts, glue):
     """the file of a kernel: the classes of named parameters, model.py, the files of the options
     (parts: (title, functions and classes)), the functions glue, the loop of the kernel; and the
@@ -303,7 +307,7 @@ def kernel_source(model, kernel, classes, parts, glue):
         blocks.append(("%s/%s" % (model, title), pieces))
     if glue:
         blocks.append(("calls of the options of the run (common.Physics)", list(glue)))
-    blocks.append(("loops.py", loop(["cell_index", "bit", kernel])))
+    blocks.append(("loops.py", loop(["cell_index", "bit"] + _LOOP_HELPERS.get(kernel, []) + [kernel])))
     text = ('"""The kernel %s of the model %s, assembled by physics.common.kernel_module (generated:\n'
             'edit the files of the model and loops.py)."""\nimport math\n\nimport pykokkos as pk\n\n\n'
             % (kernel, model))
@@ -420,8 +424,9 @@ def _switch(index, cases, indent="    "):
 # categories of options: (directory, short name of the renamed functions, the option may be none)
 CATEGORIES = {"initial_conditions": "ic", "boundary_conditions": "bc", "refine_conditions": "refine",
               "hyperbolic_fluxes": "hyp", "diffusion_fluxes": "diff", "sources": "src", "relaxations": "relax"}
-_GRADIENTS = "ql: Prim, qr: Prim, gl0: Prim, gl1: Prim, gl2: Prim, gr0: Prim, gr1: Prim, gr2: Prim"
-_GRADIENT_NAMES = "ql, qr, gl0, gl1, gl2, gr0, gr1, gr2"
+# the state and the gradients at a face given to diffusion_flux (loops.fluxes_kernel)
+_GRADIENTS = "q: Prim, g0: Prim, g1: Prim, g2: Prim"
+_GRADIENT_NAMES = "q, g0, g1, g2"
 
 
 class Physics:
@@ -606,10 +611,6 @@ class Physics:
             indices = device_array([self.vars["fields"][k][2] for k in fields], np.int32)
             run(num_owned * self.ncells, self.K["fields_kernel"], U=view(U), Q=view(Q), out=view(out), kinds=kinds,
                 indices=indices, par=self.par, nfields=len(fields), ncells=self.ncells, dim=self.dim)
-
-    def needs_gradients(self):
-        """the diffusion fluxes need the gradients of the primitive variables (slopes of canoP)"""
-        return self.diffusion != 0
 
     def refine_needs_primitive(self):
         return bool(self.refine_primitive)

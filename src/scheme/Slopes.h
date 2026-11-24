@@ -16,8 +16,8 @@ namespace canop
 
 /**
  * Limited differences of the primitive variables in each direction, on the blocks and their
- * first ghost layer. They are the MUSCL slopes (space_order = 2) and, divided by the cell length,
- * the gradients of the diffusion fluxes; they are zero when neither is needed.
+ * first ghost layer: the MUSCL slopes (space_order = 2), zero at the first order. The diffusion
+ * fluxes do not use them (unlimited gradients at the faces, physics/loops.py face_gradient).
  */
 template <size_t dim, typename device_t>
 struct SlopesFunctor

@@ -17,8 +17,8 @@
  * A stage U -> U + dt (L(U) + S(U)) (euler_stage) is:
  *  1. ghost cells of the conservative state (ghost width 2, boundary conditions of the physics in
  *     the cells outside the domain), primitive variables (physics);
- *  2. limited slopes of the primitive variables (scheme/Slopes.h, space_order = 2, or gradients
- *     of the diffusion fluxes);
+ *  2. limited slopes of the primitive variables (scheme/Slopes.h, space_order = 2; the diffusion
+ *     fluxes compute their unlimited gradients at the faces from the primitive variables);
  *  3. for each direction, left and right fluxes of the faces (physics, with the faces of the
  *     domain);
  *  4. update of the cells with the fluxes of every direction (scheme/Update.h), conservative at

@@ -432,7 +432,7 @@ Simulation<dim, device_t>::euler_stage(DataArrayBlock_t Uin, DataArrayBlock_t Uo
 
   m_physics->cons_to_prim(m_Ug, m_Qg, num_all);
   SlopesFunctor<dim, device_t>::apply(
-    m_Qg, m_Sx, m_Sy, m_Sz, num_all, m_opt.limiter, m_opt.space_order == 2 or m_physics->needs_gradients());
+    m_Qg, m_Sx, m_Sy, m_Sz, num_all, m_opt.limiter, m_opt.space_order == 2);
 
   // fluxes of every direction (the faces of the domain with the boundary conditions)
   const auto       mesh = mesh_context();

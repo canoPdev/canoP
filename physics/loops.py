@@ -23,7 +23,8 @@ written from the names of the parameters (common.parameters_class); domain: 0-2 
 Functions called by the loops:
 - model.py: Prim, Cons, Params, make_params (from ModelParameters), zero_prim, zero_cons,
   load_cons, store_cons, load_prim, store_prim, cons_to_prim, prim_to_cons, face_state (MUSCL),
-  gradient, wall_face_state and wall_gradient (faces of the domain), rotate_prim, rotate_cons,
+  combine_prim (state and gradients at a face of the diffusion fluxes), wall_face_state and
+  wall_gradient (faces of the domain), rotate_prim, rotate_cons,
   add_cons, store_flux, derived_field;
 - __init__.py of the model, variables: nonconservative (written by common.kernel_module);
 - the files of the options, through the functions written by common.kernel_module which call the
@@ -56,6 +57,44 @@ def bit(mask: int, b: int) -> int:
         p2 = p2 * 2
     return (mask // p2) % 2
 # pylint: enable=unused-variable
+
+
+# =============================================================================
+# gradients of the diffusion fluxes
+# =============================================================================
+@pk.function
+def face_gradient(Qg: pk.View3D[pk.double], iOct: int, cL: Prim, cR: Prim, l0: int, l1: int, l2: int, r0: int,
+                  r1: int, r2: int, dr: int, d: int, kind: int, upper: int, h: float, bx: int, dim: int) -> Prim:
+    """gradient along d of the primitive variables at the face between the cells l and r (r = l + 1
+    along dr), unlimited: along dr the difference of the two cells, along another direction the mean
+    of their centred differences (6 cells in 2D, 10 in 3D). At a face of the domain (kind of its
+    wall, the ghost cell r if upper, else l), the ghost cell holds the boundary condition and the
+    centred difference of the ghost cell is the mirror image of that of the inside cell (no corner
+    ghost cell)"""
+    if d == dr:
+        return combine_prim(cR, 1.0 / h, cL, -1.0 / h, dim)
+    e0: int = 0
+    e1: int = 0
+    e2: int = 0
+    if d == 0:
+        e0 = 1
+    elif d == 1:
+        e1 = 1
+    else:
+        e2 = 1
+    n: int = bx + 4
+    lp: Prim = load_prim(Qg, iOct, cell_index(l0 + e0, l1 + e1, l2 + e2, n, 2, dim), dim)
+    lm: Prim = load_prim(Qg, iOct, cell_index(l0 - e0, l1 - e1, l2 - e2, n, 2, dim), dim)
+    rp: Prim = load_prim(Qg, iOct, cell_index(r0 + e0, r1 + e1, r2 + e2, n, 2, dim), dim)
+    rm: Prim = load_prim(Qg, iOct, cell_index(r0 - e0, r1 - e1, r2 - e2, n, 2, dim), dim)
+    sl: Prim = combine_prim(lp, 1.0, lm, -1.0, dim)
+    sr: Prim = combine_prim(rp, 1.0, rm, -1.0, dim)
+    if kind != 0:
+        if upper == 1:
+            sr = wall_gradient(kind, dr, sl, dim)
+        else:
+            sl = wall_gradient(kind, dr, sr, dim)
+    return combine_prim(sl, 0.25 / h, sr, 0.25 / h, dim)
 
 
 # =============================================================================
@@ -280,22 +319,8 @@ def fluxes_kernel(i: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], Sx
     else:
         qL = face_state(Qg, Sz, iOct, l0, l1, l2, 1, so2, bx, dim)
         qR = face_state(Qg, Sz, iOct, r0, r1, r2, -1, so2, bx, dim)
-    gL0: Prim = zero_prim()
-    gL1: Prim = zero_prim()
-    gL2: Prim = zero_prim()
-    gR0: Prim = zero_prim()
-    gR1: Prim = zero_prim()
-    gR2: Prim = zero_prim()
-    if diffusion != 0:
-        gL0 = gradient(Sx, iOct, l0, l1, l2, h, bx, dim)
-        gR0 = gradient(Sx, iOct, r0, r1, r2, h, bx, dim)
-        gL1 = gradient(Sy, iOct, l0, l1, l2, h, bx, dim)
-        gR1 = gradient(Sy, iOct, r0, r1, r2, h, bx, dim)
-        if dim == 3:
-            gL2 = gradient(Sz, iOct, l0, l1, l2, h, bx, dim)
-            gR2 = gradient(Sz, iOct, r0, r1, r2, h, bx, dim)
-
-    # faces of the domain: ghost face state and gradients of the boundary condition
+    # faces of the domain: ghost face state of the boundary condition
+    wkind: int = 0
     upper: int = -1
     if rc == 0:
         upper = 0
@@ -317,22 +342,28 @@ def fluxes_kernel(i: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], Sx
             if dim == 3:
                 zc = centers[iOct][2][ici]
             kind: int = wall_kind(boundary, face, centers[iOct][0][ici], centers[iOct][1][ici], zc, h, bpar, dim)
+            wkind = kind
             if kind != 0:
-                qc: Prim = load_prim(Qg, iOct, cell_index(i0, i1, i2, bx + 4, 2, dim), dim)
                 if upper == 1:
                     qghost: Prim = load_prim(Qg, iOct, cell_index(r0, r1, r2, bx + 4, 2, dim), dim)
                     qR = wall_face_state(kind, dr, qL, qghost, qR, dim)
-                    if diffusion != 0:
-                        gR0 = wall_gradient(kind, dr, 0, 1, h, gL0, qc, dim)
-                        gR1 = wall_gradient(kind, dr, 1, 1, h, gL1, qc, dim)
-                        gR2 = wall_gradient(kind, dr, 2, 1, h, gL2, qc, dim)
                 else:
                     qghost2: Prim = load_prim(Qg, iOct, cell_index(l0, l1, l2, bx + 4, 2, dim), dim)
                     qL = wall_face_state(kind, dr, qR, qghost2, qL, dim)
-                    if diffusion != 0:
-                        gL0 = wall_gradient(kind, dr, 0, 0, h, gR0, qc, dim)
-                        gL1 = wall_gradient(kind, dr, 1, 0, h, gR1, qc, dim)
-                        gL2 = wall_gradient(kind, dr, 2, 0, h, gR2, qc, dim)
+
+    # diffusion: state and gradients at the face (along x, y, z), from the cells and the ghost cells
+    qF: Prim = zero_prim()
+    g0: Prim = zero_prim()
+    g1: Prim = zero_prim()
+    g2: Prim = zero_prim()
+    if diffusion != 0:
+        cL: Prim = load_prim(Qg, iOct, cell_index(l0, l1, l2, bx + 4, 2, dim), dim)
+        cR: Prim = load_prim(Qg, iOct, cell_index(r0, r1, r2, bx + 4, 2, dim), dim)
+        qF = combine_prim(cL, 0.5, cR, 0.5, dim)
+        g0 = face_gradient(Qg, iOct, cL, cR, l0, l1, l2, r0, r1, r2, dr, 0, wkind, upper, h, bx, dim)
+        g1 = face_gradient(Qg, iOct, cL, cR, l0, l1, l2, r0, r1, r2, dr, 1, wkind, upper, h, bx, dim)
+        if dim == 3:
+            g2 = face_gradient(Qg, iOct, cL, cR, l0, l1, l2, r0, r1, r2, dr, 2, wkind, upper, h, bx, dim)
 
     # hyperbolic flux: left and right fluxes of the face (non-conservative products of the states
     # of the two cells, rotated)
@@ -350,29 +381,21 @@ def fluxes_kernel(i: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], Sx
     riemann(hyperbolic, qL, qR, uL, uR, p, dim, GL, GR)
 
     if diffusion != 0:
-        # gradients rotated: components, then directions
-        rotate_prim(gL0, dr)
-        rotate_prim(gL1, dr)
-        rotate_prim(gL2, dr)
-        rotate_prim(gR0, dr)
-        rotate_prim(gR1, dr)
-        rotate_prim(gR2, dr)
+        # state and gradients rotated: components, then directions (g0 along the normal)
+        rotate_prim(qF, dr)
+        rotate_prim(g0, dr)
+        rotate_prim(g1, dr)
+        rotate_prim(g2, dr)
         if dr == 1:
-            tl: Prim = gL0
-            gL0 = gL1
-            gL1 = tl
-            tr: Prim = gR0
-            gR0 = gR1
-            gR1 = tr
+            t1: Prim = g0
+            g0 = g1
+            g1 = t1
         elif dr == 2:
-            tl2: Prim = gL0
-            gL0 = gL2
-            gL2 = tl2
-            tr2: Prim = gR0
-            gR0 = gR2
-            gR2 = tr2
+            t2: Prim = g0
+            g0 = g2
+            g2 = t2
         D: Cons = zero_cons()
-        diffusion_flux(diffusion, p, qL, qR, gL0, gL1, gL2, gR0, gR1, gR2, dim, D)
+        diffusion_flux(diffusion, p, qF, g0, g1, g2, dim, D)
         add_cons(GL, D)
         add_cons(GR, D)
 

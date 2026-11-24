@@ -126,7 +126,6 @@ public:
       m_backend = py::module_::import("physics")
                     .attr("make_physics")(model, int(dim), geometry.bx, xmin, length, periodic, geometry.scaling);
       m_refine_needs_primitive = m_backend.attr("refine_needs_primitive")().template cast<bool>();
-      m_needs_gradients = m_backend.attr("needs_gradients")().template cast<bool>();
       // the variables of the model
       py::dict variables = m_backend.attr("variables")();
       m_cons_names = variables["conservative"].template cast<std::vector<std::string>>();
@@ -365,13 +364,6 @@ public:
     return m_refine_needs_primitive;
   }
 
-  //! the diffusion fluxes need the gradients of the primitive variables (slopes)
-  bool
-  needs_gradients() const
-  {
-    return m_needs_gradients;
-  }
-
   //! refinement flags of the owned octants
   void
   refine_flags(Mesh const & mesh, Ghosted Ug, Ghosted Qg, typename T::amrflags_view_t flags)
@@ -429,7 +421,6 @@ private:
 
   py::object               m_backend;
   bool                     m_refine_needs_primitive = false;
-  bool                     m_needs_gradients = false;
   bool                     m_nonconservative = false;
   std::vector<std::string> m_cons_names, m_prim_names, m_field_names;
 

@@ -126,7 +126,9 @@ CASES = [
     Case("onephase_blast", _mono("blast"), 5, 0.1),
     Case("onephase_gresho", _mono("gresho"), 5, 0.01),
     Case("onephase_rarefaction", _mono("rarefaction"), 5, 0.05, {"amr.periodic_y": 1}),
-    Case("onephase_conduction", _mono("conduction"), 5, 0.005),
+    # diffusion: unlimited compact gradients at the faces, not those of canoP-legacy (reference by
+    # canoP, still with time_order = 1)
+    Case("onephase_conduction", _mono("conduction"), 5, 0.005, LEGACY_TIME_ORDER, reference="canop"),
     Case("onephase_poiseuille", _mono("poiseuille"), 4, 5.0, reference="canop"),
     Case("onephase_rayleigh_taylor", _mono("rayleigh_taylor"), 4, 1.0),
     # gravity in the stages of the Runge-Kutta scheme
@@ -142,7 +144,7 @@ CASES = [
     Case("twophase5eq_gresho_two_phase", _b5("gresho"), 5, 0.01, TWO_PHASE),
     Case("twophase5eq_rayleigh_taylor_two_phase", _b5("rayleigh_taylor"), 4, 1.0, TWO_PHASE),
     Case("twophase5eq_conduction_two_phase", _b5("conduction"), 5, 0.005,
-         dict(TWO_PHASE, **{"param.eos_l.kappa": 3.0})),
+         dict(TWO_PHASE, **LEGACY_TIME_ORDER, **{"param.eos_l.kappa": 3.0}), reference="canop"),
     # canoP-legacy reads eos_g.eta of this model from param.eosFluid.eta: only eos_l.eta is set
     Case("twophase5eq_poiseuille_two_phase", _b5("poiseuille"), 4, 5.0,
          dict(TWO_PHASE, **{"param.eos_l.mu": 3e-3, "param.eos_l.eta": 1e-3}), reference="canop"),
@@ -152,7 +154,7 @@ CASES = [
     Case("twophase7eq_rayleigh_taylor_two_phase", _b7("rayleigh_taylor"), 4, 1.0,
          dict(TWO_PHASE, **RELAXATIONS), reference="canop"),
     Case("twophase7eq_conduction_two_phase", _b7("conduction"), 5, 0.005,
-         dict(TWO_PHASE, **{"param.eos_l.kappa": 3.0})),
+         dict(TWO_PHASE, **LEGACY_TIME_ORDER, **{"param.eos_l.kappa": 3.0}), reference="canop"),
     Case("twophase7eq_poiseuille_two_phase", _b7("poiseuille"), 4, 5.0,
          dict(TWO_PHASE, **{"param.eos_l.mu": 3e-3, "param.eos_g.eta": 1e-3}), reference="canop"),
     # ---- two-phase shock tubes: every flux of the 5 equations model, every interface closure
@@ -210,7 +212,7 @@ CASES = [
                         "physics.diffusion_flux": "viscosity", "param.eosFluid.mu": 0.01}),
          reference="canop"),
     Case("onephase_conduction_first_order", _mono("conduction"), 5, 0.005,
-         {"simulation.space_order": 1, "simulation.time_order": 1}),
+         {"simulation.space_order": 1, "simulation.time_order": 1}, reference="canop"),
     # ---- 3D
     Case("onephase_blast_walls_3d", _mono("blast"), 4, 0.15, WALLS, dim=3),
     Case("onephase_poiseuille_3d", _mono("poiseuille"), 4, 5.0, dim=3, reference="canop"),

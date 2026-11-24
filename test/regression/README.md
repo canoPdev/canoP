@@ -52,12 +52,22 @@ and the physical tests of ``test/physics`` check the corrections):
 * outflow (``neuman``) faces: the ghost face state was the cell-centred state of the ghost cell,
   neither reconstructed nor predicted, while the inside face state was: the jump at the face
   created spurious waves and transverse velocities (a problem along x did not stay uniform along
-  y). The ghost face state is now the inside face state and the ghost gradients its mirror image
-  (zero normal gradients, no heat flux through the face);
+  y). The ghost face state is now the inside face state (and the ghost cell, a copy of the inside
+  cell, gives zero normal gradients: no heat flux through the face);
 * walls (``reflective``, ``noslip``) with diffusion fluxes: the gradients of the reversed normal
   velocity were mirrored as those of a scalar, so a wall was not a symmetry plane for the viscous
-  fluxes. The ghost gradients now follow the mirror symmetry of each variable: a half domain with
-  a wall gives exactly the half of the symmetric full domain;
+  fluxes. The gradients now come from the ghost cells, which follow the mirror symmetry of each
+  variable: a half domain with a wall gives exactly the half of the symmetric full domain;
+* diffusion fluxes: canoP-legacy used the limited MUSCL slopes of the two cells of a face (8 cells
+  in 2D, the gradient zero at an extremum with minmod); canoP uses unlimited compact gradients at
+  the face, the difference of the two cells along the normal and the mean of their centred
+  differences along the other directions (6 cells in 2D, 10 in 3D), and the mean of the two cells
+  as the state at the face;
+* imposed pressure faces (``poiseuille`` inlet and outlet): the ghost face state was the state of
+  the ghost cell, at its centre, so the imposed pressure drop was that of a length L + h (a flow
+  rate too large by about h). It is now the reconstructed face state of the ghost cell, whose
+  cells hold the imposed pressure at their centres: the imposed pressure at the face (second
+  order);
 * velocity relaxation of the 7 equations model: the internal energy of each phase changed by
   (V^2 - vk^2)/2 instead of (V - vk)^2/2, which removed sum_k mk (vk - V)^2 from the total energy;
   the kinetic energy lost now heats the phases and the total energy is conserved;

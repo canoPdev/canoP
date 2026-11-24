@@ -467,17 +467,20 @@ def add_slope(q: Prim, S: pk.View3D[pk.double], iOct: int, ics: int, s: int, dim
 
 
 @pk.function
-def divide_prim(g: Prim, h: float, dim: int) -> None:
-    g.mg = g.mg / h
-    g.Pg = g.Pg / h
-    g.Tg = g.Tg / h
-    g.ml = g.ml / h
-    g.Pl = g.Pl / h
-    g.Tl = g.Tl / h
-    g.ag = g.ag / h
+def combine_prim(a: Prim, wa: float, b: Prim, wb: float, dim: int) -> Prim:
+    """wa a + wb b, variable by variable (state and gradients at a face for the diffusion fluxes)"""
+    q: Prim = zero_prim()
+    q.mg = wa * a.mg + wb * b.mg
+    q.Pg = wa * a.Pg + wb * b.Pg
+    q.Tg = wa * a.Tg + wb * b.Tg
+    q.ml = wa * a.ml + wb * b.ml
+    q.Pl = wa * a.Pl + wb * b.Pl
+    q.Tl = wa * a.Tl + wb * b.Tl
+    q.ag = wa * a.ag + wb * b.ag
     for d in range(dim):
-        set_vel(g, 0, d, vel(g, 0, d) / h)
-        set_vel(g, 1, d, vel(g, 1, d) / h)
+        set_vel(q, 0, d, wa * vel(a, 0, d) + wb * vel(b, 0, d))
+        set_vel(q, 1, d, wa * vel(a, 1, d) + wb * vel(b, 1, d))
+    return q
 
 
 @pk.function
@@ -490,18 +493,10 @@ def face_state(Qg: pk.View3D[pk.double], S: pk.View3D[pk.double], iOct: int, c0:
     return q
 
 
-@pk.function
-def gradient(S: pk.View3D[pk.double], iOct: int, c0: int, c1: int, c2: int, h: float, bx: int, dim: int) -> Prim:
-    """gradient along the direction of S of the primitive variables of a cell (per unit length)"""
-    g: Prim = load_prim(S, iOct, cell_index(c0, c1, c2, bx + 2, 1, dim), dim)
-    divide_prim(g, h, dim)
-    return g
-
-
 # =============================================================================
-# walls: face states and gradients at the faces of the domain, kind of treatment (wall_kind of the
-# boundary condition): 1 reflect, 2 no-slip, 3 outflow, 4 imposed state, 5 imposed pressure (the
-# state of the ghost cell)
+# walls: face states at the faces of the domain, kind of treatment (wall_kind of the
+# boundary condition): 1 reflect, 2 no-slip, 3 outflow, 4 imposed state (the state of the ghost
+# cell), 5 imposed pressure (the reconstructed state of the ghost cell)
 # =============================================================================
 @pk.function
 def reverse_momenta(u: Cons, d: int, dim: int) -> None:
@@ -513,41 +508,12 @@ def reverse_momenta(u: Cons, d: int, dim: int) -> None:
 
 
 @pk.function
-def negate_prim(g: Prim) -> None:
-    g.mg = -g.mg
-    g.vgx = -g.vgx
-    g.vgy = -g.vgy
-    g.vgz = -g.vgz
-    g.Pg = -g.Pg
-    g.Tg = -g.Tg
-    g.ml = -g.ml
-    g.vlx = -g.vlx
-    g.vly = -g.vly
-    g.vlz = -g.vlz
-    g.Pl = -g.Pl
-    g.Tl = -g.Tl
-    g.ag = -g.ag
-
-
-@pk.function
 def reverse_velocities(q: Prim, d: int, noslip: int, dim: int) -> None:
     """reverse the normal velocities (d), or all of them (noslip), of the two phases"""
     for k in range(2):
         for i in range(dim):
             if noslip == 1 or i == d:
                 set_vel(q, k, i, -vel(q, k, i))
-
-
-@pk.function
-def noslip_gradient(g: Prim, qc: Prim, d: int, upper: int, h: float, dim: int) -> None:
-    """gradient of the tangential velocities of the two phases at a no-slip wall"""
-    for k in range(2):
-        for i in range(dim):
-            if i != d:
-                if upper == 1:
-                    set_vel(g, k, i, 2 * (-vel(qc, k, i)) / h)
-                else:
-                    set_vel(g, k, i, -2 * (-vel(qc, k, i)) / h)
 
 
 @pk.function
@@ -564,30 +530,25 @@ def wall_face_state(kind: int, d: int, qin: Prim, qghost: Prim, qface: Prim, dim
             if kind == 2:
                 noslip = 1
             reverse_velocities(q, d, noslip, dim)
-    elif kind == 4 or kind == 5:
+    elif kind == 4:
         q = qghost
+    # kind 5: the reconstructed face state of the ghost cell (the ghost cells hold the imposed
+    # pressure at their centres: at the face, the imposed pressure of the face)
     return q
 
 
 @pk.function
-def wall_gradient(kind: int, d: int, gd: int, upper: int, h: float, gin: Prim, qc: Prim, dim: int) -> Prim:
-    """ghost gradient along gd of a face of normal d"""
+def wall_gradient(kind: int, d: int, gin: Prim, dim: int) -> Prim:
+    """the difference along a direction tangential to a face of the domain of normal d in the ghost
+    cell: the mirror image of that of the inside cell gin (zero for an imposed state)"""
     g: Prim = gin
     if kind == 4:
         g = zero_prim()
-    if kind != 1 and kind != 2 and kind != 3:
-        return g
-    if gd == d:
-        negate_prim(g)
-    if kind == 3:
-        return g
-    # reversed velocity components: normal one (and tangential ones for no-slip)
-    noslip: int = 0
-    if kind == 2:
-        noslip = 1
-    reverse_velocities(g, d, noslip, dim)
-    if kind == 2 and gd == d:
-        noslip_gradient(g, qc, d, upper, h, dim)
+    elif kind == 1 or kind == 2:
+        noslip: int = 0
+        if kind == 2:
+            noslip = 1
+        reverse_velocities(g, d, noslip, dim)
     return g
 
 

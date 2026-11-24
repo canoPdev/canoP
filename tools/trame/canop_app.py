@@ -119,14 +119,30 @@ def notify(text, color="info"):
 # parameter file
 # --------------------------------------------------------------------------
 
-_code_cache = {"dir": None, "params": {}}
+_code_cache = {"dir": None, "params": {}, "cpp": {}, "physics": {}}
 
 
 def code_parameters():
+    """The parameters of the C++ sources and of the physics of the run of the editor: that of its
+    campaign (each campaign has its own physics/), else that of the sources. Scanned once each (the
+    button "Rescanner le code" scans again)."""
     src = current_settings().source
-    if _code_cache["dir"] != src:
-        _code_cache["params"] = core.scan_code_parameters(src) if os.path.isdir(src) else {}
-        _code_cache["dir"] = src
+    try:
+        physics_root = canop_campaign.physics_root()
+    except Exception:  # no campaign module (or an older one): the physics of the sources
+        physics_root = src
+    key = (src, physics_root)
+    if _code_cache["dir"] != key:
+        if not os.path.isdir(src):
+            _code_cache["params"] = {}
+        else:
+            if src not in _code_cache["cpp"]:
+                _code_cache["cpp"][src] = core.scan_cpp_parameters(src)
+            if physics_root not in _code_cache["physics"]:
+                _code_cache["physics"][physics_root] = core.scan_physics_parameters(physics_root)[0]
+            _code_cache["params"] = core.merge_physics_parameters(_code_cache["cpp"][src],
+                                                                  _code_cache["physics"][physics_root])
+        _code_cache["dir"] = key
     return _code_cache["params"]
 
 
@@ -166,8 +182,11 @@ def on_main_tab(main_tab, **_):
 def on_view_run(view_run, **_):
     state.view_run_path = viewed_run_dir()
     parts = view_run.rstrip("/").split(os.sep) if view_run else []
+    ic = parts[-1:] == ["condition_initiale"]  # the initial condition alone of a run (Run tab)
+    if ic:
+        parts = parts[:-1]
     state.view_run_name = ("%s / %s" % (parts[-3], parts[-1][:8]) if len(parts) > 3 and parts[-2] == "workspace"
-                           else (parts[-1] if parts else ""))
+                           else (parts[-1] if parts else "")) + (" / condition initiale" if ic else "")
     results.forget()
     state.has_data = False
     state.time_values = []
@@ -341,7 +360,7 @@ def kokkos_choices(source):
 
 @ctrl.add("rescan_code")
 def rescan_code():
-    _code_cache["dir"] = None
+    _code_cache.update(dir=None, cpp={}, physics={})
     refresh_sections()
     notify("%d paramètres trouvés dans le code" % len(code_parameters()), "success")
 

@@ -118,6 +118,7 @@ Simulation<dim, device_t>::Simulation(ParallelEnv const & par_env,
   {
     KALYPSSO_INFO("================================================");
     KALYPSSO_INFO("Solver is {}", this->solver_name());
+    KALYPSSO_INFO("Physics is {}", python::physics_directory());
     KALYPSSO_INFO("Initial condition is {}", settings.getString("physics", "initial_condition", "none"));
     KALYPSSO_INFO("Boundary condition is {}", settings.getString("physics", "boundary_condition", "neuman"));
     KALYPSSO_INFO("================================================");

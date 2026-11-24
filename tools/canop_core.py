@@ -7,6 +7,7 @@ Used by the ParaView plugin (tools/paraview) and the trame application
 (tools/trame). Pure Python, no dependency outside the standard library.
 """
 
+import copy
 import functools
 import glob
 import json
@@ -394,8 +395,15 @@ def _call_args(src, pos):
     return None
 
 
-def scan_code_parameters(source_dir):
-    """Find the ConfigMap getters with a literal key in the sources.
+def scan_code_parameters(source_dir, physics_root=None):
+    """The parameters of canoP: those of its C++ sources (scan_cpp_parameters) and those of the physics
+    of physics_root/physics (a campaign of the studio has its own; default: the sources)."""
+    physics, _ = scan_physics_parameters(physics_root or source_dir)
+    return merge_physics_parameters(scan_cpp_parameters(source_dir), physics)
+
+
+def scan_cpp_parameters(source_dir):
+    """Find the ConfigMap getters with a literal key in the C++ sources.
 
     Returns {(section, key): {"type", "default", "files"}} and "choices" ({"*": [values]}) for the
     options read with a table of names (from_name). A section that is not a string literal (e.g.
@@ -458,9 +466,14 @@ def scan_code_parameters(source_dir):
     for table, section, key in links:
         if tables.get(table) and (section, key) in params:
             params[(section, key)]["choices"] = {"*": tables[table]}
-    # the physics in Python: its defaults and types win over those of the examples of kalypsso-core
-    # (its problems read keys of the same names: blast.radius, ...)
-    physics, _ = scan_physics_parameters(source_dir)
+    return params
+
+
+def merge_physics_parameters(cpp, physics):
+    """The parameters of the C++ sources (not changed) with those of the physics in Python
+    (scan_physics_parameters): its defaults and types win over those of the examples of kalypsso-core
+    (its problems read keys of the same names: blast.radius, ...)."""
+    params = copy.deepcopy(cpp)
     for (section, key), p in physics.items():
         entry = params.setdefault((section, key), {"type": p["type"], "default": "", "files": set()})
         entry["files"] = {f for f in entry["files"] if not f.startswith("external" + os.sep)} | p["files"]
@@ -473,9 +486,10 @@ def scan_code_parameters(source_dir):
 
 
 def scan_physics_parameters(source_dir, timeout=180):
-    """Parameters read by the physics written in Python (<source>/physics): ({(section, key): {"type",
-    "default", "files", "choices"}}, errors). Its params(dim) functions are run by canop_physics.py in
-    a subprocess (computed keys, see there); choices: {model or "*": [values]} of the options."""
+    """Parameters read by the physics written in Python (<source_dir>/physics: the sources of canoP or
+    a campaign of the studio): ({(section, key): {"type", "default", "files", "choices"}}, errors). Its
+    params(dim) functions are run by canop_physics.py in a subprocess (computed keys, see there);
+    choices: {model or "*": [values]} of the options."""
     if not os.path.isfile(os.path.join(source_dir, "physics", "__init__.py")):
         return {}, []
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "canop_physics.py")

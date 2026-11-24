@@ -16,6 +16,12 @@ With the Python of canoP studio (<canoP>/.local/canop-studio/venv/bin/python):
     python project.py submit -o run     submit the runs not done yet to Slurm
     python project.py run -o metrics    compute the metrics of the finished runs
     python project.py exec run <job id> run one run here, in the foreground
+The campaign is a git repository with its own physics (physics/): canoP runs the
+physics copied in the run directory (canoP_physics/, CANOP_PHYSICS_DIR of the
+launch settings) from the commit of the physics of the submission (key
+"physics" of the launch settings); the studio copies it when it submits, the
+operation "run" when it is missing (a submission without the studio).
+
 Operations:
     run      canoP in the run directory (done when <prefix>_main.xmf is complete)
     metrics  scalars of a finished run in job.doc["metrics"]: final time, number
@@ -151,8 +157,14 @@ def run(job):
         opts += " --gpus-per-task=%d --gpu-bind=closest" % _gpus(job)
     cmd = "srun -n %d%s %s" % (_np(job), opts, cmd.strip())
     env = "export OMP_NUM_THREADS=%d OMP_PROC_BIND=spread OMP_PLACES=threads && " % threads if threads > 0 else ""
-    return "cd %s && echo ${SLURM_JOB_ID:-} > canoP_job.id && %s%s > canoP.log 2>&1" % (
-        shlex.quote(job.path), env, cmd)
+    # the physics of the commit of the submission, when the studio has not copied it in the run
+    physics = ""
+    if launch.get("physics"):
+        physics = ("{ test -f canoP_physics/__init__.py || { mkdir -p canoP_physics && git -C %s archive %s physics "
+                   "| tar -x -C canoP_physics --strip-components=1; }; } && " % (
+                       shlex.quote(job.project.path), shlex.quote(launch["physics"])))
+    return "cd %s && echo ${SLURM_JOB_ID:-} > canoP_job.id && %s%s%s > canoP.log 2>&1" % (
+        shlex.quote(job.path), physics, env, cmd)
 
 
 @Campaign.pre(finished)

@@ -67,7 +67,11 @@ with pykokkos: one directory per model in physics/ (%s), chosen in the ini by si
 There is one executable per dimension, canoP_2d and canoP_3d (setting dim). The options of the
 ini (physics.initial_condition, physics.boundary_condition, physics.hyperbolic_flux, ...)
 name files of physics/<model>/<category>/; get_parameters gives their valid values (choices) and
-the parameters the physics reads (with their defaults). The first run of a model after a change of
+the parameters the physics reads (with their defaults). Each campaign (hors-campagne included) has
+its own copy of the physics, _campaigns/<campaign>/physics/, in the git repository of the campaign:
+the runs use it, not physics/ of the sources; each launch commits it, copies its commit in the run
+(canoP_physics/) and writes the commits of canoP and of the physics at the top of the ini (lines
+'# [canoP studio]'). The first run of a model after a change of
 its physics files compiles its kernels with pykokkos (about 10 s per kernel, a line 'pykokkos: ...
 compiled' each in the log, about 1 min more the first time for a compiler and Kokkos; kept in
 <build>/pykokkos_cache): do not take it for a hang. canoP runs on the host (kokkos_backend

@@ -89,11 +89,35 @@ pykokkos-base and pykokkos itself (see the Compilation section of the main
   a `pykokkos: ... compiled` line in the log; about 1 min more the first
   time for a compiler and Kokkos), kept in `<build>/pykokkos_cache`; again
   after a change of a file of its physics.
+- **Physics of a campaign**: each campaign (`hors-campagne` included) is a
+  git repository with its own physics, `_campaigns/<campaign>/physics/`,
+  copied from `physics/` of the sources when the campaign is made: the
+  physics of its runs is edited there. At each launch the studio commits it
+  if it changed, copies that commit in the run directory (`canoP_physics/`,
+  given to canoP by `CANOP_PHYSICS_DIR`: a later edit does not change a run
+  already launched), writes the commits of canoP and of the physics at the
+  top of the ini of the run (`# [canoP studio]` lines, also in the document
+  of the run) and commits the inis, views, `analysis.py` and signac files.
+  An executable built before this refuses to launch: rebuild it. The
+  `README.md` of each campaign tells how to reproduce it from a clone of
+  its repository (button "Préparer à nouveau" of the Campagne tab).
+- **Initial condition alone**: the button "Condition initiale" of the Run
+  tab runs the ini of the editor without any time step
+  (`simulation.nstepmax = 0`: canoP writes one output, the initial
+  condition refined level by level up to `amr.max_refine`) and shows it in
+  the Visualisation. The run is not launched and nothing is committed: the
+  outputs go to `<run>/condition_initiale/` (or
+  `_campaigns/<campaign>/condition_initiale/` when the editor has no run),
+  ignored by the repository of the campaign, with the current physics of
+  the campaign (`CANOP_PHYSICS_DIR`), the launcher and execution settings of
+  the run. Its view files are links to those of the run. "Revenir au run"
+  shows the outputs of the run again.
 - **Parameters**: the keys of the physics are often computed
   (`get_real(name, a + "_c", 0.5) for a in AXES`), so the studio runs the
   `params(dim)` functions of each model and option in a subprocess
   (`tools/canop_physics.py`), with stand-ins for pykokkos and for the module
-  that canoP embeds: nothing is compiled.
+  that canoP embeds: nothing is compiled. The physics scanned is that of the
+  campaign of the run in the editor.
 - **Outputs**: `<io.output_prefix>_main.xmf` and `_iter*.xmf` (prefix
   `output` by default); the runs of the older canoP named by
   `output.outputPrefix` are still found.

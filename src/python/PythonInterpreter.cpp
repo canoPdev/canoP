@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <csignal>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -94,6 +95,16 @@ PYBIND11_EMBEDDED_MODULE(canop_cpp, m)
 namespace canop::python
 {
 
+std::string
+physics_directory()
+{
+  // relative: to the directory of the run (canoP studio gives canoP_physics, the copy of the run)
+  char const * const dir = std::getenv("CANOP_PHYSICS_DIR");
+  if (dir == nullptr || *dir == '\0')
+    return CANOP_PHYSICS_DIR;
+  return std::filesystem::absolute(dir).lexically_normal().string();
+}
+
 //! start the interpreter (once per process)
 static void
 start()
@@ -144,9 +155,9 @@ start()
   if (std::string(CANOP_OPENMP_ROOT).size() > 0)
     environ.attr("setdefault")("OpenMP_ROOT", CANOP_OPENMP_ROOT);
 
-  // the package physics (the models: physics/ of the sources of canoP), loaded from its directory
-  // (without the sources of canoP in sys.path)
-  const std::string directory = CANOP_PHYSICS_DIR;
+  // the package physics (the models), loaded from its directory (without the sources of canoP in
+  // sys.path): physics_directory()
+  const std::string directory = physics_directory();
   auto              util = py::module_::import("importlib.util");
   py::list          locations;
   locations.append(directory);

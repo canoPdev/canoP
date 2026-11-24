@@ -241,6 +241,12 @@ message quotes a name, compile on the CPU first to find the others), e.g.
 A file of options is in the kernels of its category whatever the option of the run: an error in
 ``blast.py`` stops the runs of the model with another initial condition too.
 
+canoP reads the physics of ``physics/`` of its sources, or that of the directory given by the
+environment variable ``CANOP_PHYSICS_DIR`` (relative: to the directory where canoP starts; the log
+prints it, ``Physics is ...``). canoP studio gives each campaign its own copy of the physics, in the
+git repository of the campaign, and each run the copy of the commit of its launch
+(``tools/trame/README.md``).
+
 Running
 =======
 

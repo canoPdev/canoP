@@ -3,7 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 """Parameters and options of the physics written in Python (<canoP>/physics), for canoP studio.
 
-    python canop_physics.py <canoP sources>
+    python canop_physics.py <directory>
+
+where <directory>/physics is the physics: that of the sources of canoP, or that of a campaign of
+the studio (_campaigns/<campaign>/physics, its own copy);
 
 prints a JSON object {"models": [...], "parameters": [...], "errors": [...]}; each parameter is
 {"section", "key", "type", "default", "files", "models", "choices"} (choices: {model: [values]}
@@ -201,5 +204,5 @@ def main(source):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: canop_physics.py <canoP sources>")
+        sys.exit("usage: canop_physics.py <directory of physics/: canoP sources or a campaign>")
     main(sys.argv[1])

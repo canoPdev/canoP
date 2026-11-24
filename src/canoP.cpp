@@ -133,7 +133,8 @@ list_options(std::ostream & os)
      << "  simulation.space_order: 1, 2 (MUSCL)\n"
      << "  simulation.time_order: 1 (Euler), 2 (Runge-Kutta 2, SSP)\n"
      << "  simulation.scalar_limiter: " << names(LIMITERS) << "\n";
-  os << "  simulation.model: " << join(python::models()) << " (directories of physics)\n";
+  os << "  simulation.model: " << join(python::models()) << " (directories of " << python::physics_directory()
+     << ", CANOP_PHYSICS_DIR of the environment when set)\n";
   for (auto const & model : python::models())
     list_options(os, model, CANOP_DIM);
 }

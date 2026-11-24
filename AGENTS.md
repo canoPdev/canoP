@@ -27,6 +27,8 @@ Never, when using the studio:
 - edit, create or delete files in `.local/canop-studio/` (settings, tokens, logs, studio state);
 - edit, create or delete signac data in `_campaigns/`: `signac.rc`, `signac_statepoint.json`,
   `signac_job_document.json`, `signac_project_document.json`, or run directories (`workspace/<id>/`);
+- commit, reset, check out or rewrite the git repository of a campaign (`_campaigns/<campaign>/.git`):
+  the studio commits there at each launch, and records the commits in the runs;
 - submit or cancel jobs yourself: `sbatch`, `srun`, `scancel`, `python project.py submit` or
   `python project.py run`. Submitting outside the studio bypasses its campaign limits;
 - stop, kill or restart the studio process (`kill`, `pkill`, `canop-studio` with other options);
@@ -48,7 +50,9 @@ You may edit them when the user asks for a change of the view or of the analysis
 
 - `_campaigns/<campaign>/workspace/<id>/canoP_view.py` and `canoP_fields.py`: the view and derived
   fields of that run;
-- `_campaigns/<campaign>/analysis.py`: the Analyse tab of that campaign.
+- `_campaigns/<campaign>/analysis.py`: the Analyse tab of that campaign;
+- `_campaigns/<campaign>/physics/`: the physics of that campaign (see below), when the user asks for
+  a change of the physics of its runs.
 
 Change only the run or campaign you were asked about, and keep the functions the studio calls.
 
@@ -57,6 +61,15 @@ Change only the run or campaign you were asked about, and keep the functions the
 The physics is written in Python with pykokkos, one directory per model in `physics/` (see
 `Readme.md`, "Physics of a model"). The ini chooses the model (`simulation.model`) and its options:
 `physics.initial_condition = blast` is the file `physics/<model>/initial_conditions/blast.py`.
+
+Each campaign of the studio (`hors-campagne` included) has its own copy of the physics,
+`_campaigns/<campaign>/physics/`, made from `physics/` of the sources when the campaign is made, in
+the git repository of the campaign. The runs of the studio use that copy, not `physics/` of the
+sources: to change the physics of a run, edit the `physics/` of its campaign. At each launch the
+studio commits it if it changed, copies that commit in the run directory (`canoP_physics/`, read by
+canoP through `CANOP_PHYSICS_DIR`) and writes the commits of canoP and of the physics at the top of
+the ini (`# [canoP studio]` lines). `physics/` of the sources is used by the tests, by runs outside
+the studio, and as the starting point of new campaigns.
 `get_parameters` gives the valid values of the options and the parameters of the physics. A change of
 a file of the physics recompiles the kernels of that model at its next run (about 10 s per kernel,
 `physics/jit.py`; about 1 min more the first time for a compiler and Kokkos).

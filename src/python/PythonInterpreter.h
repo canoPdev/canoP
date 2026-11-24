@@ -30,6 +30,12 @@ namespace canop::python
 void
 initialize(Settings const & settings);
 
+//! the directory of the package physics: CANOP_PHYSICS_DIR of the environment when set (the copy of
+//! the physics of a campaign of canoP studio, at the commit of its launch), else physics/ of the
+//! sources of canoP
+std::string
+physics_directory();
+
 //! the models: the directories of physics
 std::vector<std::string>
 models();

@@ -12,17 +12,32 @@ rebuilt through the open connection, view redrawn, no restart).
 `app` is the canop_app module (state, ctrl, results, widgets...), set by the
 studio when it loads this file.
 
+Overlay of this template: arrows of the velocity in the plane shown (2D domain,
+or slice of a 3D run), sampled on a regular grid ("Vitesse" in the toolbar;
+show_arrows and arrow_density of the MCP tools).
+
 To add an overlay: a state default in DEFAULTS, its keys in SAVED_KEYS (kept
 in canoP_view.json) and REDRAW_KEYS (recompute the overlays when they change),
 its computation in update_overlays, its representation in view_tab, and its
 matplotlib drawing in draw_overlays_mpl (images of the MCP tools).
 """
 
+import numpy as np
+
 app = None
 
-DEFAULTS = {}
-SAVED_KEYS = ()
-REDRAW_KEYS = ()
+DEFAULTS = {"show_arrows": False, "arrow_density": 25, "arrows": None}
+SAVED_KEYS = ("show_arrows", "arrow_density")
+REDRAW_KEYS = ("show_arrows", "arrow_density")
+
+# the velocity: the first (x, y, z) arrays found in the outputs or canoP_fields.py (twophase7eq: that
+# of the gas, Vg), else momentum / density
+VELOCITY_NAMES = [("V_x", "V_y", "V_z"), ("v_x", "v_y", "v_z"), ("u_x", "u_y", "u_z"), ("vx", "vy", "vz"),
+                  ("velocity_x", "velocity_y", "velocity_z"), ("Vg_x", "Vg_y", "Vg_z"), ("Vl_x", "Vl_y", "Vl_z")]
+MOMENTUM_NAMES = [(("mV_x", "mV_y", "mV_z"), "m"), (("rho_vx", "rho_vy", "rho_vz"), "rho"),
+                  (("rhoV_x", "rhoV_y", "rhoV_z"), "rho")]
+
+_arrows = {"points": np.zeros((0, 3)), "vectors": np.zeros((0, 3)), "step": 1.0}  # for draw_overlays_mpl
 
 
 # --------------------------------------------------------------------------
@@ -30,14 +45,144 @@ REDRAW_KEYS = ()
 # --------------------------------------------------------------------------
 
 
+def _velocity_names(cd):
+    """(names of the components, name of the density or None) present in the cell data, or None."""
+    for names in VELOCITY_NAMES:
+        if cd.GetArray(names[0]) is not None and cd.GetArray(names[1]) is not None:
+            return names, None
+    for names, density in MOMENTUM_NAMES:
+        if cd.GetArray(names[0]) is not None and cd.GetArray(names[1]) is not None and cd.GetArray(density):
+            return names, density
+    return None
+
+
+def _plane(data):
+    """(axes of the plane, coordinate along the normal or None in 2D), or None (3D surface: no arrows)."""
+    state = app.state
+    bounds = data.GetBounds()
+    if bounds[5] - bounds[4] <= 0:
+        return (0, 1), None
+    if state.view_mode != "slice":
+        return None
+    axis = "xyz".index(state.slice_axis or "z")
+    lo, hi = bounds[2 * axis], bounds[2 * axis + 1]
+    return tuple(a for a in range(3) if a != axis), (axis, lo + float(state.slice_pos) * (hi - lo))
+
+
+def _sample(data, names, density, n_long):
+    """Points of a regular grid of the plane shown (n_long along its longest side) and the velocity there
+    (values of the cells that contain them): (points (n, 3), vectors (n, 3), axes of the plane, spacing)."""
+    from vtkmodules.vtkCommonCore import vtkPoints
+    from vtkmodules.vtkCommonDataModel import vtkPolyData
+    from vtkmodules.vtkFiltersCore import vtkProbeFilter
+    from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
+
+    plane = _plane(data)
+    if plane is None:
+        return None
+    dims, normal = plane
+    bounds = np.array(data.GetBounds()).reshape(3, 2)
+    span = bounds[:, 1] - bounds[:, 0]
+    step = max(span[dims[0]], span[dims[1]]) / max(int(n_long), 2)
+    axes = [bounds[d, 0] + step * (np.arange(max(int(round(span[d] / step)), 1)) + 0.5) for d in dims]
+    grid = np.meshgrid(*axes, indexing="ij")
+    pts = np.zeros((grid[0].size, 3))
+    pts[:, dims[0]], pts[:, dims[1]] = grid[0].ravel(), grid[1].ravel()
+    if normal is not None:
+        pts[:, normal[0]] = normal[1]
+    else:
+        pts[:, 2] = bounds[2, 0]
+    points = vtkPoints()
+    points.SetData(numpy_to_vtk(pts, deep=1))
+    probe_input = vtkPolyData()
+    probe_input.SetPoints(points)
+    probe = vtkProbeFilter()
+    probe.SetInputData(probe_input)
+    probe.SetSourceData(data)
+    probe.Update()
+    out = probe.GetOutput().GetPointData()
+    valid = vtk_to_numpy(out.GetArray(probe.GetValidPointMaskArrayName())).astype(bool)
+    vec = np.zeros_like(pts)
+    for d, name in enumerate(names):
+        arr = out.GetArray(name)
+        if arr is not None:
+            vec[:, d] = vtk_to_numpy(arr)
+    if density:
+        rho = vtk_to_numpy(out.GetArray(density))
+        ok = rho != 0
+        vec[ok] /= rho[ok, None]
+        valid &= ok
+    plane_vec = np.zeros_like(vec)
+    plane_vec[:, list(dims)] = vec[:, list(dims)]
+    return pts[valid], plane_vec[valid], dims, step
+
+
+def _arrow_lines(pts, vec, step, dims):
+    """vtkPolyData of the arrows (shaft and two strokes of the head), the largest 0.9 step long, centred on
+    their point."""
+    from vtkmodules.vtkCommonCore import vtkPoints
+    from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+    from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
+
+    norm = np.linalg.norm(vec, axis=1)
+    vmax = float(norm.max()) if norm.size else 0.0
+    keep = norm > 1e-12 * max(vmax, 1e-300)
+    pts, vec, norm = pts[keep], vec[keep], norm[keep]
+    if vmax <= 0 or pts.shape[0] == 0:
+        return None
+    v = vec * (0.9 * step / vmax)
+    tail, tip = pts - 0.5 * v, pts + 0.5 * v
+    # head: two strokes at +-25 degrees, 30 % of the arrow, in the plane of the arrow
+    unit = v / np.linalg.norm(v, axis=1)[:, None]
+    normal = np.zeros(3)
+    normal[3 - dims[0] - dims[1]] = 1.0  # the axis normal to the plane
+    side = np.cross(unit, normal)
+    head = 0.3 * np.linalg.norm(v, axis=1)[:, None]
+    c, s = np.cos(np.radians(25)), np.sin(np.radians(25))
+    left = tip - head * (c * unit + s * side)
+    right = tip - head * (c * unit - s * side)
+    n = len(pts)
+    coords = np.concatenate([tail, tip, left, right])
+    i = np.arange(n)
+    lines = np.stack([np.full(n, 2), i, i + n, np.full(n, 2), i + n, i + 2 * n, np.full(n, 2), i + n, i + 3 * n],
+                     axis=1).ravel()
+    points = vtkPoints()
+    points.SetData(numpy_to_vtk(coords, deep=1))
+    cells = vtkCellArray()
+    cells.SetCells(3 * n, numpy_to_vtkIdTypeArray(lines.astype(np.int64), deep=1))
+    poly = vtkPolyData()
+    poly.SetPoints(points)
+    poly.SetLines(cells)
+    return poly
+
+
 def update_overlays(data):
-    """Recompute the overlays of the current dataset (called by update_view).
-    None in this template."""
+    """Recompute the arrows of the velocity of the current dataset (called by update_view)."""
+    state = app.state
+    _arrows.update(points=np.zeros((0, 3)), vectors=np.zeros((0, 3)))
+    if not state.show_arrows:
+        state.arrows = None
+        return
+    names = _velocity_names(data.GetCellData())
+    sample = _sample(data, *names, state.arrow_density or 25) if names else None
+    if sample is None:
+        state.arrows = None
+        return
+    pts, vec, dims, step = sample
+    poly = _arrow_lines(pts, vec, step, dims)
+    _arrows.update(points=pts, vectors=vec, step=step)
+    state.arrows = app.serialize_mesh(poly) if poly is not None else None
 
 
 def draw_overlays_mpl(ax, dims):
-    """Draw the overlays on the matplotlib image of the MCP tools. None in
-    this template."""
+    """Draw the arrows on the matplotlib image of the MCP tools."""
+    if not app.state.show_arrows or _arrows["points"].shape[0] == 0:
+        return
+    pts, vec, step = _arrows["points"], _arrows["vectors"], _arrows["step"]
+    vmax = float(np.linalg.norm(vec, axis=1).max()) or 1.0
+    ax.quiver(pts[:, dims[0]], pts[:, dims[1]], vec[:, dims[0]], vec[:, dims[1]], color="white",
+              angles="xy", scale_units="xy", scale=vmax / (0.9 * step), pivot="middle", width=0.002,
+              headwidth=4, headlength=4)
 
 
 # --------------------------------------------------------------------------
@@ -55,6 +200,12 @@ def view_tab():
                        label="Palette", style="max-width: 210px", classes="mr-2")
             v3.VCheckbox(v_model=("show_edges",), label="Maillage", density="compact", hide_details=True)
             v3.VCheckbox(v_model=("auto_range",),label="Échelle auto", density="compact", hide_details=True)
+            v3.VCheckbox(v_model=("show_arrows",), label="Vitesse", density="compact", hide_details=True,
+                         title="Flèches de la vitesse dans le plan (domaine 2D ou coupe 3D)")
+            v3.VTextField(v_if="show_arrows", model_value=("arrow_density",),
+                          update_modelValue="arrow_density = Math.max(2, Math.min(200, parseInt($event) || 25))",
+                          type="number", label="Flèches", density="compact", hide_details=True,
+                          style="max-width: 90px", classes="mr-2", title="Nombre de flèches sur le grand côté")
             v3.VSelect(v_if="dim === 3", v_model=("view_mode",),
                        items=("[{title: 'Coupe', value: 'slice'}, {title: 'Surface', value: 'surface'}]",),
                        density="compact", hide_details=True, style="max-width: 130px", classes="mr-2")
@@ -83,6 +234,12 @@ def view_tab():
                     mapper=("{ scalarVisibility: false, resolveCoincidentTopology: true }",),
                 ):
                     vtkw.VtkMesh("edges", state=("edges",))
+                with vtkw.VtkGeometryRepresentation(
+                    v_if="show_arrows && arrows",
+                    property=("{ color: [1, 1, 1], lineWidth: 1.5 }",),
+                    mapper=("{ scalarVisibility: false, resolveCoincidentTopology: true }",),
+                ):
+                    vtkw.VtkMesh("arrows", state=("arrows",))
             with v3.VCard(v_if="has_data", classes="legend pa-2", variant="elevated"):
                 html.Div("{{ field }}", classes="text-caption font-weight-bold")
                 html.Div(style=("`background: linear-gradient(to right, ${preset_css[preset]}); "

@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""pressure_relaxation: instantaneous relaxation towards a common pressure
+"""pressure_relaxation: instantaneous relaxation of the two phases to a common pressure.
 
-relaxation: projection of w on the equilibrium, qn the primitive state of w."""
+The masses and momenta are kept; the volume fraction and the energies of the phases are set at the
+common pressure, root of a quadratic equation for the stiffened gases of the phases.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
@@ -11,7 +13,11 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 @pk.function
 def pressure_relaxation(w: Cons, qn: Prim, eg: Eos, el: Eos, dim: int) -> None:
-    """instantaneous relaxation towards a common pressure"""
+    """Relax w instantaneously to a common pressure of the two phases.
+
+    The masses and momenta are kept; the volume fraction and the energies of the phases are set at
+    the common pressure, root of a quadratic equation for the stiffened gases of the phases.
+    """
     ag: float = qn.ag
     al: float = 1.0 - qn.ag
     B: float = (ag - qn.mg * eg.b) / eg.gamma + (al - qn.ml * el.b) / el.gamma

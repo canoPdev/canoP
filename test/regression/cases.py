@@ -3,35 +3,37 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 """Regression cases of canoP.
 
-A case is a settings file of settings/ (base), modified by overrides ("section.key": value, the
-key may contain dots, as param.eos_g.gamma), run on a uniform mesh of the given cell level (or
-an AMR range of levels) up to tmax. The same overrides are applied to the canoP-legacy Lua
-settings file of the same name to produce the reference (reference = "legacy"). The reference is
-produced by canoP (reference = "canop") for the AMR cases (blocks for canoP, cells for
-canoP-legacy) and for the cases where canoP corrects canoP-legacy: outflow (neuman) faces,
-gradients of the velocities at the walls (viscosity), velocity relaxation of the 7 equations
-model, asymmetric limiters (see README.md).
+A case is a settings file of settings/ (base) modified by overrides ("section.key": value; the key
+may contain dots, as in param.eos_g.gamma), run on a uniform mesh of the given cell level (or on
+an AMR range of levels) up to tmax, and compared with its reference output references/<name>.h5.
 
-The second order in time differs: Runge-Kutta 2 for canoP, MUSCL-Hancock for canoP-legacy. The
-cases compared with canoP-legacy therefore run with time_order = 1 (forward Euler, with the MUSCL
-reconstruction of space_order = 2: the slopes, the fluxes, the boundary conditions and the source
-terms are those of canoP-legacy); the cases with time_order = 2 have a reference produced by
-canoP.
+The cases with reference = "legacy" are compared with reference outputs of canoP 2.x, the
+previous C++ implementation of the physics, run on its input file of the same name with the same
+overrides. Its second order time integration differs (MUSCL-Hancock), so these cases run with
+time_order = 1 (forward Euler, with the MUSCL reconstruction when space_order = 2). The reference
+outputs of the cases with reference = "canop" are produced by canoP: AMR cases, time_order = 2,
+and the options whose results differ from canoP 2.x (see README.md).
 
-The cases cover the options of the legacy settings files and the options that no legacy settings
-file uses: every hyperbolic flux of every model, every limiter, space/time orders, every boundary
-condition, source terms, diffusion fluxes, the interface closures of the 7 equations model,
-two-phase states (different equations of state, volume fraction jumps) and 3D.
+The cases cover every hyperbolic flux of every model, every limiter, the space and time orders,
+every boundary condition, the source terms, the diffusion fluxes, the interface closures of the
+7-equation model, two-phase states (different equations of state, volume fraction jumps), 3D and
+AMR.
 """
 
 
-#: time integration of the cases compared with canoP-legacy (see above)
+#: time integration of the cases with reference = "legacy" (see above)
 LEGACY_TIME_ORDER = {"simulation.time_order": 1}
 
 
 class Case:
-    """reference: "legacy" or "canop" (who produces the reference output), None for the physical
-    tests (test/physics), which have no reference output"""
+    """A regression case.
+
+    name: name of the case and of its reference output; base: settings file of settings/ (without
+    .ini); level: cell level of a uniform mesh, or (min_refine, max_refine) for AMR; tmax: final
+    time; overrides: {"section.key": value}; dim: 2 or 3; reference: "legacy" or "canop", the
+    origin of the reference output (see the module docstring), None for the tests of test/physics,
+    which have no reference output; tol: relative tolerance of the comparison.
+    """
 
     def __init__(self, name, base, level, tmax, overrides=None, dim=2, reference="legacy", tol=1e-8):
         self.name = name
@@ -41,7 +43,7 @@ class Case:
         self.tmax = tmax
         overrides = dict(overrides or {})
         if reference == "legacy":
-            assert overrides.get("simulation.time_order", 1) == 1, name + ": time_order of canoP-legacy"
+            assert overrides.get("simulation.time_order", 1) == 1, name + ": time_order of canoP 2.x"
             overrides = dict(LEGACY_TIME_ORDER, **overrides)
         self.overrides = overrides
         self.dim = dim
@@ -49,7 +51,7 @@ class Case:
         self.tol = tol
 
 
-#: conservative variables of each model, as written by canoP-legacy (vectors not expanded)
+#: conservative variables of each model, compared with the reference output (vectors not expanded)
 CONSERVATIVE = {
     "onephase": ["m", "mE", "mV"],
     "twophase5eq": ["mg", "ml", "mV", "mE", "ag"],
@@ -57,7 +59,7 @@ CONSERVATIVE = {
 }
 VECTORS = {"mV", "mgVg", "mlVl"}
 
-#: two different phases (the legacy mixture test cases use two identical phases)
+#: two different phases (the two-phase settings files use two identical phases)
 TWO_PHASE = {
     "param.eos_g.gamma": 1.4,
     "param.eos_l.gamma": 3.0,
@@ -72,7 +74,7 @@ WALLS = {"amr.periodic_x": 0, "amr.periodic_y": 0, "amr.periodic_z": 0}
 RELAXATIONS = {"physics.relaxation": "pressure_velocity_relaxation"}
 
 #: two-phase shock tube with a volume fraction jump and a shear (transverse velocity jump), periodic
-#: along y (canoP corrects the outflow faces of canoP-legacy, see physics/physics.py)
+#: along y (test/physics/physics.py checks the outflow faces)
 SHOCK_TUBE_5EQ = dict(
     TWO_PHASE,
     **{
@@ -109,6 +111,7 @@ SHOCK_TUBE_7EQ = dict(
 )
 
 
+# settings files of settings/ of each model
 def _mono(name):
     return "settings_onephase_" + name
 
@@ -122,12 +125,11 @@ def _b7(name):
 
 
 CASES = [
-    # ---- legacy settings files (time_order = 1 for the cases compared with canoP-legacy)
+    # ---- the settings files of settings/
     Case("onephase_blast", _mono("blast"), 5, 0.1),
     Case("onephase_gresho", _mono("gresho"), 5, 0.01),
     Case("onephase_rarefaction", _mono("rarefaction"), 5, 0.05, {"amr.periodic_y": 1}),
-    # diffusion: unlimited compact gradients at the faces, not those of canoP-legacy (reference by
-    # canoP, still with time_order = 1)
+    # diffusion: unlimited compact gradients at the faces (reference by canoP, time_order = 1)
     Case("onephase_conduction", _mono("conduction"), 5, 0.005, LEGACY_TIME_ORDER, reference="canop"),
     Case("onephase_poiseuille", _mono("poiseuille"), 4, 5.0, reference="canop"),
     Case("onephase_rayleigh_taylor", _mono("rayleigh_taylor"), 4, 1.0),
@@ -135,20 +137,20 @@ CASES = [
     Case("onephase_rayleigh_taylor_rk2", _mono("rayleigh_taylor"), 4, 1.0, {"simulation.time_order": 2},
          reference="canop"),
     Case("twophase5eq_underwater_explosion", _b5("underwater_explosion"), 5, 1e-4, reference="canop"),
-    # the time step includes the inlet state (canoP-legacy: a first time step 75 times too large)
+    # the time step includes the inlet state (boundary condition)
     Case("twophase5eq_jet", _b5("jet"), 5, 1e-3, reference="canop"),
     Case("twophase7eq_underwater_explosion", _b7("underwater_explosion"), 5, 5e-5, reference="canop"),
     Case("twophase7eq_jet", _b7("jet"), 5, 1e-3, reference="canop"),
-    # ---- legacy mixture settings files with two different phases
+    # ---- two-phase settings files with two different phases
     Case("twophase5eq_blast_two_phase", _b5("blast"), 5, 0.12, dict(TWO_PHASE, **WALLS)),
     Case("twophase5eq_gresho_two_phase", _b5("gresho"), 5, 0.01, TWO_PHASE),
     Case("twophase5eq_rayleigh_taylor_two_phase", _b5("rayleigh_taylor"), 4, 1.0, TWO_PHASE),
     Case("twophase5eq_conduction_two_phase", _b5("conduction"), 5, 0.005,
          dict(TWO_PHASE, **LEGACY_TIME_ORDER, **{"param.eos_l.kappa": 3.0}), reference="canop"),
-    # canoP-legacy reads eos_g.eta of this model from param.eosFluid.eta: only eos_l.eta is set
+    # bulk viscosity of the liquid only
     Case("twophase5eq_poiseuille_two_phase", _b5("poiseuille"), 4, 5.0,
          dict(TWO_PHASE, **{"param.eos_l.mu": 3e-3, "param.eos_l.eta": 1e-3}), reference="canop"),
-    # pressure relaxation only: canoP corrects the energy of the velocity relaxation
+    # pressure relaxation only: the velocity relaxation is tested with a reference by canoP
     Case("twophase7eq_blast_two_phase", _b7("blast"), 5, 0.12,
          dict(TWO_PHASE, **WALLS, **{"physics.relaxation": "pressure_relaxation"})),
     Case("twophase7eq_rayleigh_taylor_two_phase", _b7("rayleigh_taylor"), 4, 1.0,
@@ -157,8 +159,8 @@ CASES = [
          dict(TWO_PHASE, **LEGACY_TIME_ORDER, **{"param.eos_l.kappa": 3.0}), reference="canop"),
     Case("twophase7eq_poiseuille_two_phase", _b7("poiseuille"), 4, 5.0,
          dict(TWO_PHASE, **{"param.eos_l.mu": 3e-3, "param.eos_g.eta": 1e-3}), reference="canop"),
-    # ---- two-phase shock tubes: every flux of the 5 equations model, every interface closure
-    #      of the 7 equations model
+    # ---- two-phase shock tubes: every flux of the 5-equation model, every interface closure
+    #      of the 7-equation model
     Case("twophase5eq_shock_tube_hllc", _b5("rarefaction"), 5, 0.1,
          dict(SHOCK_TUBE_5EQ, **{"physics.hyperbolic_flux": "hllc"})),
     Case("twophase5eq_shock_tube_allregime", _b5("rarefaction"), 5, 0.1, SHOCK_TUBE_5EQ),
@@ -169,8 +171,7 @@ CASES = [
          dict(SHOCK_TUBE_7EQ, **{"param.interface_mode": k}))
     for k in range(1, 6)
 ] + [
-    # ---- volume fraction transport (Abgrall), without the GRU scheme; the canoP-legacy executable
-    #      does not have this initial condition (uncommitted GRU work of canoP-legacy)
+    # ---- volume fraction transport (Abgrall), without the GRU scheme
     Case("twophase5eq_square_transport", _b5("gru_square"), 5, 0.1, reference="canop"),
     # ---- onephase options on the blast with reflective walls
     Case("onephase_blast_walls", _mono("blast"), 5, 0.15, WALLS),
@@ -181,18 +182,16 @@ CASES = [
     Case("onephase_blast_rk2", _mono("blast"), 5, 0.15, dict(WALLS, **{"simulation.time_order": 2}),
          reference="canop"),
 ] + [
-    # canoP-legacy limits the slope of a cell with the differences of its faces in the order p4est
-    # visits them: the asymmetric limiters (smart, osher) differ from canoP, which always uses
-    # (left, right), so their reference is produced by canoP. maxmod and charm are not tested
-    # here: they are outside the TVD region and the blast gives NaN after a few steps (with
-    # canoP-legacy too); see the unit tests.
+    # the asymmetric limiters (smart, osher) have a reference by canoP, which always limits with the
+    # (left, right) differences. maxmod and charm, outside the TVD region, give NaN on the blast
+    # after a few steps: only the unit tests cover them.
     Case("onephase_blast_" + lim, _mono("blast"), 5, 0.15, dict(WALLS, **{"simulation.scalar_limiter": lim}),
          reference="canop" if lim in ("smart", "osher") else "legacy")
     for lim in ("mc", "smart", "superbee", "sweby", "osher")
 ] + [
     Case("onephase_blast_first_order", _mono("blast"), 5, 0.15,
          dict(WALLS, **{"simulation.space_order": 1, "simulation.time_order": 1})),
-    # first order: the canoP-legacy dirichlet ghost cell has no conservative state (NaN slopes)
+    # first order: no reference output at second order (NaN slopes next to the dirichlet faces)
     Case("onephase_blast_dirichlet", _mono("blast"), 5, 0.15,
          dict(WALLS, **{"physics.boundary_condition": "dirichlet",
                         "simulation.space_order": 1, "simulation.time_order": 1,
@@ -223,7 +222,7 @@ CASES = [
     Case("twophase5eq_square_transport_amr", _b5("gru_square"), (4, 6), 0.1, reference="canop"),
     Case("twophase7eq_jet_amr", _b7("jet"), (4, 6), 1e-3, reference="canop"),
     Case("onephase_blast_amr_3d", _mono("blast"), (3, 4), 0.05, dim=3, reference="canop"),
-    # refinement criterion on a primitive variable (not in canoP-legacy)
+    # refinement criterion on a primitive variable
     Case("onephase_blast_amr_pressure", _mono("blast"), (4, 6), 0.05,
          {"physics.refine_condition": "P_gradient"}, reference="canop"),
 ]

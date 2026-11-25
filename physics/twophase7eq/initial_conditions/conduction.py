@@ -1,10 +1,17 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""conduction: gaussian bump of density and pressure (centre, radius, m_c, P_c) on m_out, P_out
+"""conduction: Gaussian bump of density and pressure on a uniform fluid at rest.
 
-initial_state: the primitive state at x, y, z; ip: the parameters of params (ICParameters, the
-names of the dictionary)."""
+``m = m_out + m_c G`` and ``P = P_out + P_c G`` with ``G = exp(-r^2 / radius^2)``, ``r`` the
+distance to the centre. The fluid is half gas, half liquid (``half_mixture``). Parameters (section
+``[conduction]``):
+
+- ``x_c``, ``y_c``, ``z_c``: centre of the bump;
+- ``radius``: width of the bump;
+- ``m_c``, ``P_c``: amplitudes of the density and of the pressure;
+- ``m_out``, ``P_out``: density and pressure of the uniform fluid.
+"""
 import pykokkos as pk
 
 from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
@@ -12,7 +19,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     res["x_c"] = get_real("conduction", "x_c", 0.5)

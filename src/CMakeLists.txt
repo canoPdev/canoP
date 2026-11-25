@@ -1,6 +1,6 @@
-# the library of canoP: settings, Python interpreter and physics, kernels of the solver; the
-# simulation (Simulation.h, template of the dimension) is compiled with each executable. The models
-# are those of physics/, known at run time.
+# the library of canoP: settings, Python interpreter and physics, kernels of the solver. The
+# simulation (Simulation.h, a template of the dimension) is compiled with each executable; the
+# models are those of physics/, loaded at run time.
 set(CANOP_SRCS
     python/Physics.h
     python/PythonInterpreter.cpp
@@ -10,7 +10,7 @@ set(CANOP_SRCS
     scheme/SchemeOptions.h
     scheme/Slopes.h
     scheme/Update.h
-    settings/LegacySettings.h
+    settings/KalypssoSettings.h
     settings/Settings.cpp
     settings/Settings.h
     Simulation.h
@@ -22,9 +22,10 @@ if(NOT TARGET Kokkos::kokkos)
   find_package(Kokkos CONFIG REQUIRED)
 endif()
 
-# the physics of the models is written in Python with pykokkos (physics/): canoP embeds the
-# interpreter of the environment (Python and pybind11: cmake/pykokkos.cmake), found by its executable
-# (a venv or a conda environment), and pykokkos runs its kernels with the Kokkos runtime of canoP
+# the physics of the models is written in Python with pykokkos (physics/): canoP embeds the Python
+# interpreter of the build environment (Python and pybind11: cmake/pykokkos.cmake), found from its
+# executable (a venv or a conda environment), and pykokkos runs its kernels with the Kokkos runtime
+# of canoP
 execute_process(
   COMMAND ${Python3_EXECUTABLE} -c "import sys; print(sys.executable)"
   OUTPUT_VARIABLE CANOP_PYTHON_EXECUTABLE
@@ -49,7 +50,7 @@ if(CANOP_BLOCK_TEAM_POLICY)
   target_compile_definitions(canop PUBLIC CANOP_BLOCK_TEAM_POLICY)
 endif()
 
-# one executable per dimension, as canoP-legacy (canoP_2d, canoP_3d)
+# one executable per dimension: canoP_2d, canoP_3d
 foreach(DIM 2 3)
   set(EXE_NAME "canoP_${DIM}d")
   add_executable(${EXE_NAME} canoP.cpp)
@@ -69,9 +70,9 @@ foreach(DIM 2 3)
   endif()
   # pykokkos-base is built with each executable, alongside kalypsso-core and the library canop
   add_dependencies(${EXE_NAME} pykokkos_base)
-  # macOS: kalypsso-core imports the libraries it builds (cnpy, spdlog, p4est, sc) with their file only:
-  # CMake does not know their install name (@rpath/...) and puts their directories in the rpath of the
-  # executables on Linux only ("dyld: Library not loaded: @rpath/libcnpy.dylib")
+  # macOS: kalypsso-core imports the libraries it builds (cnpy, spdlog, p4est, sc) by their file
+  # only: CMake does not know their install name (@rpath/...) and adds their directories to the
+  # rpath of the executables on Linux only ("dyld: Library not loaded: @rpath/libcnpy.dylib")
   if(APPLE)
     foreach(_canop_lib cnpy spdlog sc p4est sc::sc p4est::p4est)
       if(TARGET ${_canop_lib})

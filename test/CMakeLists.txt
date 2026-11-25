@@ -1,9 +1,11 @@
 # Tests of canoP (ctest):
 #
-# * unit tests of the limiters and settings (label "unit"),
-# * regression tests: short runs compared with stored reference outputs of canoP-legacy or canoP
-#   (label "regression", and "3d" for the 3D cases), see regression/regression.py,
+# * unit tests of the limiters and the settings (label "unit"), see unit/;
+# * regression tests: short runs compared with stored reference outputs (label "regression", and
+#   "3d" for the 3D cases), see regression/regression.py and regression/cases.py;
 # * physical properties without reference outputs (label "physics"), see physics/physics.py.
+#
+# The Python tests are skipped (exit code 77) when numpy or h5py is missing.
 
 add_subdirectory(unit)
 
@@ -13,7 +15,7 @@ if(NOT Python3_Interpreter_FOUND)
   return()
 endif()
 
-# physical properties without reference outputs (label "physics")
+# physical properties without reference outputs (label "physics"), with canoP_2d
 foreach(CHECK outflow mirror energy)
   add_test(
     NAME physics_${CHECK}

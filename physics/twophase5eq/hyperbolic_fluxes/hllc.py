@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""hllc: HLLC flux
+"""hllc: HLLC approximate Riemann solver, with the transport of ag.
 
-riemann: the left (GL) and right (GR) fluxes of a face along x (states rotated: face states qL, qR,
-states of the two cells uL, uR), GL and GR are zero at the call."""
+Wave speeds ``SL = min(uL, uR) - max(cL, cR)`` and ``SR = max(uL, uR) + max(cL, cR)``, ``c`` the
+sound speed of the mixture. The volume fraction is transported in non-conservative form: its flux is
+the upwind ag times uo, minus ag of each cell times uo, uo being the velocity of the HLLC state at
+the face, so that GL and GR differ.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
@@ -12,8 +15,11 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 @pk.function
 def flux_hllc(ql: Prim, qr: Prim, p: Params, dim: int, F: Cons) -> float:
-    """HLLC flux (conservative part, with ag* uo); returns the transport velocity uo of the
-    non-conservative product"""
+    """Add to F the HLLC flux along x, with the upwind ag times uo; return uo.
+
+    uo is the velocity of the HLLC state at the face, the transport velocity of the non-conservative
+    product.
+    """
     rl: float = ql.mg + ql.ml
     pl: float = ql.P
     ul: float = ql.vx
@@ -78,10 +84,11 @@ def flux_hllc(ql: Prim, qr: Prim, p: Params, dim: int, F: Cons) -> float:
 
 @pk.function
 def riemann(qL: Prim, qR: Prim, uL: Cons, uR: Cons, p: Params, dim: int, GL: Cons, GR: Cons) -> None:
+    """Riemann solver of the face: the flux, minus ag of each cell times uo in GL and GR."""
     F: Cons = zero_cons()
     u: float = flux_hllc(qL, qR, p, dim, F)
     add_cons(GL, F)
     add_cons(GR, F)
-    # non-conservative transport of the volume fraction: ag of each cell times u
+    # Non-conservative transport of the volume fraction: minus ag of each cell times uo
     GL.ag -= uL.ag * u
     GR.ag -= uR.ag * u

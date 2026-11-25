@@ -4,7 +4,7 @@
 
 /**
  * \file Slopes.h
- * \brief Limited slopes of the primitive variables (canoP-legacy compute_delta).
+ * \brief Limited slopes of the primitive variables (MUSCL reconstruction).
  */
 #ifndef CANOP_SCHEME_SLOPES_H_
 #define CANOP_SCHEME_SLOPES_H_
@@ -15,20 +15,24 @@ namespace canop
 {
 
 /**
- * Limited differences of the primitive variables in each direction, on the blocks and their
- * first ghost layer: the MUSCL slopes (space_order = 2), zero at the first order. The diffusion
- * fluxes do not use them (unlimited gradients at the faces, physics/loops.py face_gradient).
+ * \brief Limited differences of the primitive variables in each direction, on the blocks and
+ *        their first ghost layer.
+ *
+ * These are the MUSCL slopes (`space_order = 2`), zero at first order. The diffusion fluxes do
+ * not use them: they compute unlimited gradients at the faces (`face_gradient` in
+ * `physics/loops.py`).
  */
 template <size_t dim, typename device_t>
 struct SlopesFunctor
 {
   using T = KernelTypes<dim, device_t>;
-  typename T::DataArrayGhostedBlock_t Qg;
-  typename T::DataArrayGhostedBlock_t S[3];
-  Limiter                             limiter;
-  bool                                enabled;
-  int                                 nvar; //!< number of primitive variables
+  typename T::DataArrayGhostedBlock_t Qg;      //!< primitive variables, 2 ghost layers
+  typename T::DataArrayGhostedBlock_t S[3];    //!< slopes along x, y, z, 1 ghost layer
+  Limiter                             limiter; //!< scalar limiter
+  bool                                enabled; //!< false at first order: zero slopes
+  int                                 nvar;    //!< number of primitive variables
 
+  //! Slopes of the octants 0 to num_octants - 1.
   static void
   apply(typename T::DataArrayGhostedBlock_t Qg,
         typename T::DataArrayGhostedBlock_t Sx,

@@ -2,6 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+/**
+ * \file main.cpp
+ * \brief Entry point of the unit tests: initializes Kokkos and runs googletest.
+ */
 #include <gtest/gtest.h>
 
 #include <Kokkos_Core.hpp>

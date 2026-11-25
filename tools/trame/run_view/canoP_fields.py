@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Derived fields of THIS RUN, shown in the view of canoP studio besides the
-fields of the outputs.
+"""Derived fields of THIS RUN, shown in the view of canoP studio beside the fields of the outputs.
 
 Each run directory has its own copy (canoP_fields.py, next to canoP_view.py),
 made from tools/trame/run_view/ the first time the run is shown: changing it
@@ -17,8 +16,11 @@ import numpy as np  # noqa: F401 (for the fields added to the run's copy)  # pyl
 
 
 def derived_fields(f):
-    """Example, in the run's copy (the names are those of io.write_variables, the variables of
+    """Return the derived fields of this run, {name: array}.
+
+    Example (the names are those of io.write_variables, the variables of
     physics/<model>/__init__.py: m, mE, mV_x, P, T, V_x, ...):
+
         m = f.get("m")
         if m is not None and "mV_x" in f:
             out["V_x"] = f["mV_x"] / m

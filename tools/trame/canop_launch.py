@@ -1,13 +1,12 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Start, stop and find canoP studio on this node, with the standard library
-only (fast, no virtual environment needed).
+"""Start, stop and locate canoP studio on this node.
 
-The studio writes ~/.config/canop-studio/studio-<host>.json at start (ports,
-addresses). Used by the MCP bridge of Claude Code (canop_mcp_bridge.py) and,
-through `canop-studio --open | --stop | --status`, by the VS Code extension
-(tools/vscode).
+Only the standard library is used: this module is fast to import and needs no virtual environment.
+At start, the studio writes studio-<host>.json in its configuration directory (pid, ports,
+addresses). This module is used by the MCP bridge of Claude Code (canop_mcp_bridge.py) and, through
+`canop-studio --open | --stop | --status`, by the VS Code extension (tools/vscode).
 """
 
 import fcntl
@@ -20,9 +19,9 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# settings, secrets and logs of the studio: in the clone when
-# tools/install-code-server.sh created <canoP>/.local/canop-studio, else
-# for the account (CANOP_STUDIO_CONFIG overrides both)
+# Settings, secrets and logs of the studio: <canoP>/.local/canop-studio when
+# tools/install-code-server.sh created it, else the configuration directory of the account.
+# CANOP_STUDIO_CONFIG overrides both.
 LOCAL_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), ".local", "canop-studio")
 CONFIG_DIR = os.environ.get("CANOP_STUDIO_CONFIG") or (
     LOCAL_DIR if os.path.isdir(LOCAL_DIR)
@@ -32,10 +31,12 @@ START_TIMEOUT = 120  # seconds, for the studio to load VTK and open its ports
 
 
 def endpoint_file():
+    """Path of the file where the studio of this node records its pid, ports and addresses."""
     return os.path.join(CONFIG_DIR, "studio-%s.json" % HOST)
 
 
 def log_file():
+    """Path of the studio log of this node (in $WORKDIR/.canop-studio for a per-account configuration)."""
     base = os.environ.get("WORKDIR")
     folder = CONFIG_DIR
     if CONFIG_DIR != LOCAL_DIR and base and os.path.isdir(base):
@@ -45,6 +46,7 @@ def log_file():
 
 
 def _alive(pid):
+    """Whether the process `pid` exists."""
     try:
         os.kill(pid, 0)
     except (ProcessLookupError, PermissionError):
@@ -53,15 +55,18 @@ def _alive(pid):
 
 
 def _listening(port):
+    """Whether a server listens on `port` of localhost."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(1)
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
 def _studio_process():
-    """Endpoint info of a live studio process of this node, even if it is not
-    listening yet (starting, or restarting in place after the update button
-    or SIGUSR1: same pid, ports closed for a few seconds), or None."""
+    """Return the endpoint info of a live studio process on this node, or None.
+
+    The process may not listen yet: it is starting, or restarting in place after the update button
+    or SIGUSR1 (same pid, ports closed for a few seconds).
+    """
     try:
         with open(endpoint_file(), encoding="utf-8") as fd:
             info = json.load(fd)
@@ -73,7 +78,7 @@ def _studio_process():
 
 
 def endpoint():
-    """The studio running on this node and ready, or None."""
+    """Return the endpoint info of the studio of this node if it is ready to answer, else None."""
     info = _studio_process()
     if info is None or not info.get("mcp_port") or not _listening(info["mcp_port"]):
         return None
@@ -81,8 +86,10 @@ def endpoint():
 
 
 class _LaunchLock:
-    """Serialises the starts of the studio of this node (the MCP bridges of
-    several Claude sessions and the VS Code extension may ask at once)."""
+    """File lock that serialises the starts of the studio on this node.
+
+    The MCP bridges of several Claude sessions and the VS Code extension may ask for a start at once.
+    """
 
     def __init__(self):
         self.fd = None
@@ -99,6 +106,7 @@ class _LaunchLock:
 
 
 def _tail(path, n=30):
+    """Return the last `n` lines of a text file, or "" if it cannot be read."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fd:
             return "".join(fd.readlines()[-n:])
@@ -111,12 +119,13 @@ class StudioError(Exception):
 
 
 def ensure_studio():
-    """Start the studio if needed; returns (endpoint info, started)."""
+    """Start the studio on this node unless it is running; return (endpoint info, started)."""
     with _LaunchLock():
         return _ensure_studio_locked()
 
 
 def _ensure_studio_locked():
+    """Body of ensure_studio, run under the launch lock."""
     info = endpoint()
     started = False
     if info is None and _studio_process() is not None:
@@ -130,7 +139,7 @@ def _ensure_studio_locked():
     if info is None:
         log = log_file()
         with open(log, "ab") as out:
-            # (the studio outlives this call)
+            # the studio outlives this call
             # pylint: disable-next=consider-using-with
             subprocess.Popen([os.path.join(HERE, "canop-studio")], stdin=subprocess.DEVNULL, stdout=out,
                              stderr=subprocess.STDOUT, start_new_session=True,
@@ -148,21 +157,20 @@ def _ensure_studio_locked():
 
 
 def terminate_studio():
-    """Stop the studio of this node; returns its pid, or None if none ran."""
+    """Stop the studio of this node; return its pid, or None if none was running."""
     info = _studio_process()
     if info is None:
         return None
     pid = int(info["pid"])
     os.kill(pid, signal.SIGTERM)
-    deadline = time.time() + 10  # free the port before a restart
+    deadline = time.time() + 10  # let the port be freed before a restart
     while _alive(pid) and time.time() < deadline:
         time.sleep(0.2)
     return pid
 
 
 def cli(command):
-    """canop-studio --open / --stop / --status, for the VS Code extension:
-    one JSON object on stdout."""
+    """Run `canop-studio --open | --stop | --status` for the VS Code extension; print one JSON object."""
     if command == "--open":
         try:
             info, started = ensure_studio()

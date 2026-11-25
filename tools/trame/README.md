@@ -7,7 +7,8 @@ SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 # canoP studio
 
 canoP studio is a web application, built with [trame](https://kitware.github.io/trame/),
-to prepare, build, run and look at canoP simulations from a browser:
+to prepare, build, run and look at canoP simulations from a browser (user documentation:
+`docs/user-guide/studio.md` and `campaigns.md`, <https://canop.readthedocs.io>):
 
 - **Paramètres**: load one of the ini files shipped with the code
   (`settings/`), edit it section by section or as text, and save it. Each key
@@ -98,9 +99,10 @@ pykokkos-base and pykokkos itself (see the Compilation section of the main
   already launched), writes the commits of canoP and of the physics at the
   top of the ini of the run (`# [canoP studio]` lines, also in the document
   of the run) and commits the inis, views, `analysis.py` and signac files.
-  An executable built before this refuses to launch: rebuild it. The
-  `README.md` of each campaign tells how to reproduce it from a clone of
-  its repository (button "Préparer à nouveau" of the Campagne tab).
+  The studio refuses to launch with an executable that does not read
+  `CANOP_PHYSICS_DIR`. The `README.md` of each campaign tells how to
+  reproduce it from a clone of its repository (button "Préparer à nouveau"
+  of the Campagne tab).
 - **Initial condition alone**: the button "Condition initiale" of the Run
   tab runs the ini of the editor without any time step
   (`simulation.nstepmax = 0`: canoP writes one output, the initial
@@ -119,8 +121,7 @@ pykokkos-base and pykokkos itself (see the Compilation section of the main
   that canoP embeds: nothing is compiled. The physics scanned is that of the
   campaign of the run in the editor.
 - **Outputs**: `<io.output_prefix>_main.xmf` and `_iter*.xmf` (prefix
-  `output` by default); the runs of the older canoP named by
-  `output.outputPrefix` are still found.
+  `output` by default).
 
 The meshes are drawn by the browser with vtk.js, so the server needs no GPU
 and no OpenGL. It runs on a login node.

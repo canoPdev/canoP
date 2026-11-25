@@ -1,37 +1,41 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Compilation of the kernels by pykokkos, made faster (OpenMP, Serial, Cuda).
+"""Faster compilation and launch of the pykokkos kernels (OpenMP, Serial, Cuda).
 
 pykokkos builds each kernel as a CMake project: configure, build, install. On a shared file system
-(GPFS) most of this time is spent reading files, not compiling: measured on Ruche for one kernel,
-configure 55 s, g++ 52 s for 10 s of CPU (about 700 headers of pybind11, Kokkos and the C++
-library read one by one), install 34 s: 3 min per kernel, about 30 min for a model.
+(GPFS) most of this time is spent reading files, not compiling. Measured for one kernel on a GPFS
+cluster: configure 55 s, g++ 52 s for 10 s of CPU (about 700 headers of pybind11, Kokkos and the C++
+library read one by one), install 34 s, that is 3 min per kernel and about 30 min for a model.
 
-Here CMake configures once per compiler and options of pykokkos (the key of <cache>/jit/<key>/):
-its compile and link lines are kept with a precompiled header of the headers that every kernel
-includes first. Each kernel is then compiled by the compiler directly with this header (about
-10 s). Any failure falls back to the CMake build of pykokkos; CANOP_PYKOKKOS_CMAKE=1 always uses
-it. With Cuda (nvcc_wrapper) there is no precompiled header: the compiler is called directly,
-without the configure and install of each kernel.
+Here CMake configures once per compiler and set of pykokkos options (the key of
+``<cache>/jit/<key>/``): its compile and link lines are kept, with a precompiled header of the
+headers that every kernel includes first. Each kernel is then compiled by a direct call of the
+compiler with this header (about 10 s). Any failure falls back to the CMake build of pykokkos;
+``CANOP_PYKOKKOS_CMAKE=1`` always uses it. With Cuda (``nvcc_wrapper``) there is no precompiled
+header: the compiler is called directly, without the configure and install steps of each kernel.
 
-pykokkos reads the compute capability of the GPU with cupy (for nothing: it is not given to CMake);
-here it is that of the Kokkos install (KOKKOS_ARCH_AMPERE80: 80), without cupy and without GPU, so
+pykokkos reads the compute capability of the GPU with cupy, although CMake does not use it. Here it
+is that of the Kokkos install (``KOKKOS_ARCH_AMPERE80``: 80), without cupy and without a GPU, so
 that the kernels can be compiled on a login node.
 
-pykokkos also takes a kernel as compiled as soon as its directory exists: a run stopped while a
-kernel was compiled left a directory without module, and the next runs failed to load it. Here a
-kernel is compiled when its module exists, and the module is moved in place once complete.
+pykokkos takes a kernel as compiled as soon as its directory exists, so a run stopped during a
+compilation would leave a directory without module that the next runs fail to load. Here a kernel is
+compiled when its module exists, and the module is moved in place once complete.
 
-The launch of a kernel is made cheaper too (Python time between the kernels, which matters on a
-GPU where a step takes a few ms):
-- pykokkos tries `import cupy` and `import torch` at each launch. Python does not keep a failed
-  import: each one looked again in every directory of sys.path (a stat of each, about 0.3 ms on
-  GPFS, 60 per step). They are marked absent once when they are not installed.
-- the arguments of a launch are converted to views (numpy arrays, lists) after reading the
-  signature of the kernel; with only views and numbers there is nothing to convert (the views of
-  canoP are made with the type of the kernels by common.view, and the module of a kernel refuses
-  a view of another type).
+The launch of a kernel is cheaper too (Python time between the kernels, which matters on a GPU where
+a step takes a few ms):
+
+- pykokkos tries ``import cupy`` and ``import torch`` at each launch. Python does not keep a failed
+  import, so each attempt looks again in every directory of ``sys.path`` (a stat each, about 0.3 ms
+  on GPFS, 60 per step). The modules that are not installed are marked absent once.
+- pykokkos converts the arguments of a launch to views (numpy arrays, lists) after reading the
+  signature of the kernel. With only views and numbers there is nothing to convert: the views of
+  canoP are made with the type of the kernels by ``common.view``, and the module of a kernel refuses
+  a view of another type.
+
+The errors of pykokkos and of the C++ compiler are reported at the lines of the files of the
+physics, not at those of the assembled files of the kernels.
 """
 import ast
 import contextlib
@@ -57,8 +61,10 @@ _original = {}
 
 
 def install():
-    """replace the compilation of pykokkos (once; nothing with the stand-ins of pykokkos used to scan
-    the parameters)"""
+    """Install the faster compilation and launch in pykokkos, once.
+
+    Nothing is installed with the stand-ins of pykokkos that scan the parameters of the physics.
+    """
     try:
         from pykokkos.core import cpp_setup
     except Exception:  # noqa: BLE001
@@ -75,28 +81,30 @@ def install():
 
 
 # =============================================================================
-# errors of pykokkos at the lines of the files of the physics (blast.py, model.py, loops.py, ...),
+# Errors of pykokkos at the lines of the files of the physics (blast.py, model.py, loops.py, ...),
 # not at those of the files of the kernels that physics.common assembles from them
 # =============================================================================
 _SOURCE_MAPS = {}  # real path of an assembled file: [(first, last, file of the physics, its first line)]
 
 
 class PhysicsSourceError(Exception):
-    """pykokkos cannot translate the physics: its messages, at the lines of the files of the physics"""
+    """Error in the physics, reported at the lines of the files of the physics."""
 
 
-# the translation errors of pykokkos (its visitors), once it is imported
+# Translation errors of pykokkos (its visitors), once it is imported
 TRANSLATION_ERRORS = ()
 
 
 def register_source(path, segments):
-    """the lines of the assembled file path that come from the files of the physics: segments
-    (first line, last line, file, its line for the first one)"""
+    """Register the lines of the assembled file path that come from the files of the physics.
+
+    segments: ``(first line, last line, file, line in the file of the first one)``.
+    """
     _SOURCE_MAPS[os.path.realpath(path)] = list(segments)
 
 
 def original_line(path, lineno):
-    """(file, line) of the physics for the line lineno of the assembled file path, or None"""
+    """Return (file, line) in the physics of the line lineno of the assembled file path, or None."""
     try:
         lineno = int(lineno)
     except (TypeError, ValueError):
@@ -120,16 +128,19 @@ _ERROR_IN = re.compile(r"Error in (?P<path>[^:\x1b\s]+):(?P<line>\d+)")
 
 
 def translate_locations(text):
-    """text with the locations in the assembled files (File "...", line N; Error in ...:N) replaced
-    by those in the files of the physics, with their line of code"""
+    """Return text with the locations in the assembled files replaced by those in the files of the physics.
+
+    The locations are ``File "...", line N`` and ``Error in ...:N``; a message of pykokkos also gets
+    the line of code.
+    """
 
     def file_line(m):
         where = original_line(m.group("path"), m.group("line"))
         if where is None:
             return m.group(0)
         location = 'File "%s", line %d%s' % (where[0], where[1], m.group("colon"))
-        # the line of code after a message of pykokkos ("line N:"), not inside a Python traceback
-        # ("line N, in f", followed by the line of code)
+        # The line of code after a message of pykokkos ("line N:"), not in a Python traceback
+        # ("line N, in f", already followed by the line of code)
         code = _code_line(*where) if m.group("colon") else ""
         return location + ("\n    " + code if code else "")
 
@@ -141,9 +152,11 @@ def translate_locations(text):
 
 
 def _errors_in_physics():
-    """the errors of pykokkos at the lines of the files of the physics: messages of its check of the
-    symbols (printed, then sys.exit without message: an exception with them here) and its
-    translation errors"""
+    """Report the errors of pykokkos at the lines of the files of the physics.
+
+    These are the messages of its check of the symbols (printed, then ``sys.exit`` without message:
+    raised here as ``PhysicsSourceError`` with them) and its translation errors.
+    """
     try:
         from pykokkos.core.translators import static, symbols_pass
         from pykokkos.core.visitors import visitors_util
@@ -170,9 +183,9 @@ def _errors_in_physics():
     error_str = visitors_util.TranslationError.__str__
 
     def translation_error_str(self):
-        # at the line of the file of the physics, as the errors of check_symbols; the message of
-        # pykokkos reads the line of the error in the source of the function with a wrong offset for
-        # an assembled file (IndexError: the message was lost)
+        # At the line of the file of the physics, as for check_symbols: the message of pykokkos reads
+        # the line of the error in the source of the function with a wrong offset for an assembled file
+        # (IndexError, which loses the message)
         line = getattr(self.node, "lineno", None)
         where = original_line(self.path, line) if self.path and line else None
         if where is not None:
@@ -187,10 +200,10 @@ def _errors_in_physics():
     TRANSLATION_ERRORS = (visitors_util.TranslationError,)
 
 
-# the errors that only the C++ compiler finds (an unknown attribute, a call with wrong arguments, a
-# wrong type, a construct that pykokkos drops): the compiler gives a column in the generated line of
-# the kernel (a whole struct on one line); the function there has the name of the Python function,
-# and its statement the identifiers of a Python line of it
+# Errors that only the C++ compiler finds (unknown attribute, call with wrong arguments, wrong type,
+# construct that pykokkos drops). The compiler gives a column in the generated line of the kernel (a
+# whole struct on one line); the function there has the name of the Python function, and its
+# statement the identifiers of one of its Python lines.
 _COMPILER_ERROR = re.compile(
     r"^(?P<path>[^\s:()]+?)(?::(?P<line>\d+)(?::(?P<col>\d+))?|\((?P<nline>\d+)\)):"
     r"\s*(?:fatal\s+)?error:?\s*(?P<msg>.*)$")
@@ -205,7 +218,7 @@ _CPP_WORDS = {"double", "float", "int", "int32_t", "int64_t", "uint32_t", "bool"
 
 
 class _CompileError(Exception):
-    """the C++ compiler refused the generated code of a kernel: an error of the physics"""
+    """The C++ compiler refused the generated code of a kernel: an error in the physics."""
 
     def __init__(self, output_dir, output, log):
         super().__init__("errors of the compiler in the generated code: %s" % log)
@@ -213,9 +226,11 @@ class _CompileError(Exception):
 
 
 def _generated(path, output_dir):
-    """the file path of a compiler message is one of the generated kernel: bindings.cpp in output_dir,
-    functor.hpp in its parent (the same directory can have two paths: /workdir and /gpfs/workdir on
-    Ruche)"""
+    """Return True if the file of a compiler message is a generated file of the kernel.
+
+    ``bindings.cpp`` is in output_dir, ``functor.hpp`` in its parent; a directory can have two paths
+    (through a symbolic link, for example).
+    """
     for directory in (output_dir, Path(output_dir).parent):
         try:
             if os.path.samefile(os.path.dirname(path) or ".", directory):
@@ -226,7 +241,7 @@ def _generated(path, output_dir):
 
 
 def _compiler_errors(output_dir, output):
-    """the errors of the compiler in the generated files: [(file, line, column or None, message)]"""
+    """Return the compiler errors in the generated files: [(file, line, column or None, message)]."""
     errors = []
     for raw in output.splitlines():
         m = _COMPILER_ERROR.match(re.sub(r"\x1b\[[0-9;]*m", "", raw).strip())
@@ -240,7 +255,7 @@ def _compiler_errors(output_dir, output):
 
 
 def _assembled_file(output_dir):
-    """the assembled file of the kernel compiled in output_dir (registered by physics.common)"""
+    """Return the assembled file of the kernel compiled in output_dir (registered by physics.common)."""
     parts = set(Path(output_dir).parts)
     for path in _SOURCE_MAPS:
         if Path(path).stem in parts:
@@ -249,7 +264,7 @@ def _assembled_file(output_dir):
 
 
 def _function_at(tree, lineno):
-    """the innermost function of tree around line lineno: (name, first line, last line) or None"""
+    """Return the innermost function of tree around line lineno: (name, first line, last line) or None."""
     found = None
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.lineno <= lineno <= node.end_lineno:
@@ -259,8 +274,11 @@ def _function_at(tree, lineno):
 
 
 def _quoted_names(message):
-    """the names quoted by a compiler message: 'P_outt'; 'X<...>::half_mixture(double&) const':
-    half_mixture (the name called, or the last one of a qualified name)"""
+    """Return the names quoted by a compiler message.
+
+    ``'P_outt'`` gives P_outt; ``'X<...>::half_mixture(double&) const'`` gives half_mixture: the
+    name called, or the last one of a qualified name.
+    """
     names = set()
     for quote in _QUOTED.findall(message):
         called = re.search(r"([A-Za-z_]\w*)\s*\(", quote)
@@ -273,7 +291,7 @@ def _quoted_names(message):
 
 
 def _python_location(assembled, generated, line, col, message):
-    """(file, line, function, line of code) in the physics of a compiler error, or None"""
+    """Return (file, line, function, line of code) in the physics of a compiler error, or None."""
     try:
         text = Path(assembled).read_text(encoding="utf-8")
         tree = ast.parse(text)
@@ -299,7 +317,7 @@ def _python_location(assembled, generated, line, col, message):
         start = max(cline.rfind(c, 0, here) for c in ";{}") + 1
         end = cline.find(";", here)
         statement = set(_IDENTIFIER.findall(cline[start:end if end >= 0 else here + 200])) - _CPP_WORDS
-    # the names quoted by the message, without the classes (a type says rarely where the error is)
+    # Names quoted by the message, without the classes (a type rarely tells where the error is)
     quoted = _quoted_names(message)
     classes = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
     quoted = (quoted - classes) or quoted
@@ -311,7 +329,7 @@ def _python_location(assembled, generated, line, col, message):
         ids = set(_IDENTIFIER.findall(lines[lineno - 1].split("#", 1)[0])) - {"pk"}
         if not ids:
             continue
-        # the statement of the column first; the quoted names decide without column (nvcc) or between equals
+        # The statement at the column first; the quoted names decide without a column (nvcc) or between ties
         score = ((len(ids & statement) / len(ids | statement) if statement else 0.0)
                  + ((0.1 if statement else 1.0) if ids & quoted else 0.0))
         if score > best_score:
@@ -329,7 +347,7 @@ def _python_location(assembled, generated, line, col, message):
 
 
 def _compiler_message(error):
-    """the message of a _CompileError: its errors at the lines of the files of the physics"""
+    """Return the message of a _CompileError: its errors at the lines of the files of the physics."""
     assembled = _assembled_file(error.output_dir)
     errors = _compiler_errors(error.output_dir, error.output)
     shown = []
@@ -346,7 +364,7 @@ def _compiler_message(error):
 
 
 def _faster_launch():
-    """the cost of a launch in Python (see the docstring of the module)"""
+    """Reduce the cost of a launch in Python (see the docstring of the module)."""
     import importlib.util
 
     for name in ("cupy", "torch"):
@@ -369,8 +387,11 @@ def _faster_launch():
 
 
 def _compute_capability(self, compiler):
-    """CppSetup.get_cuda_compute_capability without cupy: the architecture of the Kokkos install
-    (KokkosCore_config.h next to PK_KOKKOS_LIB_PATH), '' if unknown (not used by the build)"""
+    """Return the compute capability of the Kokkos install, without cupy.
+
+    Replaces CppSetup.get_cuda_compute_capability. It is read in ``KokkosCore_config.h`` next to
+    ``PK_KOKKOS_LIB_PATH``; '' if unknown (the build does not use it).
+    """
     if compiler != "nvcc":
         return ""
     lib = os.environ.get("PK_KOKKOS_LIB_PATH")
@@ -383,7 +404,7 @@ def _compute_capability(self, compiler):
 
 
 def _is_compiled(output_dir):
-    """a kernel is compiled when its module (kernel<suffix>.so) exists"""
+    """Return True when the module of a kernel (kernel<suffix>.so) exists."""
     directory = Path(output_dir)
     return directory.is_dir() and any(directory.glob("kernel*.so"))
 
@@ -394,7 +415,7 @@ def _log(message):
 
 @contextlib.contextmanager
 def _file_lock(path):
-    """exclusive lock of a file, shared by the processes (POSIX lock: shared by the nodes on GPFS)"""
+    """Hold an exclusive lock on a file, shared by the processes (POSIX: also by the nodes on GPFS)."""
     with open(path, "w", encoding="utf-8") as lock:
         fcntl.lockf(lock, fcntl.LOCK_EX)
         try:
@@ -409,9 +430,12 @@ def _arg(cmake_args, name):
 
 
 def _with_python(cmake_args):
-    """the Python of this process for pybind11: pykokkos gives only Python3_EXECUTABLE, and the
-    search of pybind11 (FindPythonInterp) prefers $CONDA_PREFIX, the base environment of conda when
-    the environment of pykokkos is only in PATH (no conda activate)"""
+    """Return the CMake arguments with the Python of this process for pybind11.
+
+    pykokkos gives only ``Python3_EXECUTABLE``, and the search of pybind11 (FindPythonInterp)
+    prefers ``$CONDA_PREFIX``, the base environment of conda when the environment of pykokkos is
+    only in ``PATH`` (no ``conda activate``).
+    """
     python = sys.executable
     if not python or not os.path.basename(python).startswith("python"):
         python = os.path.join(sys.prefix, "bin", "python3")
@@ -420,7 +444,7 @@ def _with_python(cmake_args):
 
 
 def _kernel_name(output_dir):
-    """<model>/<kernel> from <cache>/sources/<model>/<kernel>_<hash>/..., else the directory"""
+    """Return <model>/<kernel> from <cache>/sources/<model>/<kernel>_<hash>/..., else the directory."""
     parts = Path(output_dir).parts
     if "sources" in parts:
         i = len(parts) - 1 - parts[::-1].index("sources")
@@ -438,7 +462,7 @@ def _run(cmd, cwd=None):
 
 
 def _invoke_cmake(self, output_dir, cmake_args, module_name):
-    """CppSetup.invoke_cmake: build the module of a kernel in output_dir"""
+    """Build the module of a kernel in output_dir (replaces CppSetup.invoke_cmake)."""
     output_dir = Path(output_dir)
     cmake_args = _with_python(cmake_args)
     name = _kernel_name(output_dir)
@@ -464,10 +488,13 @@ def _invoke_cmake(self, output_dir, cmake_args, module_name):
 
 
 def _layout_right(output_dir):
-    """the arrays of canoP are [octant][variable][cell] in C order (LayoutRight). pykokkos types the
-    view parameters of the @pk.function with the layout of the execution space, LayoutLeft on a
-    GPU, and has no annotation to change it (only the arguments of the kernels get the layout of
-    the views passed): LayoutRight is written in the generated sources of a GPU kernel"""
+    """Write LayoutRight in the generated sources of a GPU kernel.
+
+    The arrays of canoP are ``[octant][variable][cell]`` in C order (LayoutRight). pykokkos types
+    the view parameters of the pykokkos functions with the layout of the execution space, LayoutLeft
+    on a GPU, and has no annotation to change it: only the arguments of the kernels get the layout
+    of the views passed.
+    """
     for path in (output_dir.parent / "functor.hpp", output_dir / "bindings.cpp"):
         if path.is_file():
             text = path.read_text()
@@ -478,10 +505,10 @@ def _layout_right(output_dir):
 
 
 # -------------------------------------------------------------------------------------------------
-# compile and link lines (CMake configure once), precompiled header
+# Compile and link lines (CMake configure once), precompiled header
 # -------------------------------------------------------------------------------------------------
 def _key(self, cmake_args):
-    """the compiler found now, the options of pykokkos and its CMakeLists.txt"""
+    """Return the key of a compilation setup: compiler, pykokkos options, CMake template, Python."""
     compiler = _arg(cmake_args, "CMAKE_CXX_COMPILER") or "c++"
     found = shutil.which(compiler)
     template = Path(self.cmake_template_path).read_bytes()
@@ -491,6 +518,7 @@ def _key(self, cmake_args):
 
 
 def _recipe(self, output_dir, cmake_args, module_name):
+    """Return the compile recipe of the kernels and its directory, made once per key."""
     from pykokkos.core import module_setup
     directory = Path(module_setup.BASE_DIR) / "jit" / _key(self, cmake_args)
     path = directory / "recipe.json"
@@ -515,7 +543,7 @@ def _recipe(self, output_dir, cmake_args, module_name):
 
 
 def _read_variables(path):
-    """KEY = value lines of a file written by CMake (flags.make)"""
+    """Return the KEY = value lines of a file written by CMake (flags.make)."""
     values = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if "=" in line and not line.lstrip().startswith("#"):
@@ -525,19 +553,19 @@ def _read_variables(path):
 
 
 def _configure(output_dir, cmake_args, module_name):
-    """compile and link lines of the kernels from a CMake configure of this kernel"""
+    """Return the compile and link lines of the kernels, from a CMake configure of this kernel."""
     build = output_dir / "build"
     _run(["cmake", "-B", str(build), "-S", str(output_dir)] + list(cmake_args))
     target = build / "CMakeFiles" / (module_name + ".dir")
     flags = _read_variables(target / "flags.make")
     link = shlex.split((target / "link.txt").read_text().strip().splitlines()[0])
 
-    # the directory of the kernel (-I<output_dir>/..) is added per kernel
+    # The directory of the kernel (-I<output_dir>/..) is added per kernel
     kernel_dir = os.path.realpath(output_dir.parent)
     includes = [t for t in shlex.split(flags.get("CXX_INCLUDES", ""))
                 if not (t.startswith("-I") and os.path.realpath(t[2:]) == kernel_dir)]
 
-    # the headers included first by the kernel (#include <...> not of the kernel), in their order
+    # Headers included first by the kernel (#include <...> not of the kernel), in their order
     headers = []
     for line in (output_dir / "bindings.cpp").read_text().splitlines():
         line = line.strip()
@@ -559,7 +587,7 @@ def _configure(output_dir, cmake_args, module_name):
 
 
 def _precompiled_header(recipe, directory):
-    """HEADER.gch with the compile line of the kernels; False if it cannot be made"""
+    """Make HEADER.gch with the compile line of the kernels; return False if it cannot be made."""
     if not recipe["headers"]:
         return False
     header = directory / HEADER
@@ -575,7 +603,7 @@ def _precompiled_header(recipe, directory):
 
 
 def _compile(self, output_dir, recipe, directory):
-    """compile bindings.cpp of a kernel and link its module, moved in place once complete"""
+    """Compile bindings.cpp of a kernel and link its module, moved in place once complete."""
     build = output_dir / "build"
     build.mkdir(exist_ok=True)
     obj = build / "bindings.o"

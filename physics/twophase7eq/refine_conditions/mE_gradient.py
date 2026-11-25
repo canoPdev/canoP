@@ -1,15 +1,12 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""mE_gradient: relative jump of the mixture total energy (canoP-legacy)
-
-indicator: relative jump between the cells ia and ib of the ghosted blocks Ug (conservative) and Qg
-(primitive, computed when NEEDS_PRIMITIVE)."""
+"""mE_gradient: relative jump of the total energy per unit volume mgEg + mlEl."""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
-#: the indicator reads the primitive variables Qg
+#: True when the indicator reads the primitive variables Qg.
 NEEDS_PRIMITIVE = False
 
 

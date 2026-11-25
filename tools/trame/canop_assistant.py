@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""MCP access to canoP studio.
+"""MCP server of canoP studio, for AI agents.
 
-The tools (parameters, build, run, logs, view, statistics, images of the
-view) are served over MCP (streamable HTTP, bearer token), so that an agent
-such as Claude Code drives the running studio, and the browser shows every
-change live.
+The tools (parameters, build, run, logs, campaigns, view, statistics, images of the view) are
+served over MCP (streamable HTTP, bearer token), so that an agent such as Claude Code drives the
+running studio while the browser shows every change live. The MCP bridge (canop_mcp_bridge.py)
+imports this module alone, without trame, for TOOLS and SYSTEM_PROMPT.
 
 install(app, port) is called by canop_app.main() with the application module.
 """
@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-# tools/ (canop_core, standard library only): canop_app puts it in sys.path, the MCP bridge
+# tools/ holds canop_core (standard library only): canop_app puts it in sys.path, but the MCP bridge
 # (canop_mcp_bridge.py) imports this module alone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import canop_core  # noqa: E402
@@ -109,10 +109,12 @@ class ToolError(Exception):
 
 
 def _state():
+    """The trame state of the studio."""
     return app.state
 
 
 def _settings_dict():
+    """Settings as a dict, with the resolved build and run directories and the run shown."""
     s = app.current_settings()
     d = s.to_dict()
     d["build_dir_resolved"] = s.build
@@ -122,6 +124,11 @@ def _settings_dict():
 
 
 def _arg(args, name, kind, default=None, required=False):
+    """Argument `name` of a tool call, checked against `kind` (string, integer, number or boolean).
+
+    Return `default` when it is absent; raise ToolError when it is required and absent, or of
+    another type.
+    """
     value = args.get(name, default)
     if value is None:
         if required:
@@ -143,11 +150,13 @@ def _arg(args, name, kind, default=None, required=False):
 
 
 def _require_data():
+    """Raise ToolError when no results are loaded."""
     if not _state().has_data:
         raise ToolError("no results loaded: call open_results() first")
 
 
 def _time_index(args, default):
+    """Time index of `args`, negative from the last time step, checked against the results."""
     i = _arg(args, "time_index", "integer", default)
     n = len(app.results.times)
     if i < 0:
@@ -158,7 +167,8 @@ def _time_index(args, default):
 
 
 # --------------------------------------------------------------------------
-# tool implementations: each returns (json-able data, png bytes or None)
+# tool implementations: t_<name> implements the tool <name> of TOOLS and
+# returns (JSON data, PNG bytes or None)
 # --------------------------------------------------------------------------
 
 
@@ -224,8 +234,9 @@ def t_get_parameters(args):
             if k["set"] or include_defaults:
                 rows.append({"section": sec["name"], "key": k["key"], "value": k["value"] if k["set"] else None,
                              "code_default": k["default"], "type": k["type"], "status": k["status"]})
-                if k.get("choices"):
-                    rows[-1]["choices"] = k["choices"]
+                for name in ("description", "choices", "value_doc"):
+                    if k.get(name):
+                        rows[-1][name] = k[name]
     if section and include_defaults and not rows:
         # a section absent from the ini: what the code reads in it
         model = app.core.ini_model(_state().ini_text or "")
@@ -233,6 +244,8 @@ def t_get_parameters(args):
             if s == section:
                 rows.append({"section": s, "key": k, "value": None, "code_default": entry["default"],
                              "type": entry["type"], "status": "default"})
+                if app.core.describe(entry, s, k, model):
+                    rows[-1]["description"] = app.core.describe(entry, s, k, model)
                 if app.core.choices_for(entry, model):
                     rows[-1]["choices"] = ", ".join(app.core.choices_for(entry, model))
     return {"ini_path": _state().ini_path, "parameters": rows}, None
@@ -412,8 +425,10 @@ def t_set_view(args):
 
 
 def _current_polydata():
-    """Polydata of the current view, cut by the slice plane in 3D (also in
-    surface mode, which has no 2D picture)."""
+    """Return the polydata of the current view, the axes of its plane and a label of the cut.
+
+    In 3D it is cut by the slice plane, also in surface mode, which has no 2D picture.
+    """
     from vtkmodules.vtkCommonDataModel import vtkPlane
     from vtkmodules.vtkFiltersCore import vtkCutter
     from vtkmodules.vtkFiltersGeometry import vtkDataSetSurfaceFilter
@@ -445,7 +460,7 @@ def _current_polydata():
 
 
 def render_view_png(width=1000):
-    """PNG of the current field, drawn with matplotlib (no OpenGL needed)."""
+    """Return a PNG of the current field, drawn with matplotlib (no OpenGL needed), and its description."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -507,6 +522,7 @@ def t_get_view_image(args):
 
 
 def _cell_measure(data):
+    """Return the area (2D) or volume (3D) of each cell, and the name of the measure."""
     from vtkmodules.util.numpy_support import vtk_to_numpy
     from vtkmodules.vtkFiltersVerdict import vtkCellSizeFilter
 
@@ -623,11 +639,6 @@ async def t_wait_for_job(args):
 
 
 # --------------------------------------------------------------------------
-# tool table, shared by MCP and the in-app assistant
-# --------------------------------------------------------------------------
-
-
-# --------------------------------------------------------------------------
 # campaigns (signac / signac-flow projects, see canop_campaign)
 # --------------------------------------------------------------------------
 
@@ -635,6 +646,7 @@ async def t_wait_for_job(args):
 
 
 def _campaign(args):
+    """Name of an existing campaign given in `args`; raise ToolError otherwise."""
     name = _arg(args, "name", "string", required=True)
     if name not in app.canop_campaign.campaign_names():
         raise ToolError("unknown campaign %r, existing: %s" % (name, app.canop_campaign.campaign_names()))
@@ -684,6 +696,7 @@ def t_create_campaign(args):
 
 
 def _sweep_text(sweep):
+    """Sweep as lines 'section.key = v1, v2', from such text or from {'section.key': [v1, v2]}."""
     if isinstance(sweep, dict):
         lines = []
         for key, values in sweep.items():
@@ -715,7 +728,7 @@ def t_add_runs(args):
 
 
 async def t_wait_campaign(args):
-    """Wait until no run of the campaign is queued or running (or timeout)."""
+    """Wait until no run of the campaign is queued or running, or until the timeout."""
     c = app.canop_campaign
     name = _campaign(args)
     timeout = max(10, min(_arg(args, "timeout_s", "integer", 900), 1800))
@@ -778,7 +791,14 @@ def t_show_run(args):
             "hint": "the view tools (set_view, get_view_image, field_statistics) now work on this run"}, None
 
 
+# --------------------------------------------------------------------------
+# tool table: (name, description, JSON schema of the arguments, function),
+# served by the MCP server and listed by the MCP bridge
+# --------------------------------------------------------------------------
+
+
 def _obj(props=None, required=None):
+    """JSON schema of an object with these properties and no others."""
     schema = {"type": "object", "properties": props or {}, "additionalProperties": False}
     if required:
         schema["required"] = required
@@ -816,7 +836,8 @@ TOOLS = [
     ("get_parameters",
      "Parameters of the ini in the editor, with the default value and type read in the sources (C++ and the "
      "physics in Python: the parameters of every option, e.g. blast.radius) and whether the code reads each "
-     "key; choices: the valid values of an option for the model of the ini (physics.initial_condition, ...). "
+     "key; description: the role of the key; choices: the valid values of an option for the model of the ini "
+     "(physics.initial_condition, ...), value_doc: the summary of the file of its value. "
      "include_defaults also lists unset keys the code reads.",
      _obj({"section": {"type": "string"}, "include_defaults": {"type": "boolean"}}), t_get_parameters),
     ("set_parameters",
@@ -914,7 +935,7 @@ _HANDLERS = {name: fn for name, _, _, fn in TOOLS}
 
 
 async def call_tool(name, args):
-    """Run a tool. Returns (text, png bytes or None, is_error)."""
+    """Run a tool; return (text, PNG bytes or None, is_error)."""
     fn = _HANDLERS.get(name)
     if fn is None:
         return "unknown tool %r" % name, None, True
@@ -957,7 +978,7 @@ class _BearerAuth:
 
 
 def mcp_token():
-    """Persistent token, so that the MCP client configuration survives restarts."""
+    """Token of the MCP server, kept in a file so that the configuration of the clients survives restarts."""
     path = os.path.join(app.CONFIG_DIR, "mcp_token")
     try:
         with open(path, encoding="utf-8") as fd:
@@ -975,6 +996,7 @@ def mcp_token():
 
 
 def build_mcp_app(token):
+    """ASGI application of the MCP server, behind the bearer token check."""
     import mcp_types as types
     from mcp.server.lowlevel import Server
 
@@ -997,6 +1019,7 @@ def build_mcp_app(token):
 
 
 async def serve_mcp(port, token):
+    """Serve the MCP server on 127.0.0.1:`port` with uvicorn."""
     import uvicorn
 
     class _Server(uvicorn.Server):
@@ -1009,7 +1032,7 @@ async def serve_mcp(port, token):
 
 
 def install(application, mcp_port):
-    """Register the MCP server; returns the MCP token."""
+    """Register the MCP server, started with the trame server; return the MCP token."""
     global app
     app = application
     st, ctrl = app.state, app.ctrl

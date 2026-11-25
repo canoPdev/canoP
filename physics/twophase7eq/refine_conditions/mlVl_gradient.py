@@ -1,15 +1,12 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""mlVl_gradient: relative jump of the momentum of liquid, max over the components
-
-indicator: relative jump between the cells ia and ib of the ghosted blocks Ug (conservative) and Qg
-(primitive, computed when NEEDS_PRIMITIVE)."""
+"""mlVl_gradient: relative jump of the momentum of the liquid mlVl, max over the components."""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
-#: the indicator reads the primitive variables Qg
+#: True when the indicator reads the primitive variables Qg.
 NEEDS_PRIMITIVE = False
 
 

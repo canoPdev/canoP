@@ -1,10 +1,17 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""square_transport: a square of gas (m_in) in liquid (m_out) transported at velocity V
+"""square_transport: square of gas in liquid, transported at a uniform velocity.
 
-initial_state: the primitive state at x, y, z; ip: the parameters of params (ICParameters, the
-names of the dictionary)."""
+Inside the box xmin <= x < xmax, ymin <= y < ymax (and zmin <= z < zmax in 3D) the fluid is pure gas
+of density m_in (ag = 1), outside it is pure liquid of density m_out (ag = 0), at the uniform
+pressure P and velocity (Vx, Vy, Vz). Parameters (section ``[square_transport]``):
+
+- ``xmin``, ``xmax``, ``ymin``, ``ymax``, ``zmin``, ``zmax``: bounds of the box;
+- ``m_in``, ``m_out``: densities of the gas and of the liquid;
+- ``P``: pressure;
+- ``Vx``, ``Vy``, ``Vz``: velocity.
+"""
 import pykokkos as pk
 
 from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
@@ -12,7 +19,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     res["xmin"] = get_real("square_transport", "xmin", 0.2)

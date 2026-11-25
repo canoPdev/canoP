@@ -1,25 +1,25 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Visualisation of THIS RUN in canoP studio: interface of the Visualisation
-tab (toolbar, 3D view, legend, time bar) and the overlays drawn on the field.
+"""Visualisation of THIS RUN in canoP studio: the Visualisation tab and its overlays.
 
-Each run directory has its own copy (canoP_view.py, next to canoP_fields.py),
-made from tools/trame/run_view/ the first time the run is shown: changing it
-changes this run only. The studio reloads it as soon as it is saved (interface
-rebuilt through the open connection, view redrawn, no restart).
+The tab holds the toolbar, the 3D view, the legend and the time bar; the overlays are drawn on the
+field. Each run directory has its own copy (canoP_view.py, next to canoP_fields.py), made from
+tools/trame/run_view/ the first time the run is shown: changing it changes this run only. The
+studio reloads it as soon as it is saved: the interface is rebuilt through the open connection and
+the view redrawn, without a restart.
 
-`app` is the canop_app module (state, ctrl, results, widgets...), set by the
-studio when it loads this file.
+`app` is the canop_app module (state, ctrl, results, widgets...), set by the studio when it loads
+this file.
 
-Overlay of this template: arrows of the velocity in the plane shown (2D domain,
-or slice of a 3D run), sampled on a regular grid ("Vitesse" in the toolbar;
-show_arrows and arrow_density of the MCP tools).
+Overlay of this template: arrows of the velocity in the plane shown (2D domain, or slice of a 3D
+run), sampled on a regular grid ("Vitesse" in the toolbar; show_arrows and arrow_density of the MCP
+tools).
 
-To add an overlay: a state default in DEFAULTS, its keys in SAVED_KEYS (kept
-in canoP_view.json) and REDRAW_KEYS (recompute the overlays when they change),
-its computation in update_overlays, its representation in view_tab, and its
-matplotlib drawing in draw_overlays_mpl (images of the MCP tools).
+To add an overlay: a state default in DEFAULTS, its keys in SAVED_KEYS (kept in canoP_view.json)
+and REDRAW_KEYS (the overlays are recomputed when they change), its computation in
+update_overlays, its representation in view_tab, and its matplotlib drawing in draw_overlays_mpl
+(images of the MCP tools).
 """
 
 import numpy as np
@@ -30,14 +30,14 @@ DEFAULTS = {"show_arrows": False, "arrow_density": 25, "arrows": None}
 SAVED_KEYS = ("show_arrows", "arrow_density")
 REDRAW_KEYS = ("show_arrows", "arrow_density")
 
-# the velocity: the first (x, y, z) arrays found in the outputs or canoP_fields.py (twophase7eq: that
-# of the gas, Vg), else momentum / density
+# velocity: the first (x, y, z) arrays found in the outputs or canoP_fields.py (twophase7eq: that of
+# the gas, Vg), else momentum / density
 VELOCITY_NAMES = [("V_x", "V_y", "V_z"), ("v_x", "v_y", "v_z"), ("u_x", "u_y", "u_z"), ("vx", "vy", "vz"),
                   ("velocity_x", "velocity_y", "velocity_z"), ("Vg_x", "Vg_y", "Vg_z"), ("Vl_x", "Vl_y", "Vl_z")]
 MOMENTUM_NAMES = [(("mV_x", "mV_y", "mV_z"), "m"), (("rho_vx", "rho_vy", "rho_vz"), "rho"),
                   (("rhoV_x", "rhoV_y", "rhoV_z"), "rho")]
 
-_arrows = {"points": np.zeros((0, 3)), "vectors": np.zeros((0, 3)), "step": 1.0}  # for draw_overlays_mpl
+_arrows = {"points": np.zeros((0, 3)), "vectors": np.zeros((0, 3)), "step": 1.0}  # last arrows, for draw_overlays_mpl
 
 
 # --------------------------------------------------------------------------
@@ -46,7 +46,7 @@ _arrows = {"points": np.zeros((0, 3)), "vectors": np.zeros((0, 3)), "step": 1.0}
 
 
 def _velocity_names(cd):
-    """(names of the components, name of the density or None) present in the cell data, or None."""
+    """Return (names of the components, name of the density or None) found in the cell data, or None."""
     for names in VELOCITY_NAMES:
         if cd.GetArray(names[0]) is not None and cd.GetArray(names[1]) is not None:
             return names, None
@@ -57,7 +57,7 @@ def _velocity_names(cd):
 
 
 def _plane(data):
-    """(axes of the plane, coordinate along the normal or None in 2D), or None (3D surface: no arrows)."""
+    """Return (axes of the plane shown, (normal axis, coordinate) or None in 2D), or None for a 3D surface."""
     state = app.state
     bounds = data.GetBounds()
     if bounds[5] - bounds[4] <= 0:
@@ -70,8 +70,11 @@ def _plane(data):
 
 
 def _sample(data, names, density, n_long):
-    """Points of a regular grid of the plane shown (n_long along its longest side) and the velocity there
-    (values of the cells that contain them): (points (n, 3), vectors (n, 3), axes of the plane, spacing)."""
+    """Sample the velocity on a regular grid of the plane shown, with n_long points along its longest side.
+
+    Each point takes the value of the cell that contains it. Return (points (n, 3), in-plane vectors
+    (n, 3), axes of the plane, grid spacing), or None when no plane is shown.
+    """
     from vtkmodules.vtkCommonCore import vtkPoints
     from vtkmodules.vtkCommonDataModel import vtkPolyData
     from vtkmodules.vtkFiltersCore import vtkProbeFilter
@@ -118,8 +121,10 @@ def _sample(data, names, density, n_long):
 
 
 def _arrow_lines(pts, vec, step, dims):
-    """vtkPolyData of the arrows (shaft and two strokes of the head), the largest 0.9 step long, centred on
-    their point."""
+    """Return the vtkPolyData of the arrows (shaft and two strokes of the head), centred on their points.
+
+    The longest arrow is 0.9 grid spacing long. Return None when there is no arrow to draw.
+    """
     from vtkmodules.vtkCommonCore import vtkPoints
     from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
     from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
@@ -191,6 +196,7 @@ def draw_overlays_mpl(ax, dims):
 
 
 def view_tab():
+    """Build the Visualisation tab: toolbar, 3D view, legend and time bar."""
     v3, html, vtkw, ctrl, BLUR = app.v3, app.html, app.vtkw, app.ctrl, app.BLUR
     with html.Div(classes="d-flex flex-column", style="height: 100%"):
         with v3.VToolbar(density="compact", color="surface", classes="px-2 border-b"):

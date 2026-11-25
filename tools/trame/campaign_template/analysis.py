@@ -8,7 +8,7 @@ tools/trame/campaign_template/ when the campaign is created: changing it
 changes the analysis of this campaign only. The studio reloads it as soon as
 it is saved.
 
-The studio gives the points of the graph: the chosen metric (y, from the
+The studio passes the points of the graph: the chosen metric (y, from the
 signac documents job.doc["metrics"]) against the chosen parameter (x), one
 point per run with metrics, sorted by x: [(x, y, run id), ...].
 
@@ -22,7 +22,7 @@ point per run with metrics, sorted by x: [(x, y, run id), ...].
 
 
 def analyse(points, x, y):
-    """The values of the graph (add here what this campaign needs: convergence, fits...)."""
+    """Return the values shown in the panel; add here what this campaign needs (convergence, fits...)."""
     return {"lines": [{"x": "%g" % px, "y": "%.6g" % py, "run": rid} for px, py, rid in points]}
 
 
@@ -31,6 +31,7 @@ def draw(ax, points, result, x, y):
 
 
 def panel(app):
+    """Build the right panel: a table of the points in state.an_result."""
     v3, html = app.v3, app.html
     html.Div("Aucune valeur.", v_if="!an_result || !an_result.lines.length",
              classes="text-caption text-medium-emphasis pa-2")

@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""conductivity: thermal conduction flux of each phase (eos_g/l.kappa)
+"""conductivity: heat flux ``-a_k kappa_k grad T_k`` of each phase k.
 
-diffusion_flux: adds the flux along x to F (rotated: q the state at the face, the mean of the two
-cells; g0, g1, g2 the gradients of the primitive variables at the face along x, y, z, unlimited:
-g0 the difference of the two cells, g1 and g2 the mean of their centred differences); inv_dt:
-inverse of its stable time step."""
+With ``param.eos_g.kappa`` and ``param.eos_l.kappa``, ``a_g = ag`` and ``a_l = 1 - ag``. Inverse
+stable time step: the max over the phases of ``kappa_k / (rho_k Cv_k h^2)``.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)

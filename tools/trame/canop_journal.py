@@ -1,22 +1,20 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Journal tab of canoP studio: the whole log of a run (or of the build),
-kept up to date while it is written, with a search.
+"""Journal tab of canoP studio: the whole log of a run or of the build, followed live, with a search.
 
-Build logs: <build>/canoP_build.log is rewritten by each build and removed
-with the build directory, so each finished build is copied to
-<config>/build_logs/<date>_<model>_<result>.log (the last MAX_BUILD_LOGS are
-kept); the Compilation view chooses between the current one and those.
+Build logs: <build>/canoP_build.log is rewritten by each build and removed with the build
+directory, so the log of each finished build is copied to
+<config>/build_logs/<date>_<model>_<result>.log (the last MAX_BUILD_LOGS are kept); the Compilation
+view chooses between the current log and those copies.
 
-The whole file is sent once to the page (when the tab is shown, when the log
-shown changes, after a reload of the interface), then only what is appended,
-through a small JavaScript call: the log is never resent as a whole while the
-run goes on. The search runs on the server and gives the matching lines, with
-their context on click.
+The whole file is sent to the page once (when the tab is shown, when the log shown changes, after a
+reload of the interface), then only what is appended, through a small JavaScript call: the log is
+never sent again as a whole while the run goes on. The search runs on the server and returns the
+matching lines, with their context on click.
 
-This file is reloaded by the running studio as soon as it is saved
-(interface rebuilt through the open connection).
+The running studio reloads this file as soon as it is saved (the interface is rebuilt through the
+open connection).
 """
 
 import asyncio
@@ -39,6 +37,7 @@ _js = {"eval": None}
 
 
 def bind(application):
+    """Attach this module to the studio (the canop_app module): state defaults, handlers, watcher."""
     global app
     app = application
     for key, value in DEFAULTS.items():
@@ -48,9 +47,9 @@ def bind(application):
     app.ctrl.journal_set_run = set_run_log
     app.ctrl.journal_context = context
     app.ctrl.journal_mounted = _mounted  # the log box of the page has just been created: send it all
-    # each handler once (they call the current code of this module, even after a reload)
+    # register each handler once: they call the current code of this module, even after a reload
     done = app.__dict__.setdefault("_canop_journal_registered", set())
-    if getattr(app, "_canop_journal_handlers", False):  # registered by an earlier version
+    if getattr(app, "_canop_journal_handlers", False):  # handlers registered by an earlier version of this module
         done.update({"search", "source", "tab", "client"})
     handlers = {
         "search": lambda: app.state.change("jr_search", "jr_regex")(lambda **kw: _on_search(**kw)),
@@ -70,10 +69,12 @@ def bind(application):
 
 
 def _resend():
+    """Send the whole log at the next push."""
     _sent["full"] = True
 
 
 def _mounted(*_):
+    """The log box of the page was created: send it the whole log."""
     _sent["mounted"] = True
     _sent["full"] = True
 
@@ -84,15 +85,17 @@ def _mounted(*_):
 
 
 def build_log():
+    """Path of the current build log."""
     return os.path.join(app.current_settings().build, app.core.BUILD_LOG)
 
 
 def archive_dir():
+    """Directory of the archived build logs."""
     return os.path.join(app.CONFIG_DIR, "build_logs")
 
 
 def archive_build_log(result, started=None):
-    """Copy the current build log to the archive; returns its path or None."""
+    """Copy the current build log to the archive; return its path, or None if there is no log."""
     src = build_log()
     if not os.path.isfile(src):
         return None
@@ -111,7 +114,7 @@ def archive_build_log(result, started=None):
 
 
 def archive_current_build_log():
-    """At start: keep the log of the last build if it is not archived yet."""
+    """At start, archive the log of the last build unless it is running or already archived."""
     src = build_log()
     if not os.path.isfile(src):
         return
@@ -133,6 +136,7 @@ def archive_current_build_log():
 
 
 def list_build_logs():
+    """List the build logs in state.jr_build_logs: the current one, then the archived ones, newest first."""
     state = app.state
     items = [{"title": "compilation en cours ou dernière (%s)" % app.core.BUILD_LOG, "value": build_log()}]
     if os.path.isdir(archive_dir()):
@@ -172,8 +176,10 @@ def show(path, title=""):
 
 
 def set_run_log(path, title=""):
-    """The run whose log the Journal shows (the run of the editor); stays on
-    the build log if that is what is shown. path "" for no run."""
+    """Set the run whose log the Journal shows (the run of the editor); path "" for no run.
+
+    The Journal stays on the build log if that is what it shows.
+    """
     state = app.state
     state.jr_run_path = path
     state.jr_run_title = title or (os.path.dirname(path) if path else "")
@@ -185,6 +191,7 @@ def set_run_log(path, title=""):
 
 
 def _on_source(jr_source, **_):
+    """Switch the Journal between the run log and the build logs."""
     state = app.state
     if jr_source == "build":
         state.jr_run_path, state.jr_run_title = state.jr_path, state.jr_title
@@ -209,6 +216,7 @@ def _on_tab(main_tab, **_):
 
 
 def _matcher():
+    """Return a function that tells whether a line matches the search, or None without a search."""
     state = app.state
     text = state.jr_search or ""
     if not text:
@@ -225,6 +233,7 @@ def _matcher():
 
 
 def _on_search(**_):
+    """Search the log shown; the matching lines go to state.jr_matches (at most MAX_MATCHES)."""
     state = app.state
     state.jr_error = ""
     state.jr_context = None
@@ -246,7 +255,7 @@ def _on_search(**_):
 
 
 def context(number):
-    """Lines around line `number` of the log shown."""
+    """Show the lines around line `number` of the log shown (state.jr_context)."""
     state = app.state
     lo, hi = max(1, int(number) - CONTEXT), int(number) + CONTEXT
     lines = []
@@ -268,6 +277,7 @@ def context(number):
 
 
 def _human(size):
+    """Size in bytes as text, in French units (o, ko, Mo, Go)."""
     for unit in ("o", "ko", "Mo"):
         if size < 1024:
             return "%.0f %s" % (size, unit) if unit == "o" else "%.1f %s" % (size, unit)
@@ -307,6 +317,7 @@ def _push():
 
 
 async def _watch(token):
+    """Every second, archive the log of a finished build and send the new lines of the log shown."""
     while _token["value"] == token:
         await asyncio.sleep(1.0)
         try:
@@ -321,6 +332,7 @@ _token = {"value": 0}
 
 
 def start_watch():
+    """Start the watcher; a reload or a new bind of this module replaces it."""
     token = getattr(app, "_canop_journal_watch", 0) + 1
     app._canop_journal_watch = token
     _token["value"] = token
@@ -336,8 +348,8 @@ def start_watch():
 
 # template expressions only see a few globals: the page is reached with trame's utils.get('document')
 APPEND_JS = (  # a function: Vue calls it with the data sent by the server
-    # the log is split in blocks of 1000 lines with content-visibility: auto, so that the browser only lays out
-    # the blocks on screen (a whole log of several MB in one text took more than a second to show again)
+    # the log is split into blocks of 1000 lines with content-visibility: auto, so that the browser lays out
+    # only the blocks on screen (a log of several MB in a single text takes more than a second to show again)
     "(ev) => { const doc = utils.get('document'); const el = doc.getElementById('canop-journal');"
     " if (!el || !ev) return; if (ev.reset) el.textContent = ''; let text = ev.text; const N = 1000;"
     " while (text.length) {"
@@ -354,9 +366,10 @@ APPEND_JS = (  # a function: Vue calls it with the data sent by the server
 
 
 def logs_tab():
+    """Build the Journal tab."""
     v3, html, ctrl, client = app.v3, app.html, app.ctrl, app.client
     _js["eval"] = client.JSEval(exec=APPEND_JS)
-    _sent["mounted"] = False  # the interface is new: its log box will ask for everything when it appears
+    _sent["mounted"] = False  # interface rebuilt: its log box asks for the whole log when it appears
     with v3.VContainer(fluid=True, classes="pa-3 d-flex flex-column", style="height: 100%"):
         with html.Div(classes="d-flex align-center ga-3 mb-2"):
             with v3.VBtnToggle(v_model=("jr_source",), mandatory=True, density="compact", variant="outlined",
@@ -402,5 +415,5 @@ def logs_tab():
                  classes="text-caption mt-1 text-truncate")
         # the content of the tab only exists in the page while it is shown: what was sent before is lost,
         # so ask for the whole log when it appears (after the log box above)
-        # (type emit: else it only logs)
+        # (type "emit": otherwise the monitor only logs the events)
         client.LifeCycleMonitor(type="emit", events=("['mounted']",), mounted=(ctrl.journal_mounted,))

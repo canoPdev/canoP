@@ -1,10 +1,10 @@
-{# Submission script of a canoP campaign: the same as canoP studio's, from the
+{# Submission script of a canoP campaign, built like that of canoP studio from the
    project document (key "launch", written by the studio at each submission). #}
 {% extends base_script %}
 {% block header %}
-{# one run per script: its own execution settings (directives of the "run" operation of project.py,
-   from the run's state point "launch", else the project document); the studio's #SBATCH lines
-   follow, except those the run replaces #}
+{# One run per script, with its own execution settings (directives of the operation "run" of
+   project.py: those of the run, else those of the project document), then the #SBATCH lines of
+   the studio, except those the run replaces. #}
 {% set op = operations|first %}
 #!/bin/bash
 #SBATCH --job-name="{{ id }}"
@@ -38,7 +38,7 @@
 {% endfor %}
 {% endblock header %}
 {% block project_header %}
-{# no "set -u" (flow's default): the module scripts of Lmod read unset variables #}
+{# No "set -u" (the default of flow): the module scripts of Lmod read unset variables. #}
 set -e
 
 cd {{ project.path|quote_argument }}

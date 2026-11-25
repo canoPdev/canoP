@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""gravity: rate source of the gravity param.gravity_x, y, z (model.py gravity)
+"""gravity: source ``m g`` of the momentum and ``m g.V`` of the energy, ``m = mg + ml``.
 
-source: w += dt S(q), q the state at the beginning of the stage."""
+The gravity ``g`` is ``param.gravity_x``, ``param.gravity_y``, ``param.gravity_z`` (parameters of
+the model).
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)

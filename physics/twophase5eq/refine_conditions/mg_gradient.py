@@ -1,15 +1,12 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""mg_gradient: relative jump of the mass of gas (canoP-legacy)
-
-indicator: relative jump between the cells ia and ib of the ghosted blocks Ug (conservative) and Qg
-(primitive, computed when NEEDS_PRIMITIVE)."""
+"""mg_gradient: relative jump of the partial density of the gas mg."""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
-#: the indicator reads the primitive variables Qg
+#: True when the indicator reads the primitive variables Qg.
 NEEDS_PRIMITIVE = False
 
 

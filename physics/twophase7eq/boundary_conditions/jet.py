@@ -1,14 +1,18 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""jet: inlet state (jet.rhog_in, rhol_in, ag_in, Pg_in, Pl_in, V_in) in a disc (centre x_c,
-y_c, z_c, radius) of the face jet.face, reflective walls elsewhere
+"""jet: inlet of a jet in a disc of one face of the domain, reflective walls elsewhere.
 
-Cells outside the domain: ghost_state (face of the domain, xout the abscissa of the outside cell,
-xa, ya, za and h the centre and size of the inside cell adjacent to the face, uadj its state,
-umirror the state of the inside cell mirrored through the face). Faces of the domain: wall_kind,
-the treatment of the face of the inside cell (x, y, z, h) (model.py wall_face_state). bp: the
-parameters of params (BCParameters, the names of the dictionary).
+The cells of the inlet (``in_jet``) take the inlet state (imposed state, wall kind 4); the rest of
+the faces are reflective walls (wall kind 1). Parameters (section ``[jet]``, defaults in SI units):
+
+- ``face``: face of the inlet (0 xmin, 1 xmax, 2 ymin, 3 ymax, 4 zmin, 5 zmax);
+- ``x_c``, ``y_c``, ``z_c``: centre of the inlet;
+- ``radius``: radius of the inlet;
+- ``rhog_in``, ``rhol_in``: densities of the gas and of the liquid of the inlet state;
+- ``ag_in``: gas volume fraction of the inlet state;
+- ``Pg_in``, ``Pl_in``: pressures of the gas and of the liquid of the inlet state;
+- ``Vx_in``, ``Vy_in``, ``Vz_in``: velocity of both phases of the inlet state.
 """
 import pykokkos as pk
 
@@ -17,7 +21,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     res["face"] = get_int("jet", "face", 0)
@@ -42,7 +46,7 @@ def params(dim):
 
 @pk.function
 def in_jet(x: float, y: float, z: float, h: float, bp: BCParameters, dim: int) -> int:
-    """cells of the jet inlet: within the radius of the centre, or holding the centre of the jet"""
+    """Return 1 for a cell of the inlet: within the radius of the centre, or holding the centre."""
     centre_in_cell: int = 1
     if bp.x_c < x - 0.5 * h or bp.x_c > x + 0.5 * h:
         centre_in_cell = 0
@@ -62,7 +66,7 @@ def in_jet(x: float, y: float, z: float, h: float, bp: BCParameters, dim: int) -
 
 @pk.function
 def jet_state(bp: BCParameters, dim: int) -> Prim:
-    """the inlet state: rhog, rhol, ag, Pg, Pl, V"""
+    """Return the primitive state of the inlet."""
     return two_phase_state(bp.rhog_in, bp.rhol_in, bp.ag_in, bp.Pg_in, bp.Pl_in, bp.Vx_in, bp.Vy_in, bp.Vz_in, dim)
 
 

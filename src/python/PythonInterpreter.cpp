@@ -2,6 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+/**
+ * \file PythonInterpreter.cpp
+ * \brief Embedded Python interpreter and the module `canop_cpp` imported by the Python physics.
+ */
 #include <algorithm>
 #include <csignal>
 #include <cstdlib>
@@ -29,6 +33,7 @@ namespace
 std::unique_ptr<py::scoped_interpreter> g_interpreter;
 canop::Settings const *                 g_settings = nullptr;
 
+//! Settings of the run, read by `canop_cpp`.
 canop::Settings const &
 settings()
 {
@@ -37,10 +42,10 @@ settings()
   return *g_settings;
 }
 
-//! memory of the arrays of canoP: that of the default execution space of Kokkos
+//! Memory space of the arrays of canoP: that of the default execution space of Kokkos.
 using ArrayMemory = Kokkos::DefaultExecutionSpace::memory_space;
 
-//! name of that memory space for pykokkos (pk.HostSpace, pk.CudaSpace, ...)
+//! Name of that memory space for pykokkos (pk.HostSpace, pk.CudaSpace, ...).
 std::string
 memory_space_name()
 {
@@ -57,9 +62,13 @@ memory_space_name()
   return ArrayMemory::name();
 }
 
-//! a copy of a numpy array in the memory of the arrays of canoP, as a numpy array of the same shape
-//! and type on that memory (released with it). On a GPU its data is device memory: the array is
-//! only given to pykokkos (a view of that memory space), never read in Python.
+/**
+ * \brief Copy of a numpy array in the memory space of the arrays of canoP.
+ *
+ * The result is a numpy array of the same shape and type that owns that memory. On a GPU its data
+ * is device memory: the array is only given to pykokkos (as a view of that memory space), never
+ * read in Python.
+ */
 py::array
 device_copy(py::array const & a)
 {
@@ -79,7 +88,13 @@ device_copy(py::array const & a)
 
 } // namespace
 
-//! the parameters of the run, recorded as those read by the C++ code; the memory of the arrays
+/**
+ * \brief Module `canop_cpp`, imported by the Python physics.
+ *
+ * `get_real`, `get_int`, `get_string`, `get_bool` read the parameters of the run (recorded in
+ * Settings like those read by the C++ code); `memory_space` and `device_copy` give the memory
+ * space of the arrays of canoP.
+ */
 PYBIND11_EMBEDDED_MODULE(canop_cpp, m)
 {
   m.doc() = "parameters of the run of canoP (input file), memory of its arrays";
@@ -98,14 +113,15 @@ namespace canop::python
 std::string
 physics_directory()
 {
-  // relative: to the directory of the run (canoP studio gives canoP_physics, the copy of the run)
+  // a relative path is relative to the working directory of the run (canoP studio sets
+  // canoP_physics, the copy of the physics of the run)
   char const * const dir = std::getenv("CANOP_PHYSICS_DIR");
   if (dir == nullptr || *dir == '\0')
     return CANOP_PHYSICS_DIR;
   return std::filesystem::absolute(dir).lexically_normal().string();
 }
 
-//! start the interpreter (once per process)
+//! Start the interpreter and load the package `physics` (once per process).
 static void
 start()
 {
@@ -113,8 +129,8 @@ start()
     return;
 
   // pykokkos compiles the kernels with cmake in child processes, which inherit the signal mask of
-  // this thread. cmake (libuv) learns the end of its own children from SIGCHLD only: with SIGCHLD
-  // blocked here, it waits forever (no CPU used) at its first command (seen in a Slurm job)
+  // this thread. cmake (libuv) detects the end of its own children through SIGCHLD only: when
+  // SIGCHLD is blocked (as in some Slurm jobs), it waits forever, idle, at its first command
   sigset_t chld, previous;
   sigemptyset(&chld);
   sigaddset(&chld, SIGCHLD);
@@ -146,8 +162,8 @@ start()
     }
   }
 
-  // the Kokkos of canoP for the kernels compiled by pykokkos, and the directory of the compiled
-  // kernels (shared by the runs)
+  // the Kokkos of canoP for the kernels compiled by pykokkos, and the cache directory of the
+  // compiled kernels (shared by the runs)
   auto environ = py::module_::import("os").attr("environ");
   environ.attr("setdefault")("PK_KOKKOS_LIB_PATH", CANOP_KOKKOS_LIB_DIR);
   environ.attr("setdefault")("CANOP_PYKOKKOS_CACHE", CANOP_PYKOKKOS_CACHE_DIR);
@@ -155,8 +171,8 @@ start()
   if (std::string(CANOP_OPENMP_ROOT).size() > 0)
     environ.attr("setdefault")("OpenMP_ROOT", CANOP_OPENMP_ROOT);
 
-  // the package physics (the models), loaded from its directory (without the sources of canoP in
-  // sys.path): physics_directory()
+  // the package physics (the models), loaded from physics_directory() without adding the sources
+  // of canoP to sys.path
   const std::string directory = physics_directory();
   auto              util = py::module_::import("importlib.util");
   py::list          locations;

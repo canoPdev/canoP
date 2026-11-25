@@ -26,10 +26,11 @@
 namespace canop
 {
 
+//! Integer coordinates of a cell in a block.
 template <size_t dim>
 using ICoord = Kokkos::Array<int32_t, dim>;
 
-//! unravel a linear index in a box of sizes n (X fastest)
+//! Coordinates of a linear index in a box of sizes n (x fastest).
 template <size_t dim, typename S>
 KOKKOS_INLINE_FUNCTION ICoord<dim>
 unravel(int32_t index, S const & n)
@@ -43,7 +44,7 @@ unravel(int32_t index, S const & n)
   return c;
 }
 
-//! memory access with dimension independent coordinates
+//! Variable ivar of cell c of octant iOct in a block array, in 2D or 3D.
 template <size_t dim, typename A>
 KOKKOS_INLINE_FUNCTION real_t &
 at(A const & a, ICoord<dim> const & c, int ivar, int32_t iOct)
@@ -54,6 +55,7 @@ at(A const & a, ICoord<dim> const & c, int ivar, int32_t iOct)
     return a(c[IX], c[IY], c[IZ], ivar, iOct);
 }
 
+//! c shifted by s cells along dir.
 template <size_t dim>
 KOKKOS_INLINE_FUNCTION ICoord<dim>
 shifted(ICoord<dim> c, int dir, int s)
@@ -62,6 +64,7 @@ shifted(ICoord<dim> c, int dir, int s)
   return c;
 }
 
+//! Kokkos and kalypsso-core types of the kernels.
 template <size_t dim, typename device_t>
 struct KernelTypes
 {
@@ -75,6 +78,7 @@ struct KernelTypes
   using amrflags_view_t = typename kalypsso::AMRContext<dim, device_t>::amrflags_view_t;
 };
 
+//! ICoord from a size or shift of kalypsso-core.
 template <size_t dim, typename S>
 KOKKOS_INLINE_FUNCTION ICoord<dim>
 to_icoord(S const & s)
@@ -85,6 +89,7 @@ to_icoord(S const & s)
   return c;
 }
 
+//! Number of cells of a box of sizes n.
 template <size_t dim>
 KOKKOS_INLINE_FUNCTION int32_t
 num_cells(ICoord<dim> const & n)
@@ -96,10 +101,12 @@ num_cells(ICoord<dim> const & n)
 }
 
 /**
- * Loop over the cells of the blocks first .. first + nblocks - 1: f(iOct, c) for every cell c of
- * the box of sizes n starting at shift (shift = -g with g ghost layers). The parallel policy of
- * every cell kernel is defined here: a flat range over the cells of all the blocks (default) or
- * one team per block (CANOP_BLOCK_TEAM_POLICY, to be benchmarked on GPU).
+ * \brief Parallel loop over the cells of the blocks first to first + nblocks - 1.
+ *
+ * Calls f(iOct, c) for every cell c of the box of sizes n that starts at shift (shift = -g for g
+ * ghost layers). The parallel policy of every cell kernel is defined here: a flat range over the
+ * cells of all the blocks, or one team per block when canoP is configured with the CMake option
+ * `CANOP_BLOCK_TEAM_POLICY`.
  */
 template <size_t dim, typename exec_space, typename F>
 void
@@ -137,7 +144,7 @@ for_each_cell(std::string const & name,
 #endif
 }
 
-//! cell length of octant iOct (block of bx cells)
+//! Cell length of octant iOct (blocks of bx cells per direction).
 template <size_t dim, typename keys_t>
 KOKKOS_INLINE_FUNCTION real_t
 cell_length(keys_t const & keys, int32_t iOct, int bx, real_t scaling_factor)

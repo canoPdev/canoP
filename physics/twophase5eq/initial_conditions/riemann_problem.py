@@ -1,10 +1,17 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""riemann_problem: two states separated by the plane x = x0
+"""riemann_problem: two uniform states separated by the plane x = x0.
 
-initial_state: the primitive state at x, y, z; ip: the parameters of params (ICParameters, the
-names of the dictionary)."""
+Parameters (section ``[riemann_problem]``):
+
+- ``x0``: position of the discontinuity;
+- ``mg_left``, ``ml_left``, ``ag_left``, ``P_left``: partial densities of the gas and of the liquid,
+  gas volume fraction and pressure for x < x0;
+- ``Vx_left``, ``Vy_left``, ``Vz_left`` (3D): velocity for x < x0;
+- ``mg_right``, ``ml_right``, ``ag_right``, ``P_right``, ``Vx_right``, ``Vy_right``, ``Vz_right``
+  (3D): the same for x >= x0.
+"""
 import pykokkos as pk
 
 from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
@@ -12,7 +19,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     res["x0"] = get_real("riemann_problem", "x0", 0.5)

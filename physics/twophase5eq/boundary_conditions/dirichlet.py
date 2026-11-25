@@ -1,13 +1,16 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""dirichlet: imposed state mg, ml, ag, P, V of each face (face0.mg, ...)
+"""dirichlet: imposed state on each face of the domain.
 
-Cells outside the domain: ghost_state (face of the domain, xout the abscissa of the outside cell,
-xa, ya, za and h the centre and size of the inside cell adjacent to the face, uadj its state,
-umirror the state of the inside cell mirrored through the face). Faces of the domain: wall_kind,
-the treatment of the face of the inside cell (x, y, z, h) (model.py wall_face_state). bp: the
-parameters of params (BCParameters, the names of the dictionary).
+The ghost cells hold the imposed state of their face, which is also the face state of the hyperbolic
+flux (wall kind 4). Parameters (section ``[dirichlet]``), for each face f from 0 to 5 (0 xmin,
+1 xmax, 2 ymin, 3 ymax, 4 zmin, 5 zmax):
+
+- ``face<f>.mg``, ``face<f>.ml``: partial densities of the gas and of the liquid;
+- ``face<f>.ag``: gas volume fraction;
+- ``face<f>.P``: pressure;
+- ``face<f>.Vx``, ``face<f>.Vy``, ``face<f>.Vz`` (3D): velocity.
 """
 import pykokkos as pk
 
@@ -16,7 +19,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     res["face0_mg"] = get_real("dirichlet", "face0.mg", 1.0)
@@ -72,7 +75,7 @@ def params(dim):
 
 @pk.function
 def dirichlet_state(bp: BCParameters, face: int, dim: int) -> Prim:
-    """the state of the face: mg, ml, ag, P, V"""
+    """Return the imposed primitive state of the face."""
     q: Prim = zero_prim()
     if face == 0:
         q = Prim(bp.face0_mg, bp.face0_ml, bp.face0_P, 0.0, bp.face0_ag, bp.face0_Vx, bp.face0_Vy,

@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""hll: HLL flux, with the interface terms of each cell
+"""hll: HLL approximate Riemann solver, with the interface terms of the Baer-Nunziato model.
 
-riemann: the left (GL) and right (GR) fluxes of a face along x (states rotated: face states qL, qR,
-states of the two cells uL, uR), GL and GR are zero at the call."""
+The wave speeds ``SL`` and ``SR`` are the min of ``u - c`` and the max of ``u + c`` over the two
+phases and the two face states. The non-conservative interface terms (``add_interface_terms`` of
+``model.py``) use the interface velocity and pressure of each cell and the volume fraction at the
+face ``(SR agL - SL agR) / (SR - SL)``.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
@@ -12,13 +15,16 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 @pk.function
 def hll_component(SL: float, SR: float, fl: float, fr: float, ul: float, ur: float) -> float:
+    """Return the HLL flux of one variable from the fluxes fl, fr and the states ul, ur."""
     return (SR * fl - SL * fr + SR * SL * (ur - ul)) / (SR - SL)
 
 
 @pk.function
 def flux_hll(ql: Prim, qr: Prim, p: Params, dim: int, F: Cons) -> float:
-    """HLL flux of the conservative part; returns the volume fraction at the face used by the
-    non-conservative interface terms"""
+    """Add to F the HLL flux along x of the conservative part; return the volume fraction at the face.
+
+    The volume fraction at the face weights the non-conservative interface terms.
+    """
     agl: float = ql.ag
     agr: float = qr.ag
     rgl: float = ql.mg / agl
@@ -97,6 +103,7 @@ def flux_hll(ql: Prim, qr: Prim, p: Params, dim: int, F: Cons) -> float:
 
 @pk.function
 def riemann(qL: Prim, qR: Prim, uL: Cons, uR: Cons, p: Params, dim: int, GL: Cons, GR: Cons) -> None:
+    """Riemann solver of the face: the HLL flux plus the interface terms of each cell."""
     F: Cons = zero_cons()
     alpha: float = flux_hll(qL, qR, p, dim, F)
     add_cons(GL, F)

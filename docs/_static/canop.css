@@ -1,0 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 canoP authors */
+/* SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception */
+.sidebar-logo { max-width: 85%; }
+table.docutils td, table.docutils th { vertical-align: top; }
+table.canop-params td:first-child { white-space: nowrap; }

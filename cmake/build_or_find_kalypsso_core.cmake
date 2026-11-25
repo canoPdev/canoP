@@ -38,9 +38,8 @@ if(CANOP_KALYPSSO_CORE_BUILD)
       GIT_REPOSITORY https://github.com/pkestene/kalypsso-core-priv.git
       GIT_TAG main)
   else()
-    # Cuda with the shared Kokkos of canoP (cmake/pykokkos.cmake): no relocatable device code, the
-    # device functions of kalypsso-core must be in its headers. The patch does it (only for Cuda
-    # without relocatable device code), until kalypsso-core has it.
+    # Cuda with the shared Kokkos of canoP (cmake/pykokkos.cmake): no relocatable device code, so the
+    # device functions of kalypsso-core must be in its headers; the patch moves them there.
     if(KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "Cuda")
       set(CANOP_KALYPSSO_CORE_PATCH
           ${PROJECT_SOURCE_DIR}/cmake/patches/kalypsso-core-cuda-device-code-in-headers.patch)

@@ -1,10 +1,19 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""allregime: all-regime flux (low Mach correction)
+"""allregime: all-regime flux, with an optional low Mach correction, and the transport of ag.
 
-riemann: the left (GL) and right (GR) fluxes of a face along x (states rotated: face states qL, qR,
-states of the two cells uL, uR), GL and GR are zero at the call."""
+Acoustic solver with the impedances ``aL = mL cL`` and ``aR = mR cR`` of the face states, ``c`` the
+sound speed of the mixture::
+
+    u* = (aL uL + aR uR - (PR - PL)) / (aL + aR)
+    P* = (aR PL + aL PR - theta aL aR (uR - uL)) / (aL + aR)
+
+with ``theta = min(|u*| / max(cL, cR), 1)`` when ``param.lowmach_correction_enabled`` is set, else
+1. The advected quantities are taken from the upwind face state. The volume fraction is transported
+in non-conservative form: its flux is the upwind ag times u*, minus ag of each cell times u*, so
+that GL and GR differ.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
@@ -12,7 +21,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 @pk.function
 def flux_allregime(ql: Prim, qr: Prim, p: Params, dim: int, F: Cons) -> float:
-    """all-regime flux (conservative part, with the upwind ag times u*); returns u*"""
+    """Add to F the all-regime flux along x, with the upwind ag times u*; return u*."""
     rl: float = ql.mg + ql.ml
     pl: float = ql.P
     ul: float = ql.vx
@@ -43,10 +52,11 @@ def flux_allregime(ql: Prim, qr: Prim, p: Params, dim: int, F: Cons) -> float:
 
 @pk.function
 def riemann(qL: Prim, qR: Prim, uL: Cons, uR: Cons, p: Params, dim: int, GL: Cons, GR: Cons) -> None:
+    """Riemann solver of the face: the flux, minus ag of each cell times u* in GL and GR."""
     F: Cons = zero_cons()
     u: float = flux_allregime(qL, qR, p, dim, F)
     add_cons(GL, F)
     add_cons(GR, F)
-    # non-conservative transport of the volume fraction: ag of each cell times u
+    # Non-conservative transport of the volume fraction: minus ag of each cell times u*
     GL.ag -= uL.ag * u
     GR.ag -= uR.ag * u

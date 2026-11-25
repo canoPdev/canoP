@@ -1,10 +1,15 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""blast: a sphere (centre x_c, y_c, z_c, radius) of state m_in, P_in in a fluid m_out, P_out
+"""blast: sphere of state (m_in, P_in) in a fluid (m_out, P_out), at rest.
 
-initial_state: the primitive state at x, y, z; ip: the parameters of params (ICParameters, the
-names of the dictionary)."""
+Parameters (section ``[blast]``):
+
+- ``x_c``, ``y_c``, ``z_c``: centre of the sphere;
+- ``radius``: radius of the sphere;
+- ``m_in``, ``P_in``: density and pressure inside the sphere;
+- ``m_out``, ``P_out``: density and pressure outside.
+"""
 import pykokkos as pk
 
 from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
@@ -12,7 +17,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     res["x_c"] = get_real("blast", "x_c", 0.5)

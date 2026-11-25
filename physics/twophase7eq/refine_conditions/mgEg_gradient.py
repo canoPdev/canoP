@@ -1,15 +1,12 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""mgEg_gradient: relative jump of the total energy of gas
-
-indicator: relative jump between the cells ia and ib of the ghosted blocks Ug (conservative) and Qg
-(primitive, computed when NEEDS_PRIMITIVE)."""
+"""mgEg_gradient: relative jump of the total energy per unit volume of the gas mgEg."""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
-#: the indicator reads the primitive variables Qg
+#: True when the indicator reads the primitive variables Qg.
 NEEDS_PRIMITIVE = False
 
 

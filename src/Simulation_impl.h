@@ -4,7 +4,7 @@
 
 /**
  * \file Simulation_impl.h
- * \brief Implementation of Simulation, included by canoP.cpp (one executable per dimension).
+ * \brief Member functions of Simulation, compiled with each executable (canoP.cpp).
  */
 #ifndef CANOP_SIMULATION_IMPL_H_
 #define CANOP_SIMULATION_IMPL_H_
@@ -36,6 +36,7 @@ using kalypsso::spdlog_mpi_rank; // used by the KALYPSSO_INFO macro
 using kalypsso::HydroParams;
 using kalypsso::ParallelEnv;
 
+//! Block sizes with g ghost layers on each side.
 template <size_t dim, typename device_t>
 static kalypsso::block_size_t<dim>
 ghosted_size(kalypsso::block_size_t<dim> b, int g)
@@ -79,7 +80,6 @@ Simulation<dim, device_t>::Simulation(ParallelEnv const & par_env,
   m_domain.xmin[IY] = settings.getReal("mesh", "ymin", 0.0);
   m_domain.xmin[IZ] = settings.getReal("mesh", "zmin", 0.0);
 
-  // the kernels that know the equations of the model (physics)
   m_physics = std::make_unique<Physics<dim, device_t>>(settings, m_model, mesh_context(false));
   const int ncons = m_physics->ncons();
   const int nprim = m_physics->nprim();
@@ -142,7 +142,8 @@ Simulation<dim, device_t>::init_condition()
   auto apply_ic = [&]() { m_physics->initial_condition(mesh_context(), m_U); };
   apply_ic();
 
-  // canoP-legacy initial refinement: adapt and initialize again, level by level
+  // refinement up to level_max: one AMR cycle per level, then the initial condition again on the
+  // new octants
   for (int level = m_params.level_min; level < m_params.level_max; ++level)
   {
     do_amr_cycle();
@@ -201,7 +202,7 @@ Simulation<dim, device_t>::update_mesh(bool reset_p4est_ghost)
   m_mesh_map->update_amr_mesh_info(m_amr_mesh->forest(), m_amr_mesh->ghost());
   m_mesh_map->update_conformal_status();
 
-  // local index of the mirror octants
+  // local index of the mirror octants (octants that are MPI ghosts of other ranks)
   auto       mirror_keys = m_mesh_map->mirror_orchard_keys();
   auto       hashmap = m_mesh_map->hashmap();
   const auto num_mirrors = static_cast<int32_t>(mirror_keys.extent(0));
@@ -246,7 +247,7 @@ Simulation<dim, device_t>::resize_auxiliary_data()
     if (m_physics->nonconservative())
       m_FluxesR[d].resize(num_owned + num_ghosts);
   }
-  // after each change of the mesh
+  // the physics keeps the geometry of the mesh
   m_physics->update_mesh(mesh_context());
 }
 
@@ -296,6 +297,7 @@ Simulation<dim, device_t>::fill_ghosted_cons(DataArrayBlock_t data, bool with_mp
   const auto info = m_mesh_map->get_amr_mesh_info();
   const auto num_owned = info.local_num_quadrants();
 
+  // ghost layers of the owned blocks from the neighbor octants (kalypsso-core)
   kalypsso::FillBlockGhostCellsFunctor<dim, device_t>::apply(m_config_map,
                                                              m_mesh_map->hashmap(),
                                                              m_mesh_map->orchard_keys(),
@@ -316,6 +318,7 @@ Simulation<dim, device_t>::fill_ghosted_cons(DataArrayBlock_t data, bool with_mp
   const auto block_len = m_Ug.flat_view().extent(0) / std::max<size_t>(1, m_Ug.data().num_quadrants());
   if (m_par_env.nRanks() > 1 and block_len > 0)
   {
+    // the ghosted blocks of the MPI ghost octants are those of the mirror octants of their owner:
     // gather the ghosted blocks of the mirror octants, exchange, scatter into the MPI ghosts
     auto src = m_Ug.flat_view();
     auto mg = m_Ug_mg.flat_view();
@@ -435,7 +438,7 @@ Simulation<dim, device_t>::euler_stage(DataArrayBlock_t Uin, DataArrayBlock_t Uo
   SlopesFunctor<dim, device_t>::apply(
     m_Qg, m_Sx, m_Sy, m_Sz, num_all, m_opt.limiter, m_opt.space_order == 2);
 
-  // fluxes of every direction (the faces of the domain with the boundary conditions)
+  // fluxes of every direction (boundary faces with the boundary conditions)
   const auto       mesh = mesh_context();
   DataArrayGhostedBlock_t const slopes[3] = { m_Sx, m_Sy, m_Sz };
   DataArrayBlock_t fluxes_right[3]; // conservative model: the right flux is the left one
@@ -445,7 +448,7 @@ Simulation<dim, device_t>::euler_stage(DataArrayBlock_t Uin, DataArrayBlock_t Uo
     m_physics->fluxes(mesh, int(dir), m_Ug, m_Qg, slopes, m_FluxesL[dir], fluxes_right[dir], dt);
   }
 
-  // update of the cells
+  // Uout = Uin + the differences of the fluxes
   Kokkos::deep_copy(Uout.logical_view(), Uin.logical_view());
   const UpdateFunctor<dim, device_t> update{
     typename KernelTypes<dim, device_t>::StencilHelper_t(
@@ -480,7 +483,7 @@ Simulation<dim, device_t>::time_step(real_t dt)
   else
     euler_stage(m_U, m_U2, dt);
 
-  // instantaneous relaxations (7 equations model), after the time step
+  // instantaneous relaxations (7-equation model), after the time step
   m_physics->relaxations(m_U, m_U2, num_owned, dt);
 
   Kokkos::deep_copy(m_U.logical_view(), m_U2.logical_view());
@@ -569,7 +572,7 @@ Simulation<dim, device_t>::save_solution_impl([[maybe_unused]] bool pure_checkpo
   m_hdf5_writer->write_amr_metadata(m_mesh_map->orchard_keys_host());
   m_hdf5_writer->write_scalar_attribute("run", "time", m_t);
   m_hdf5_writer->write_scalar_attribute("run", "iteration", m_iteration);
-  // parameters of the run (canoP settings read, as an ini file)
+  // parameters read during the run, as an ini file (Settings::str)
   m_hdf5_writer->write_scalar_attribute("canop", "settings", m_settings.str());
   for (int ivar = 0; ivar < m_physics->ncons(); ++ivar)
     m_hdf5_writer->write_quadrant_attribute(m_Uhost, ivar, cons[ivar], 0, num_owned);

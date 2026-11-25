@@ -1,15 +1,12 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Vg_gradient: relative jump of the velocity of gas, max over the components
-
-indicator: relative jump between the cells ia and ib of the ghosted blocks Ug (conservative) and Qg
-(primitive, computed when NEEDS_PRIMITIVE)."""
+"""Vg_gradient: relative jump of the velocity of the gas Vg, max over the components."""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
-#: the indicator reads the primitive variables Qg
+#: True when the indicator reads the primitive variables Qg.
 NEEDS_PRIMITIVE = True
 
 

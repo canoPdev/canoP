@@ -1,26 +1,36 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""The 7 equations model (Baer-Nunziato: two phases, each with its velocity, pressure and stiffened
-gas) written with pykokkos: states, parameters, equations of state, conversions, interface terms,
-reconstruction of the face states and treatment of the faces of the domain. The options of the
-input file are the files of the directories of the model (initial_conditions/<name>.py, ...), see
-../loops.py.
+"""Kernel functions of the twophase7eq model: states, equations of state, interface terms.
 
-  conservative variables: 0 mg, 1.. mgVg (dim), 1 + dim mgEg, 2 + dim ml, 3 + dim.. mlVl (dim),
-                          3 + 2 dim mlEl, 4 + 2 dim ag
-  primitive variables:    0 mg, 1.. Vg (dim), 1 + dim Pg, 2 + dim Tg, 3 + dim ml, 4 + dim.. Vl (dim),
-                          4 + 2 dim Pl, 5 + 2 dim Tl, 6 + 2 dim ag
-Parameters of the model: Params (make_params), from the named parameters ModelParameters
-(params of __init__.py): eos_g, eos_l, gravity, interface_mode (closure of the interface velocity
-and pressure).
+This file is compiled into every kernel of the model (``loops.py``), with the option files of the
+categories the kernel uses; the option files import it and call its functions.
+
+States (classes ``Prim`` and ``Cons``) and their arrays ``[octant][variable][cell]``, d being the
+dimension::
+
+    conservative  0 mg, 1..d mgVg, 1+d mgEg, 2+d ml, 3+d..2+2d mlVl, 3+2d mlEl, 4+2d ag
+    primitive     0 mg, 1..d Vg, 1+d Pg, 2+d Tg, 3+d ml, 4+d..3+2d Vl, 4+2d Pl, 5+2d Tl, 6+2d ag
+
+Equation of state of each phase k (g, l): stiffened gas with covolume b_k and reference energy q_k,
+with the phase density ``rho_k = m_k / a_k`` (``a_g = ag``, ``a_l = 1 - ag``) and the specific
+internal energy e_k::
+
+    P_k   = (gamma_k - 1) (e_k - q_k) / (1/rho_k - b_k) - gamma_k pinf_k
+    T_k   = (e_k - q_k - (1/rho_k - b_k) pinf_k) / Cv_k
+    c_k^2 = gamma_k (P_k + pinf_k) / (rho_k^2 (1/rho_k - b_k))
+
+The interface velocity and pressure of the non-conservative terms follow ``interface_mode`` (see
+``__init__.py``). ``Params`` (built by ``make_params``) holds the parameters of the model, from the
+named parameters ``ModelParameters`` (``params`` of ``__init__.py``).
 """
 import pykokkos as pk
 
 
 # =============================================================================
-# states, parameters and equations of state (stiffened gas of each phase)
+# States, parameters and equations of state (stiffened gas of each phase)
 # =============================================================================
+# Equation of state and transport coefficients of a phase
 @pk.classtype
 class Eos:
     def __init__(self, gamma: float, q: float, b: float, pinf: float, Cv: float, mu: float, eta: float, kappa: float):
@@ -34,6 +44,7 @@ class Eos:
         self.kappa: float = kappa
 
 
+# Primitive state: partial density, velocity, pressure and temperature of each phase, gas volume fraction
 @pk.classtype
 class Prim:
     def __init__(self, mg: float, vgx: float, vgy: float, vgz: float, Pg: float, Tg: float, ml: float, vlx: float,
@@ -53,6 +64,7 @@ class Prim:
         self.ag: float = ag
 
 
+# Conservative state: partial density, momentum and total energy of each phase, gas volume fraction
 @pk.classtype
 class Cons:
     def __init__(self, mg: float, mgx: float, mgy: float, mgz: float, Eg: float, ml: float, mlx: float, mly: float,
@@ -70,6 +82,7 @@ class Cons:
         self.ag: float = ag
 
 
+# Parameters of the model, built by make_params
 @pk.classtype
 class Params:
     def __init__(self, eg: Eos, el: Eos, gravity_x: float, gravity_y: float, gravity_z: float, mode: int):
@@ -84,14 +97,14 @@ class Params:
 
 @pk.function
 def make_params(m: ModelParameters) -> Params:
-    """the parameters of the model (ModelParameters: params of __init__.py)"""
+    """Return the parameters of the model from the named parameters (params of __init__.py)."""
     eg: Eos = Eos(m.eos_g_gamma, m.eos_g_q, m.eos_g_b, m.eos_g_pinf, m.eos_g_Cv, m.eos_g_mu, m.eos_g_eta, m.eos_g_kappa)
     el: Eos = Eos(m.eos_l_gamma, m.eos_l_q, m.eos_l_b, m.eos_l_pinf, m.eos_l_Cv, m.eos_l_mu, m.eos_l_eta, m.eos_l_kappa)
     return Params(eg, el, m.gravity_x, m.gravity_y, m.gravity_z, m.interface_mode)
 
 @pk.function
 def gravity(p: Params, d: int) -> float:
-    """component d of the gravity"""
+    """Return the component d of the gravity."""
     if d == 0:
         return p.gravity_x
     if d == 1:
@@ -101,36 +114,43 @@ def gravity(p: Params, d: int) -> float:
 
 @pk.function
 def zero_prim() -> Prim:
+    """Return a primitive state with every variable zero."""
     return Prim(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @pk.function
 def zero_cons() -> Cons:
+    """Return a conservative state with every variable zero."""
     return Cons(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @pk.function
 def eos_pressure(rho: float, eint: float, eos: Eos) -> float:
+    """Return the pressure from the density and the specific internal energy."""
     return (eos.gamma - 1.0) * (eint - eos.q) / (1.0 / rho - eos.b) - eos.gamma * eos.pinf
 
 
 @pk.function
 def eos_temperature(rho: float, eint: float, eos: Eos) -> float:
+    """Return the temperature from the density and the specific internal energy."""
     return ((eint - eos.q) - (1.0 / rho - eos.b) * eos.pinf) / eos.Cv
 
 
 @pk.function
 def eos_soundspeed(rho: float, p: float, eos: Eos) -> float:
+    """Return the sound speed from the density and the pressure."""
     return pk.sqrt(eos.gamma / (rho * rho) * (p + eos.pinf) / (1.0 / rho - eos.b))
 
 
 @pk.function
 def eos_eint(rho: float, p: float, eos: Eos) -> float:
+    """Return the specific internal energy from the density and the pressure."""
     return (p + eos.gamma * eos.pinf) / (eos.gamma - 1.0) * (1.0 / rho - eos.b) + eos.q
 
 
 @pk.function
 def vel(q: Prim, k: int, d: int) -> float:
+    """Return the velocity component d of the phase k (0 gas, 1 liquid)."""
     if k == 0:
         if d == 0:
             return q.vgx
@@ -146,6 +166,7 @@ def vel(q: Prim, k: int, d: int) -> float:
 
 @pk.function
 def set_vel(q: Prim, k: int, d: int, v: float) -> None:
+    """Set the velocity component d of the phase k (0 gas, 1 liquid)."""
     if k == 0:
         if d == 0:
             q.vgx = v
@@ -164,6 +185,7 @@ def set_vel(q: Prim, k: int, d: int, v: float) -> None:
 
 @pk.function
 def mom(u: Cons, k: int, d: int) -> float:
+    """Return the momentum component d of the phase k (0 gas, 1 liquid)."""
     if k == 0:
         if d == 0:
             return u.mgx
@@ -179,6 +201,7 @@ def mom(u: Cons, k: int, d: int) -> float:
 
 @pk.function
 def set_mom(u: Cons, k: int, d: int, v: float) -> None:
+    """Set the momentum component d of the phase k (0 gas, 1 liquid)."""
     if k == 0:
         if d == 0:
             u.mgx = v
@@ -197,6 +220,7 @@ def set_mom(u: Cons, k: int, d: int, v: float) -> None:
 
 @pk.function
 def cons_to_prim(c: Cons, p: Params, dim: int) -> Prim:
+    """Return the primitive state of the conservative state c."""
     ekin_g: float = 0.0
     ekin_l: float = 0.0
     q: Prim = zero_prim()
@@ -223,6 +247,7 @@ def cons_to_prim(c: Cons, p: Params, dim: int) -> Prim:
 
 @pk.function
 def prim_to_cons(q: Prim, p: Params, dim: int) -> Cons:
+    """Return the conservative state of the primitive state q."""
     ekin_g: float = 0.0
     ekin_l: float = 0.0
     c: Cons = zero_cons()
@@ -242,10 +267,11 @@ def prim_to_cons(q: Prim, p: Params, dim: int) -> Cons:
 
 
 # =============================================================================
-# arrays (the indices depend on the dimension)
+# Arrays (the indices depend on the dimension)
 # =============================================================================
 @pk.function
 def load_cons(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int) -> Cons:
+    """Return the conservative state of the cell ic of the octant iOct of the array A."""
     c: Cons = zero_cons()
     c.mg = A[iOct][0][ic]
     c.Eg = A[iOct][1 + dim][ic]
@@ -260,6 +286,7 @@ def load_cons(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int) -> Cons:
 
 @pk.function
 def store_cons(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int, c: Cons) -> None:
+    """Store the conservative state c in the cell ic of the octant iOct of the array A."""
     A[iOct][0][ic] = c.mg
     A[iOct][1 + dim][ic] = c.Eg
     A[iOct][2 + dim][ic] = c.ml
@@ -272,6 +299,7 @@ def store_cons(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int, c: Cons) -
 
 @pk.function
 def load_prim(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int) -> Prim:
+    """Return the primitive state of the cell ic of the octant iOct of the array A."""
     q: Prim = zero_prim()
     q.mg = A[iOct][0][ic]
     q.Pg = A[iOct][1 + dim][ic]
@@ -288,6 +316,7 @@ def load_prim(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int) -> Prim:
 
 @pk.function
 def store_prim(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int, q: Prim) -> None:
+    """Store the primitive state q in the cell ic of the octant iOct of the array A."""
     A[iOct][0][ic] = q.mg
     A[iOct][1 + dim][ic] = q.Pg
     A[iOct][2 + dim][ic] = q.Tg
@@ -301,12 +330,14 @@ def store_prim(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int, q: Prim) -
 
 
 # =============================================================================
-# time step
+# Time step
 # =============================================================================
 @pk.function
 def hyperbolic_inv_dt(q: Prim, p: Params, h: float, dim: int) -> float:
-    """inverse of the stable time step of the hyperbolic fluxes: max over the phases of
-    sum_d (c_k + |v_k,d|) / h"""
+    """Return the inverse stable time step of the hyperbolic fluxes, the max over the two phases.
+
+    For the phase k: ``sum_d (c_k + |V_k,d|) / h``.
+    """
     eg: Eos = p.eg
     el: Eos = p.el
     cg: float = eos_soundspeed(q.mg / q.ag, q.Pg, eg)
@@ -320,14 +351,15 @@ def hyperbolic_inv_dt(q: Prim, p: Params, h: float, dim: int) -> float:
 
 
 # =============================================================================
-# states of the problems: rhog, rhol, ag, Pg, Pl, Vx, Vy, Vz (the two phases at the same
-# velocity); mixture of mass m at pressure P; geometry
+# States of the problems and geometry
 # =============================================================================
 @pk.function
 def two_phase_state(rhog: float, rhol: float, ag: float, Pg: float, Pl: float, vx: float, vy: float, vz: float,
                     dim: int) -> Prim:
-    """state of densities rhog, rhol, gas volume fraction ag, pressures Pg, Pl, the two phases at
-    the velocity vx, vy, vz"""
+    """Return the state of phase densities rhog, rhol, gas volume fraction ag and pressures Pg, Pl.
+
+    The two phases move at the velocity (vx, vy, vz).
+    """
     q: Prim = zero_prim()
     q.ag = ag
     q.mg = rhog * q.ag
@@ -346,6 +378,7 @@ def two_phase_state(rhog: float, rhol: float, ag: float, Pg: float, Pl: float, v
 
 @pk.function
 def half_mixture(m: float, P: float) -> Prim:
+    """Return the state at rest of density m and pressure P, half gas and half liquid."""
     q: Prim = zero_prim()
     q.ag = 0.5
     q.mg = 0.5 * m
@@ -357,7 +390,7 @@ def half_mixture(m: float, P: float) -> Prim:
 
 @pk.function
 def dist2(x: float, y: float, z: float, xc: float, yc: float, zc: float, dim: int) -> float:
-    """squared distance to the point xc, yc, zc"""
+    """Return the squared distance from (x, y, z) to the point (xc, yc, zc), z ignored in 2D."""
     d2: float = 0.0
     d2 += (x - xc) * (x - xc)
     d2 += (y - yc) * (y - yc)
@@ -367,10 +400,11 @@ def dist2(x: float, y: float, z: float, xc: float, yc: float, zc: float, dim: in
 
 
 # =============================================================================
-# interface terms of the Baer-Nunziato model (closures: interface_mode)
+# Interface terms of the Baer-Nunziato model (closures: interface_mode)
 # =============================================================================
 @pk.function
 def interface_pressure(u: Cons, p: Params, dim: int) -> float:
+    """Return the interface pressure Pi of the state u (closure ``interface_mode``)."""
     eken1: float = 0.0
     eken2: float = 0.0
     for d in range(dim):
@@ -389,7 +423,7 @@ def interface_pressure(u: Cons, p: Params, dim: int) -> float:
 
 @pk.function
 def interface_velocity(u: Cons, mode: int) -> float:
-    """interface velocity along x (states rotated)"""
+    """Return the interface velocity Vi along x of the state u, rotated (closure mode)."""
     u1: float = u.mgx / u.mg
     u2: float = u.mlx / u.ml
     if mode == 1:
@@ -405,8 +439,10 @@ def interface_velocity(u: Cons, mode: int) -> float:
 
 @pk.function
 def add_interface_terms(F: Cons, u: Cons, alpha: float, p: Params, dim: int) -> None:
-    """non-conservative interface terms of the Baer-Nunziato model seen by a cell of state u
-    (rotated), alpha the volume fraction at the face"""
+    """Add to F the non-conservative interface terms seen by a cell of state u (rotated).
+
+    alpha is the volume fraction at the face.
+    """
     Ui: float = interface_velocity(u, p.mode)
     Pi: float = interface_pressure(u, p, dim)
     F.ag += alpha * Ui
@@ -417,10 +453,11 @@ def add_interface_terms(F: Cons, u: Cons, alpha: float, p: Params, dim: int) -> 
 
 
 # =============================================================================
-# reconstruction of the face states (MUSCL), rotations
+# Reconstruction of the face states (MUSCL), rotations
 # =============================================================================
 @pk.function
 def rotate_prim(q: Prim, d: int) -> None:
+    """Swap the velocity components x and d of both phases: the direction d becomes x, and back."""
     tg: float = q.vgx
     tl: float = q.vlx
     if d == 1:
@@ -437,6 +474,7 @@ def rotate_prim(q: Prim, d: int) -> None:
 
 @pk.function
 def rotate_cons(u: Cons, d: int) -> None:
+    """Swap the momentum components x and d of both phases: the direction d becomes x, and back."""
     tg: float = u.mgx
     tl: float = u.mlx
     if d == 1:
@@ -453,7 +491,7 @@ def rotate_cons(u: Cons, d: int) -> None:
 
 @pk.function
 def add_slope(q: Prim, S: pk.View3D[pk.double], iOct: int, ics: int, s: int, dim: int) -> None:
-    """MUSCL reconstruction: q += s/2 slope"""
+    """Add s/2 times the slope of the cell ics to q (MUSCL reconstruction)."""
     q.mg += 0.5 * s * S[iOct][0][ics]
     q.Pg += 0.5 * s * S[iOct][1 + dim][ics]
     q.Tg += 0.5 * s * S[iOct][2 + dim][ics]
@@ -468,7 +506,7 @@ def add_slope(q: Prim, S: pk.View3D[pk.double], iOct: int, ics: int, s: int, dim
 
 @pk.function
 def combine_prim(a: Prim, wa: float, b: Prim, wb: float, dim: int) -> Prim:
-    """wa a + wb b, variable by variable (state and gradients at a face for the diffusion fluxes)"""
+    """Return wa a + wb b, variable by variable (state and gradients at a face for the diffusion)."""
     q: Prim = zero_prim()
     q.mg = wa * a.mg + wb * b.mg
     q.Pg = wa * a.Pg + wb * b.Pg
@@ -486,7 +524,10 @@ def combine_prim(a: Prim, wa: float, b: Prim, wb: float, dim: int) -> Prim:
 @pk.function
 def face_state(Qg: pk.View3D[pk.double], S: pk.View3D[pk.double], iOct: int, c0: int, c1: int, c2: int, s: int,
                so2: int, bx: int, dim: int) -> Prim:
-    """state of the cell at its face of side s (+1: upper, -1: lower): MUSCL reconstruction"""
+    """Return the state of the cell (c0, c1, c2) at its face of side s (+1 upper, -1 lower).
+
+    MUSCL reconstruction: the state of the cell, plus half its slope at second order (so2 == 2).
+    """
     q: Prim = load_prim(Qg, iOct, cell_index(c0, c1, c2, bx + 4, 2, dim), dim)
     if so2 == 2:
         add_slope(q, S, iOct, cell_index(c0, c1, c2, bx + 2, 1, dim), s, dim)
@@ -494,13 +535,13 @@ def face_state(Qg: pk.View3D[pk.double], S: pk.View3D[pk.double], iOct: int, c0:
 
 
 # =============================================================================
-# walls: face states at the faces of the domain, kind of treatment (wall_kind of the
-# boundary condition): 1 reflect, 2 no-slip, 3 outflow, 4 imposed state (the state of the ghost
-# cell), 5 imposed pressure (the reconstructed state of the ghost cell)
+# Walls: face states at the faces of the domain. Kinds of treatment (wall_kind of the boundary
+# condition): 1 reflective, 2 no-slip, 3 outflow, 4 imposed state (the state of the ghost cell),
+# 5 imposed pressure (the reconstructed face state of the ghost cell)
 # =============================================================================
 @pk.function
 def reverse_momenta(u: Cons, d: int, dim: int) -> None:
-    """reverse the normal momenta (d), or all of them (d < 0), of the two phases"""
+    """Reverse the momentum component d of both phases, or every component when d < 0."""
     for k in range(2):
         for i in range(dim):
             if d < 0 or i == d:
@@ -509,7 +550,7 @@ def reverse_momenta(u: Cons, d: int, dim: int) -> None:
 
 @pk.function
 def reverse_velocities(q: Prim, d: int, noslip: int, dim: int) -> None:
-    """reverse the normal velocities (d), or all of them (noslip), of the two phases"""
+    """Reverse the velocity component d of both phases, or every component when noslip == 1."""
     for k in range(2):
         for i in range(dim):
             if noslip == 1 or i == d:
@@ -518,12 +559,16 @@ def reverse_velocities(q: Prim, d: int, noslip: int, dim: int) -> None:
 
 @pk.function
 def wall_face_state(kind: int, d: int, qin: Prim, qghost: Prim, qface: Prim, dim: int) -> Prim:
-    """ghost face state of a face of the domain of normal d: qin, the face state of the inside cell,
-    qghost, the state of the ghost cell, qface, the reconstructed face state of the ghost cell (kept
-    by the other kinds)"""
+    """Return the ghost face state at a face of the domain of normal d, for the kind of wall.
+
+    qin is the face state of the inside cell, qghost the state of the ghost cell and qface the
+    reconstructed face state of the ghost cell. Kinds 1 to 3 take qin, with the normal velocity (1)
+    or every velocity (2) reversed, or unchanged (3); kind 4 takes qghost; the other kinds keep
+    qface.
+    """
     q: Prim = qface
     if kind == 1 or kind == 2 or kind == 3:
-        # reflect, noslip, outflow: the inside face state, velocity reversed
+        # Reflective, no-slip, outflow: the inside face state, velocities reversed for the walls
         q = qin
         if kind != 3:
             noslip: int = 0
@@ -532,15 +577,18 @@ def wall_face_state(kind: int, d: int, qin: Prim, qghost: Prim, qface: Prim, dim
             reverse_velocities(q, d, noslip, dim)
     elif kind == 4:
         q = qghost
-    # kind 5: the reconstructed face state of the ghost cell (the ghost cells hold the imposed
-    # pressure at their centres: at the face, the imposed pressure of the face)
+    # Kind 5: the reconstructed face state of the ghost cell; the ghost cells hold the imposed
+    # pressure at their centres, so the face gets the imposed pressure of the face
     return q
 
 
 @pk.function
 def wall_gradient(kind: int, d: int, gin: Prim, dim: int) -> Prim:
-    """the difference along a direction tangential to a face of the domain of normal d in the ghost
-    cell: the mirror image of that of the inside cell gin (zero for an imposed state)"""
+    """Return the difference of the ghost cell along a direction tangential to a face of normal d.
+
+    It is the mirror image of that of the inside cell gin: gin with the normal velocity (kind 1) or
+    every velocity (kind 2) reversed, and zero for an imposed state (kind 4).
+    """
     g: Prim = gin
     if kind == 4:
         g = zero_prim()
@@ -553,16 +601,17 @@ def wall_gradient(kind: int, d: int, gin: Prim, dim: int) -> Prim:
 
 
 # =============================================================================
-# fluxes of a face, derived output fields
+# Fluxes of a face, derived output fields
 # =============================================================================
 @pk.function
 def derived_field(k: int, u: Cons, q: Prim, p: Params, dim: int) -> float:
-    """the derived output fields (variables of __init__.py): none"""
+    """Return the derived output field k (variables of __init__.py); this model has none."""
     return 0.0
 
 
 @pk.function
 def add_cons(F: Cons, D: Cons) -> None:
+    """Add the flux D to the flux F."""
     F.mg += D.mg
     F.mgx += D.mgx
     F.mgy += D.mgy
@@ -578,6 +627,7 @@ def add_cons(F: Cons, D: Cons) -> None:
 
 @pk.function
 def store_flux(A: pk.View3D[pk.double], iOct: int, f: int, dim: int, F: Cons, dtdx: float) -> None:
+    """Store the flux F times dtdx = dt / h in the face f of the octant iOct of the array A."""
     A[iOct][0][f] = F.mg * dtdx
     A[iOct][1 + dim][f] = F.Eg * dtdx
     A[iOct][2 + dim][f] = F.ml * dtdx
@@ -589,11 +639,14 @@ def store_flux(A: pk.View3D[pk.double], iOct: int, f: int, dim: int, F: Cons, dt
 
 
 # =============================================================================
-# refinement: relative jump of a scalar
+# Refinement: relative jump of a scalar
 # =============================================================================
 @pk.function
 def scalar_gradient(qi: float, qj: float) -> float:
-    """relative jump of a scalar between two neighbor cells, in [0, 1]"""
+    """Return the relative jump of a scalar between two neighbour cells, in [0, 1].
+
+    The jump is 0 when both values are below 0.001 in absolute value.
+    """
     mx: float = pk.fmax(pk.fabs(qi), pk.fabs(qj))
     if mx < 0.001:
         return 0.0

@@ -4,12 +4,20 @@
 
 /**
  * \file canoP.cpp
- * \brief canoP main: finite volume solver, the models are those of physics (onephase,
- *        twophase5eq, twophase7eq, ...).
+ * \brief Entry point of the executables `canoP_2d` and `canoP_3d`.
  *
- * Usage (as canoP-legacy): mpirun -np 4 ./canoP_2d settings.ini
- *                      or: mpirun -np 4 ./canoP_2d --ini settings.ini
- *                          ./canoP_2d --list     (available options of each model)
+ * Usage:
+ * \code{.sh}
+ * mpirun -np 4 ./canoP_2d settings.ini
+ * mpirun -np 4 ./canoP_2d --ini settings.ini
+ * ./canoP_2d --list
+ * ./canoP_2d --version
+ * \endcode
+ *
+ * The input file is parsed, translated into the parameters of kalypsso-core
+ * (to_kalypsso_settings()) and the simulation runs up to its final time. `--list` prints the
+ * options of every model of `physics/` with their valid values, `--version` the git revision and
+ * the build information.
  */
 #include <cstdlib>
 #include <exception>
@@ -27,7 +35,7 @@
 #include <kalypsso/utils/config/ConfigMap.h>
 #include <kalypsso/utils/log/kalypsso_log.h>
 
-#include <settings/LegacySettings.h>
+#include <settings/KalypssoSettings.h>
 #include <settings/Settings.h>
 #include <Simulation_impl.h>
 #include <python/PythonInterpreter.h>
@@ -41,6 +49,14 @@ namespace canop
 
 using kalypsso::spdlog_mpi_rank; // used by the KALYPSSO_INFO macro
 
+/**
+ * \brief Run a simulation in dimension dim.
+ *
+ * Logs the parameters read and warns about the keys of the input file that are never used, runs
+ * the time loop, writes the final output and its mesh (when outputs are enabled) and, unless
+ * `diagnostic.conservativity_checks = false`, logs the relative change of the volume integral of
+ * each conservative variable over the run.
+ */
 template <size_t dim>
 void
 run_simulation(kalypsso::ParallelEnv const & par_env, Settings const & settings)
@@ -50,7 +66,7 @@ run_simulation(kalypsso::ParallelEnv const & par_env, Settings const & settings)
 
   auto solver = std::make_unique<Simulation<dim, device_t>>(par_env, params, settings);
 
-  // every parameter is read: record and parameters of the input file never read
+  // the constructor has read every parameter: log them and the keys never read
   if (par_env.rank() == 0)
   {
     KALYPSSO_INFO("Parameters of the run:\n{}", settings.str());
@@ -97,6 +113,7 @@ run_simulation(kalypsso::ParallelEnv const & par_env, Settings const & settings)
   solver->print_monitoring_info_final();
 }
 
+//! Comma-separated names of a table of option values.
 template <typename E, size_t N>
 std::string
 names(Named<E> const (&table)[N])
@@ -107,6 +124,7 @@ names(Named<E> const (&table)[N])
   return res;
 }
 
+//! Comma-separated list of strings.
 std::string
 join(std::vector<std::string> const & v)
 {
@@ -116,8 +134,8 @@ join(std::vector<std::string> const & v)
   return res;
 }
 
-//! available options of a model (section [physics]): its options (files of
-//! physics/<model>) and its output variables
+//! Print the options of a model with their valid values (files of `physics/<model>/`) and its
+//! output variables.
 void
 list_options(std::ostream & os, std::string const & model, int dim)
 {
@@ -126,6 +144,7 @@ list_options(std::ostream & os, std::string const & model, int dim)
     os << "  " << option << ": " << values << "\n";
 }
 
+//! Print the numerical options of the solver and the options of every model (`--list`).
 void
 list_options(std::ostream & os)
 {
@@ -141,6 +160,7 @@ list_options(std::ostream & os)
 
 } // namespace canop
 
+//! Parse the command line, run the simulation and return the exit status.
 int
 main(int argc, char * argv[])
 {
@@ -190,12 +210,12 @@ main(int argc, char * argv[])
     if (input_filename.empty())
       input_filename = argv[1];
 
-    // the errors of the settings are the same on every rank: report them once and stop
+    // errors in the input file are raised on every rank: report them once and stop
     try
     {
       kalypsso::ConfigMap config_map = kalypsso::broadcast_parameters(input_filename);
       canop::Settings     settings(config_map);
-      canop::translate_legacy_settings(settings, CANOP_DIM);
+      canop::to_kalypsso_settings(settings, CANOP_DIM);
 
       canop::run_simulation<CANOP_DIM>(par_env, settings);
     }
@@ -205,7 +225,7 @@ main(int argc, char * argv[])
         std::cerr << "canoP: error: " << e.what() << "\n";
       status = EXIT_FAILURE;
     }
-    // the interpreter of the physics written with pykokkos, before Kokkos::finalize (par_env)
+    // stop the Python interpreter before Kokkos is finalized (destructor of par_env)
     canop::python::finalize();
   }
   return status;

@@ -1,10 +1,14 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""jet: the fluid at rest (the jet comes from the boundary condition jet)
+"""jet: uniform fluid at rest, into which the boundary condition jet injects the jet.
 
-initial_state: the primitive state at x, y, z; ip: the parameters of params (ICParameters, the
-names of the dictionary)."""
+Parameters (section ``[jet]``, defaults in SI units):
+
+- ``mg_out``, ``ml_out``: partial densities of the gas and of the liquid;
+- ``ag_out``: gas volume fraction;
+- ``P_out``: pressure.
+"""
 import pykokkos as pk
 
 from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
@@ -12,7 +16,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     res["mg_out"] = get_real("jet", "mg_out", 856.2)

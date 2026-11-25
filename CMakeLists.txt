@@ -84,11 +84,6 @@ if(CANOP_ENABLE_TESTING)
   add_subdirectory(test)
 endif()
 
-# add target canop-doc
-if(CANOP_BUILD_DOC)
-  add_subdirectory(doc)
-endif(CANOP_BUILD_DOC)
-
 # ##################################################################################################
 # Install ####
 # ##################################################################################################

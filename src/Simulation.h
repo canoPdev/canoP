@@ -4,33 +4,34 @@
 
 /**
  * \file Simulation.h
- * \brief Finite volume solver on block AMR, independent of the physical model.
+ * \brief Finite volume solver on block-structured AMR, independent of the physical model.
  *
- * Kokkos/kalypsso port of canoP-legacy Simulation<cons_t>. The model (simulation.model) is written
- * in Python with pykokkos (python/Physics.h, physics/<model>): its variables (numbers,
- * names, non-conservative products) are known at run time, its physics is in its kernels. The
- * numerical options are read from the [simulation] section of the input file (canoP-legacy names),
- * the files of the physics from the [physics] section.
+ * The model (`simulation.model`) is written in Python with pykokkos (`physics/<model>/`, see
+ * Physics): its variables (number, names, non-conservative products) are known at run time and
+ * its equations are in its kernels. The numerical options are read from the section `[simulation]`
+ * of the input file (SchemeOptions), the options of the physics from the section `[physics]`.
  *
- * Time step: the stages of the time integration, then the instantaneous relaxations.
+ * A time step applies the stages of the time integration, then the instantaneous relaxations.
+ * A stage \f$ U \to U + \Delta t\,(L(U) + S(U)) \f$ (Simulation::euler_stage) computes:
+ *  1. the ghost cells of the conservative state (two layers; the octants outside the domain hold
+ *     the boundary conditions of the physics) and the primitive variables (physics);
+ *  2. the limited slopes of the primitive variables (scheme/Slopes.h, `space_order = 2`); the
+ *     diffusion fluxes compute their own unlimited gradients at the faces;
+ *  3. for each direction, the left and right fluxes of the faces, boundary faces included
+ *     (physics);
+ *  4. the update of the cells with the fluxes of every direction (scheme/Update.h), conservative
+ *     at coarse/fine faces;
+ *  5. the rate sources \f$ S(U) \f$, such as gravity (physics).
  *
- * A stage U -> U + dt (L(U) + S(U)) (euler_stage) is:
- *  1. ghost cells of the conservative state (ghost width 2, boundary conditions of the physics in
- *     the cells outside the domain), primitive variables (physics);
- *  2. limited slopes of the primitive variables (scheme/Slopes.h, space_order = 2; the diffusion
- *     fluxes compute their unlimited gradients at the faces from the primitive variables);
- *  3. for each direction, left and right fluxes of the faces (physics, with the faces of the
- *     domain);
- *  4. update of the cells with the fluxes of every direction (scheme/Update.h), conservative at
- *     the coarse/fine faces;
- *  5. rate sources S(U) (gravity, physics).
- *
- * time_order = 1: one stage (forward Euler). time_order = 2: Runge-Kutta of order 2 (SSP, Heun),
- *   U1 = U^n + dt (L + S)(U^n),  U2 = U1 + dt (L + S)(U1),  U^{n+1} = (U^n + U2) / 2.
- * The instantaneous relaxations of the 7 equations model (projections on the equilibrium) are
- * applied to U^{n+1}. canoP-legacy used the MUSCL-Hancock predictor for time_order = 2, which needed
- * the physical flux and the gravity of each model; the stages only need the fluxes of the faces
- * and the sources.
+ * `time_order = 1` is one stage (forward Euler). `time_order = 2` is the strong stability
+ * preserving Runge-Kutta scheme of order 2 (Heun):
+ * \f[
+ *   U_1 = U^n + \Delta t\,(L + S)(U^n), \qquad
+ *   U_2 = U_1 + \Delta t\,(L + S)(U_1), \qquad
+ *   U^{n+1} = \frac{1}{2}\,(U^n + U_2).
+ * \f]
+ * The instantaneous relaxations of the 7-equation model (projections onto the equilibrium) are
+ * then applied to \f$ U^{n+1} \f$.
  */
 #ifndef CANOP_SIMULATION_H_
 #define CANOP_SIMULATION_H_
@@ -62,6 +63,15 @@
 namespace canop
 {
 
+/**
+ * \brief Finite volume solver of a model of `physics/` on the AMR mesh of kalypsso-core.
+ *
+ * \tparam dim      dimension (2 or 3)
+ * \tparam device_t Kokkos device of the data
+ *
+ * The state is stored in blocks of `bx * by (* bz)` cells, one block per octant of the p4est
+ * forest. kalypsso::SolverBase runs the time loop and calls the overridden member functions.
+ */
 template <size_t dim, typename device_t>
 class Simulation : public kalypsso::SolverBase
 {
@@ -75,103 +85,138 @@ public:
   using HDF5_Xdmf_Writer_t = kalypsso::HDF5_Xdmf_Writer<dim, device_t>;
 #endif
 
+  //! Read the options, load the physics, allocate the arrays and set the initial state (initial
+  //! condition or restart).
   Simulation(kalypsso::ParallelEnv const & par_env,
                      kalypsso::HydroParams const & params,
                      Settings const &              settings);
   ~Simulation() override = default;
 
+  //! `<model>_<dim>d`, for example `onephase_2d`.
   std::string
   solver_name() const override
   {
     return m_model + "_" + std::to_string(dim) + "d";
   }
 
+  //! Refine and coarsen the octants (refinement criterion of the physics), remap the state.
   void
   do_amr_cycle() override;
+  //! Repartition the octants among the MPI ranks, with their state.
   void
   do_load_balancing() override;
+  //! Stable time step of the local cells: `simulation.cfl` / max of 1/dt given by the physics.
   real_t
   compute_dt_local() override;
+  //! One iteration: AMR cycle, load balancing, outputs and monitoring when due, then a time step.
   void
   next_iteration_impl() override;
+  //! Write the state (HDF5/XDMF) and, unless pure_checkpoint, the fields of `io.write_variables`.
   void
   save_solution_impl(bool pure_checkpoint) override;
+  //! Log the number of octants per level.
   void
   print_monitoring_info() override;
+  //! Log the mesh, the timings and the number of cell updates per second.
   void
   print_monitoring_info_final() override;
 
-  //! write the p4est forest next to the last output (checkpoint)
+  //! Write the p4est forest next to the last output (restart file).
   void
   save_mesh();
 
+  //! Conservative state of the local octants.
   DataArrayBlock_t
   U()
   {
     return m_U;
   }
 
+  //! Keys, hash map and mesh information of the local octants.
   std::shared_ptr<kalypsso::MeshMap<dim, device_t>>
   mesh_map()
   {
     return m_mesh_map;
   }
 
-  //! sum over the owned cells of each conservative variable times the cell volume
+  //! Integral over the domain of each conservative variable (sum over the MPI ranks).
   std::vector<double>
   volume_integrals();
 
-  //! names of the conservative variables of the model
+  //! Names of the conservative variables of the model.
   std::vector<std::string> const &
   cons_names() const
   {
     return m_physics->cons_names();
   }
 
-  // public only because they launch kernels written as lambdas (KOKKOS_LAMBDA): Cuda does not
-  // allow a device lambda in a private or protected member function
+  // Public because they launch KOKKOS_LAMBDA kernels: CUDA does not allow a device lambda in a
+  // private or protected member function.
+
+  //! Update the mesh data after a change of the forest (and the p4est ghost layer when
+  //! reset_p4est_ghost is true).
   void
   update_mesh(bool reset_p4est_ghost);
-  //! ghost cells of the owned and MPI ghost octants (m_Ug), from U (synchronized)
+  /**
+   * \brief Fill m_Ug: the blocks of data with two ghost layers.
+   *
+   * \param data            state, synchronized (MPI ghost and outside octants filled)
+   * \param with_mpi_ghosts also fill the blocks of the MPI ghost octants (exchanged with their
+   *                        owners), otherwise the owned octants only
+   */
   void
   fill_ghosted_cons(DataArrayBlock_t data, bool with_mpi_ghosts);
 
 private:
+  //! Initial condition, refined level by level from `amr.level_min` to `amr.level_max`.
   void
   init_condition();
+  //! Mesh and state of the restart files `run.restart_filename` (.p4est and .h5).
   void
   init_restart();
+  //! Resize the state and the work arrays to the current mesh.
   void
   resize_solver_data();
+  //! Resize the work arrays to the current mesh and give its geometry to the physics.
   void
   resize_auxiliary_data();
+  //! Copy the state of the mirror octants into the MPI ghost octants of the other ranks.
   void
   synchronize_mpi_ghost_data(DataArrayBlock_t data);
+  //! State of the octants outside the domain (boundary conditions of the physics).
   void
   fill_boundaries(DataArrayBlock_t data);
+  //! Refinement flags of the owned octants (refinement criterion of the physics).
   void
   mark_cells();
+  //! Adapt the forest to the flags and remap the state onto the new octants.
   void
   adapt_mesh_and_remap();
-  //! Uout = Uin + dt (L(Uin) + S(Uin)) on the owned cells: ghost cells of Uin, fluxes, update, rate sources
+  /**
+   * \brief One forward Euler stage on the owned cells:
+   *        \f$ U_{out} = U_{in} + \Delta t\,(L(U_{in}) + S(U_{in})) \f$.
+   *
+   * Ghost cells and primitive variables of Uin, slopes, fluxes, update, rate sources.
+   */
   void
   euler_stage(DataArrayBlock_t Uin, DataArrayBlock_t Uout, real_t dt);
+  //! Advance m_U by dt: stages of the time integration, then relaxations.
   void
   time_step(real_t dt);
-  //! the mesh as seen by the physics (geometry only when with_mesh is false)
+  //! The mesh as seen by the physics (geometry only when with_mesh is false).
   MeshContext<dim, device_t>
   mesh_context(bool with_mesh = true) const;
 
   Settings const &            m_settings;
-  std::string                 m_model; //!< simulation.model
-  kalypsso::block_size_t<dim> m_block_sizes;
-  kalypsso::brick_size_t<dim> m_brick_sizes;
-  Kokkos::Array<bool, dim>    m_is_brick_periodic;
-  real_t                      m_scaling_factor;
-  DomainInfo                  m_domain;
+  std::string                 m_model;             //!< `simulation.model`
+  kalypsso::block_size_t<dim> m_block_sizes;       //!< cells per block in each direction
+  kalypsso::brick_size_t<dim> m_brick_sizes;       //!< trees of the brick in each direction
+  Kokkos::Array<bool, dim>    m_is_brick_periodic; //!< periodicity in each direction
+  real_t                      m_scaling_factor;    //!< length of a tree (`amr.ltree`)
+  DomainInfo                  m_domain;            //!< origin and lengths of the domain
 
   SchemeOptions m_opt;
-  //! the kernels that know the equations of the model (physics)
+  //! The kernels that know the equations of the model.
   std::unique_ptr<Physics<dim, device_t>> m_physics;
 
   std::shared_ptr<kalypsso::AMRmesh<dim>>            m_amr_mesh;
@@ -181,15 +226,17 @@ private:
 #endif
   kalypsso::AMRContext<dim, device_t> m_amr_context;
 
+  //! Current state, and the state at the end of the time step (also used to remap and balance).
   DataArrayBlock_t        m_U, m_U2;
-  DataArrayBlock_t        m_U1; //!< state after the first stage of the Runge-Kutta scheme (time_order = 2)
+  DataArrayBlock_t        m_U1; //!< state after the first Runge-Kutta stage (time_order = 2)
   DataArrayBlockHost_t    m_Uhost;
   DataArrayGhostedBlock_t m_Ug;    //!< conservative variables with ghost cells (owned + ghosts)
   DataArrayGhostedBlock_t m_Ug_mg; //!< same for the MPI exchange (mirrors + ghosts)
   DataArrayGhostedBlock_t m_Qg;    //!< primitive variables with ghost cells
+  //! Limited slopes of the primitive variables along x, y, z, with one ghost layer.
   DataArrayGhostedBlock_t m_Sx, m_Sy, m_Sz;
-  //! left and right fluxes of the faces of each direction (FluxesR only for the models with
-  //! non-conservative products, m_physics->nonconservative())
+  //! Left and right fluxes of the faces of each direction (FluxesR only for the models with
+  //! non-conservative products, m_physics->nonconservative()).
   DataArrayBlock_t        m_FluxesL[3], m_FluxesR[3];
   Kokkos::View<int32_t *, device_t> m_mirror_ids; //!< local index of the mirror octants
 

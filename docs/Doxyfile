@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Doxygen configuration of the C++ API of canoP: XML only, read by Breathe (conf.py).
+PROJECT_NAME           = canoP
+OUTPUT_DIRECTORY       = _build/doxygen
+INPUT                  = ../src
+FILE_PATTERNS          = *.h *.cpp
+RECURSIVE              = YES
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = YES
+JAVADOC_AUTOBRIEF      = YES
+QT_AUTOBRIEF           = YES
+GENERATE_HTML          = NO
+GENERATE_LATEX         = NO
+GENERATE_XML           = YES
+XML_OUTPUT             = xml
+XML_PROGRAMLISTING     = NO
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = KOKKOS_INLINE_FUNCTION= \
+                         KOKKOS_FUNCTION= \
+                         KOKKOS_FORCEINLINE_FUNCTION= \
+                         KOKKOS_LAMBDA=[=] \
+                         CANOP_DIM=2 \
+                         KALYPSSO_CORE_USE_MPI \
+                         KALYPSSO_CORE_USE_HDF5
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = NO

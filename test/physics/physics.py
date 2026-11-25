@@ -7,10 +7,10 @@
   physics.py outflow --exe-2d canoP_2d [--workdir DIR]
       a problem along x stays uniform along y with outflow (neuman) faces in y
   physics.py mirror --exe-2d canoP_2d [--workdir DIR]
-      a reflective wall is a symmetry plane, viscous fluxes included: the half
-      domain with the wall gives the half of the symmetric full domain
+      a reflective wall is a symmetry plane, viscous fluxes included: the half domain with the
+      wall gives the half of the symmetric full domain
   physics.py energy --exe-2d canoP_2d [--workdir DIR]
-      the relaxations of the 7 equations model conserve the masses and the total energy in a
+      the relaxations of the 7-equation model conserve the masses and the total energy in a
       closed domain
 
 Exit code 77 (CTest SKIP_RETURN_CODE) when numpy or h5py is missing.
@@ -33,6 +33,7 @@ from cases import RELAXATIONS, SHOCK_TUBE_5EQ, SHOCK_TUBE_7EQ, TWO_PHASE, WALLS,
 
 
 def read(path, names):
+    """cell centres (x, y as integers, in units of 2^-20) and the given variables of an output"""
     with h5py.File(path, "r") as f:
         xyz = f["unstructured_mesh/coordinates"][()][f["unstructured_mesh/connectivity"][()]].mean(axis=1)
         data = {n: f["celldata/" + n][()] for n in names}
@@ -40,12 +41,14 @@ def read(path, names):
 
 
 def check(name, value, tol):
+    """print a checked quantity; true if value <= tol"""
     ok = value <= tol
     print("  %-50s %.3e  %s" % (name, value, "ok" if ok else "FAILED (> %.1e)" % tol))
     return ok
 
 
 def outflow(args):
+    """Riemann problems along x with outflow faces in y (every model): no variation along y"""
     ok = True
     cases = [
         (Case("outflow_onephase", "settings_onephase_rarefaction", 5, 0.05, reference=None),
@@ -68,6 +71,8 @@ def outflow(args):
 
 
 def mirror(args):
+    """viscous blast with walls: the half domain [0, 0.5] x [0, 1] with a wall at x = 0.5 equals
+    the half x < 0.5 of the full domain, symmetric about x = 0.5 (onephase, twophase7eq)"""
     ok = True
     viscous = {"amr.periodic_x": 0, "amr.periodic_y": 0, "simulation.time_order": 2, "blast.x_c": 0.5, "blast.y_c": 0.4,
                "physics.diffusion_flux": "viscosity"}
@@ -98,6 +103,8 @@ def mirror(args):
 
 
 def energy(args):
+    """two-phase blast with walls and the relaxations of the 7-equation model: the integrals of
+    the masses and of the total energy are conserved"""
     case = Case("energy_twophase7eq", "settings_twophase7eq_blast", 5, 0.12, dict(TWO_PHASE, **WALLS, **RELAXATIONS),
                 reference=None)
     out = reg.run_canop(case, args.exe_2d, os.path.join(args.workdir, case.name))

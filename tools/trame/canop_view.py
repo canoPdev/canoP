@@ -6,17 +6,15 @@
 Each run directory holds its own copies of
     canoP_view.py    interface of the Visualisation tab and overlays
     canoP_fields.py  derived fields
-made from the templates of tools/trame/run_view/ the first time the run is
-shown (a new run starts from the templates; editing a template does not change
-the runs that already have their copies). Before the run directory exists, the
+made from the templates in tools/trame/run_view/ the first time the run is shown. Editing a template
+does not change the runs that already have their copies. Before the run directory exists, the
 templates are used.
 
-This module loads the files of the run shown, watches them and the run, and
-rebuilds the interface / redraws the view when they change: no restart of the
-studio, no reconnection of the page. A file that raises is reported and the
-previous version kept.
+This module loads the files of the run shown, watches them and the run, and rebuilds the interface
+or redraws the view when they change, without restarting the studio or reconnecting the page. A
+file that raises an error is reported and its previous version is kept.
 
-It is reloaded by the studio itself when it changes (canop_app.reload_fields).
+The studio reloads this module when it changes (canop_app.reload_fields).
 """
 
 import asyncio
@@ -35,12 +33,13 @@ _loaded = {VIEW_FILE: {}, FIELDS_FILE: {}}
 
 
 def bind(application):
+    """Attach this module to the studio (the canop_app module) and start watching the run shown."""
     global app
     app = application
     for key, value in PLAYER_DEFAULTS.items():
         if key not in app.state:
             app.state[key] = value
-    if not getattr(app, "_canop_player_handlers", False):  # once: they call the current code
+    if not getattr(app, "_canop_player_handlers", False):  # registered once: they call the current code
         app._canop_player_handlers = True
         app.state.change("anim_playing")(lambda **kw: _on_anim_playing(**kw))
         app.state.change("follow")(lambda **kw: _on_follow(**kw))
@@ -55,24 +54,29 @@ PLAYER_DEFAULTS = {"anim_playing": False, "anim_fps": 8}
 
 
 def _on_anim_playing(anim_playing, **_):
-    # playing and following the run are exclusive: the run follow jumps to
-    # the last output, the animation walks through all of them
+    """Stop following the run when the animation starts.
+
+    Following jumps to the last output, the animation walks through all of them: they are exclusive.
+    """
     if anim_playing and app.state.follow:
         app.state.follow = False
 
 
 def _on_follow(follow, **_):
+    """Stop the animation when following the run starts."""
     if follow and app.state.anim_playing:
         app.state.anim_playing = False
 
 
 async def _play(token):
-    """Advance one time step every 1/anim_fps s while anim_playing. At the
-    last output: wait for new ones while the run goes on, else start again."""
+    """Advance one time step every 1/anim_fps s while anim_playing is set.
+
+    At the last output, wait for new outputs while the run goes on, else start again from the first.
+    """
     loop = asyncio.get_running_loop()
     while _token["value"] == token:
         state = app.state
-        if state.playing:  # old play key, still stepped by canop_app's ticker: the player replaces it
+        if state.playing:  # stepped by the ticker of canop_app: this player replaces it
             with state:
                 state.playing = False
         if not state.anim_playing or not state.time_values or len(state.time_values) < 2:
@@ -109,8 +113,10 @@ def run_dir():
 
 
 def source(name):
-    """The run's copy of file `name` (made from the template if missing), or
-    the template when the run directory does not exist yet."""
+    """Path of the run's copy of file `name`, made from the template if missing.
+
+    The template itself is returned when the run directory does not exist yet.
+    """
     template = os.path.join(TEMPLATE_DIR, name)
     folder = run_dir()
     if folder is None:
@@ -125,6 +131,7 @@ def source(name):
 
 
 def _report(name, text):
+    """Notify the error `text` of file `name`, once per version of the file."""
     entry = _loaded[name]
     key = (entry.get("path"), entry.get("mtime"), text)
     if entry.get("reported") != key:
@@ -133,8 +140,11 @@ def _report(name, text):
 
 
 def module(name):
-    """The loaded module of file `name` for the run shown (reloaded when the
-    file or the run changes; on error, the previous module is kept)."""
+    """Return the loaded module of file `name` for the run shown.
+
+    It is reloaded when the file or the run changes. On error, the previous module is kept, or the
+    template if there is none.
+    """
     entry = _loaded[name]
     path = source(name)
     try:
@@ -164,11 +174,12 @@ def module(name):
 
 
 # --------------------------------------------------------------------------
-# what canop_app and canop_assistant use
+# interface used by canop_app and canop_assistant
 # --------------------------------------------------------------------------
 
 
-def __getattr__(name):  # DEFAULTS, SAVED_KEYS, REDRAW_KEYS of the run's view
+def __getattr__(name):
+    """DEFAULTS, SAVED_KEYS and REDRAW_KEYS of the view module of the run shown."""
     if name in ("DEFAULTS", "SAVED_KEYS", "REDRAW_KEYS"):
         return getattr(module(VIEW_FILE), name)
     raise AttributeError(name)
@@ -178,12 +189,14 @@ _ui = {"stamp": None}  # (path, mtime) of the run view the interface was built w
 
 
 def view_tab():
+    """Build the Visualisation tab with the view module of the run shown."""
     mod = module(VIEW_FILE)
     _ui["stamp"] = _loaded_stamp(VIEW_FILE)
     mod.view_tab()
 
 
 def update_overlays(data):
+    """Recompute the overlays of the run's view for the dataset `data`; an error is reported."""
     try:
         module(VIEW_FILE).update_overlays(data)
     except Exception as err:
@@ -191,10 +204,12 @@ def update_overlays(data):
 
 
 def draw_overlays_mpl(ax, dims):
+    """Draw the overlays of the run's view on a matplotlib image."""
     module(VIEW_FILE).draw_overlays_mpl(ax, dims)
 
 
 def derived_fields(f):
+    """Derived fields of the run shown, from its cell fields `f`; {} on error (reported)."""
     try:
         return module(FIELDS_FILE).derived_fields(f) or {}
     except Exception as err:
@@ -208,6 +223,7 @@ def derived_fields(f):
 
 
 def _stamp(name):
+    """Return (path, mtime) of the current source of file `name`."""
     path = source(name)
     try:
         return path, os.stat(path).st_mtime
@@ -216,13 +232,17 @@ def _stamp(name):
 
 
 def _loaded_stamp(name):
+    """Return (path, mtime) of the loaded version of file `name`."""
     entry = _loaded[name]
     return entry.get("path"), entry.get("mtime")
 
 
 async def _watch(token):
-    """Compare the files of the run shown with the versions actually loaded
-    (not with a first look, which can miss a change made meanwhile)."""
+    """Reload the view or the fields when the files of the run shown change.
+
+    The files are compared with the versions actually loaded, not with a first look at them, which
+    could miss a change made in between.
+    """
     while _token["value"] == token:
         await asyncio.sleep(1.0)
         try:
@@ -230,8 +250,8 @@ async def _watch(token):
         except Exception:
             continue
         view_loaded, fields_loaded = _ui["stamp"] or (None, None), _loaded_stamp(FIELDS_FILE)
-        # compare with the view the interface was built with: the run's view module may already have been
-        # loaded by update_overlays (new run shown) without the interface being rebuilt
+        # compare with the view the interface was built with: update_overlays may already have loaded the
+        # view module of another run shown without the interface being rebuilt
         view_changed = view_loaded[0] is not None and view_now != view_loaded
         fields_changed = fields_loaded[0] is not None and fields_now != fields_loaded
         if not (view_changed or fields_changed):
@@ -241,10 +261,10 @@ async def _watch(token):
         try:
             with app.state:
                 if view_changed:
-                    app.setup_view_module()  # loads the new view; defaults and handlers of its keys
+                    app.setup_view_module()  # loads the view, the defaults and handlers of its keys
                     app.build_ui()  # pushed through the open connection
                 else:
-                    module(FIELDS_FILE)  # loads the new fields
+                    module(FIELDS_FILE)  # loads the fields
                 app.results.data_key = None  # recompute the fields
                 if app.results.reader is not None and app.state.has_data:
                     app.update_view()
@@ -259,7 +279,7 @@ _token = {"value": 0}
 
 
 def start_watch():
-    """One watcher, replaced when this module is reloaded or bound again."""
+    """Start the watcher and the player; a reload or a new bind of this module replaces them."""
     token = getattr(app, "_canop_view_watch", 0) + 1
     app._canop_view_watch = token
     _token["value"] = token

@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""canoP studio: a trame web application to edit canoP parameter files,
-build canoP, launch runs and look at their results.
+"""canoP studio: a trame web application to edit, build, run and visualise canoP simulations.
 
-Start it with tools/trame/canop-studio (see tools/trame/README.md).
-The meshes are rendered in the browser (vtk.js): the server needs no GPU and
-no OpenGL, which suits cluster login nodes.
+It edits parameter files, builds canoP, launches runs and campaigns, and shows their results. Start
+it with tools/trame/canop-studio (see tools/trame/README.md). The meshes are rendered in the browser
+(vtk.js): the server needs no GPU and no OpenGL, which suits cluster login nodes.
+
+This module holds the trame server, its state and the main interface. canop_campaign, canop_view,
+canop_fields, canop_journal and canop_analysis are reloaded when saved (reload_fields);
+canop_assistant is the MCP server for AI agents.
 """
 
 import asyncio
@@ -76,6 +79,7 @@ SETTING_KEYS = list(core.Settings().to_dict())
 
 
 def load_settings():
+    """Saved state of the studio, {"settings", "ini_path"}, or {}."""
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as fd:
             data = json.load(fd)
@@ -85,6 +89,7 @@ def load_settings():
 
 
 def save_settings():
+    """Save the settings of the panel and the path of the ini to settings.json."""
     data = {"settings": current_settings().to_dict(), "ini_path": state.ini_path}
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
@@ -95,7 +100,7 @@ def save_settings():
 
 
 def current_settings(**override):
-    """The settings of the panel (override: fields given another value)."""
+    """Settings of the panel, with the fields of `override` replaced."""
     values = {k: state["s_" + k] for k in SETTING_KEYS}
     values.update(override)
     for k in ("build_jobs", "nprocs", "omp_threads", "camp_max_submit", "camp_max_runs", "camp_max_nodes",
@@ -110,6 +115,7 @@ def current_settings(**override):
 
 
 def notify(text, color="info"):
+    """Show a message in the snackbar of the page."""
     state.msg_text = text
     state.msg_color = color
     state.msg_show = True
@@ -123,13 +129,15 @@ _code_cache = {"dir": None, "params": {}, "cpp": {}, "physics": {}}
 
 
 def code_parameters():
-    """The parameters of the C++ sources and of the physics of the run of the editor: that of its
-    campaign (each campaign has its own physics/), else that of the sources. Scanned once each (the
-    button "Rescanner le code" scans again)."""
+    """Parameters of the C++ sources and of the physics of the run in the editor.
+
+    The physics is that of the campaign of the run (each campaign has its own physics/), else that
+    of the sources. Each is scanned once; the button "Rescanner le code" scans again.
+    """
     src = current_settings().source
     try:
         physics_root = canop_campaign.physics_root()
-    except Exception:  # no campaign module (or an older one): the physics of the sources
+    except Exception:  # campaign module missing or without physics_root: the physics of the sources
         physics_root = src
     key = (src, physics_root)
     if _code_cache["dir"] != key:
@@ -138,15 +146,17 @@ def code_parameters():
         else:
             if src not in _code_cache["cpp"]:
                 _code_cache["cpp"][src] = core.scan_cpp_parameters(src)
-            if physics_root not in _code_cache["physics"]:
-                _code_cache["physics"][physics_root] = core.scan_physics_parameters(physics_root)[0]
-            _code_cache["params"] = core.merge_physics_parameters(_code_cache["cpp"][src],
-                                                                  _code_cache["physics"][physics_root])
+            for root in dict.fromkeys((physics_root, src)):  # the physics of the sources describes that of a campaign
+                if root not in _code_cache["physics"]:
+                    _code_cache["physics"][root] = core.scan_physics_parameters(root)[0]
+            physics = core.fill_descriptions(_code_cache["physics"][physics_root], _code_cache["physics"][src])
+            _code_cache["params"] = core.merge_physics_parameters(_code_cache["cpp"][src], physics)
         _code_cache["dir"] = key
     return _code_cache["params"]
 
 
 def run_name():
+    """Name of the run in the editor: that of its ini file, else its output prefix."""
     if state.ini_path:
         return os.path.splitext(os.path.basename(state.ini_path))[0]
     text = state.ini_text or ""
@@ -159,11 +169,12 @@ def run_name():
 
 
 def viewed_run_dir():
+    """Directory of the run shown: state.view_run, else the run directory of the editor."""
     return state.view_run or current_settings().run_directory(run_name())
 
 
 def viewed_run_ini():
-    """(name, ini text) of the run shown."""
+    """Return (name, ini text) of the run shown."""
     if state.view_run:
         inis = sorted(glob.glob(os.path.join(glob.escape(state.view_run), "*.ini")))
         if inis:
@@ -174,12 +185,14 @@ def viewed_run_ini():
 
 @state.change("main_tab")
 def on_main_tab(main_tab, **_):
+    """Refresh the campaigns when the Campagne tab is shown."""
     if main_tab == "campaign":
         canop_campaign.refresh()
 
 
 @state.change("view_run")
 def on_view_run(view_run, **_):
+    """Show another run: update its name and path, and load its results."""
     state.view_run_path = viewed_run_dir()
     parts = view_run.rstrip("/").split(os.sep) if view_run else []
     ic = parts[-1:] == ["condition_initiale"]  # the initial condition alone of a run (Run tab)
@@ -194,7 +207,7 @@ def on_view_run(view_run, **_):
 
 
 def refresh_sections():
-    """Structured view of the ini for the editor."""
+    """Update the structured view of the ini in the editor, and the known sections and keys."""
     code = code_parameters()
     text = state.ini_text or ""
     rows = core.parameter_rows(text, code, show_all=False)
@@ -214,6 +227,8 @@ def refresh_sections():
                 "status": status,
                 "files": ", ".join(sorted(entry["files"])[:3]) if entry else "",
                 "choices": ", ".join(core.choices_for(entry, model)),
+                "description": core.describe(entry, section, key, model),
+                "value_doc": core.value_summary(entry, model, value or (entry["default"] if entry else "")),
             }
         )
     state.ini_sections = [{"name": name, "keys": keys} for name, keys in by_section.items()]
@@ -231,12 +246,14 @@ def refresh_sections():
 
 @state.change("ini_text")
 def on_ini_text(ini_text, **_):
+    """Mark the ini as modified and update the structured view."""
     state.ini_dirty = ini_text != state.ini_saved
     refresh_sections()
 
 
 @ctrl.add("load_ini")
 def load_ini(path=None):
+    """Load an ini file into the editor; a relative path is relative to the sources."""
     path = os.path.expanduser(path or state.ini_path or "")
     if path and not os.path.isabs(path):
         path = os.path.join(current_settings().source, path)
@@ -256,12 +273,14 @@ def load_ini(path=None):
 
 @ctrl.add("load_example")
 def load_example(rel):
+    """Load an example ini, given relative to the sources."""
     if rel:
         load_ini(os.path.join(current_settings().source, rel))
 
 
 @ctrl.add("save_ini")
 def save_ini():
+    """Write the ini of the editor to its path."""
     path = os.path.expanduser(state.ini_path or "")
     if not path:
         notify("Indiquez un chemin pour le fichier ini", "warning")
@@ -282,6 +301,7 @@ def save_ini():
 
 @ctrl.add("set_param")
 def set_param(section, key, value):
+    """Set section.key in the ini of the editor (an empty value adds no key)."""
     value = (value or "").strip()
     current = core.ini_get(state.ini_text or "", section, key)
     if current is None and value == "":
@@ -293,11 +313,13 @@ def set_param(section, key, value):
 
 @ctrl.add("remove_param")
 def remove_param(section, key):
+    """Remove section.key from the ini of the editor."""
     state.ini_text = core.ini_remove(state.ini_text or "", section, key)
 
 
 @ctrl.add("add_param")
 def add_param():
+    """Add the parameter typed in the editor, with the code default when no value is given."""
     section = (state.new_section or "").strip().lower()
     key = (state.new_key or "").strip()
     if not section or not key:
@@ -315,6 +337,7 @@ def add_param():
 
 @state.change(*["s_" + k for k in SETTING_KEYS])
 def on_settings(**_):
+    """Save the settings and update what depends on them."""
     save_settings()
     state.examples = core.example_inis(current_settings().source)
     state.executable = current_settings().executable() or ""
@@ -328,8 +351,11 @@ _backend_shown = {"backend": None}
 
 
 def select_backend(backend):
-    """Switch to backend: the fields of the current backend are kept, those of the new one shown
-    (Settings.switch_backend). Called when the menu changes, and by the agents (update_settings)."""
+    """Make `backend` the current backend (Settings.switch_backend).
+
+    The fields of the current backend are saved and those of `backend` are shown. Called when the
+    menu changes, and by the agents (update_settings).
+    """
     previous = _backend_shown["backend"]
     _backend_shown["backend"] = backend
     if previous is None or previous == backend:
@@ -343,12 +369,15 @@ def select_backend(backend):
 
 @state.change("s_kokkos_backend")
 def on_backend(s_kokkos_backend, **_):
+    """Switch backend when the menu changes."""
     select_backend(s_kokkos_backend)
 
 
 def kokkos_choices(source):
-    """Menus of the Kokkos backend and architectures (read in the sources of Kokkos), and the Slurm
-    partitions."""
+    """Fill the menus of the Kokkos backend and architectures, and the list of Slurm partitions.
+
+    The architectures are read in the Kokkos sources.
+    """
     o = core.kokkos_options(source)
     none = [{"title": "aucune (défaut du compilateur)", "value": ""}]
     state.kokkos_backends = o["backends"]
@@ -360,6 +389,7 @@ def kokkos_choices(source):
 
 @ctrl.add("rescan_code")
 def rescan_code():
+    """Scan the C++ sources and the physics again."""
     _code_cache.update(dir=None, cpp={}, physics={})
     refresh_sections()
     notify("%d paramètres trouvés dans le code" % len(code_parameters()), "success")
@@ -374,6 +404,7 @@ driver = core.Driver()
 
 @ctrl.add("build")
 def build(reconfigure=False):
+    """Build canoP (after running cmake if reconfigure) and show the build log."""
     ok, msg = driver.start_build(current_settings(), configure=reconfigure, build=True)
     notify(msg, "info" if ok else "error")
     if ok:
@@ -384,6 +415,7 @@ def build(reconfigure=False):
 
 @ctrl.add("configure")
 def configure():
+    """Run cmake only and show the build log."""
     ok, msg = driver.start_build(current_settings(), configure=True, build=False)
     notify(msg, "info" if ok else "error")
     if ok:
@@ -400,11 +432,13 @@ def run():
 
 @ctrl.add("stop")
 def stop():
+    """Stop the active build and run."""
     notify(driver.stop(), "warning")
     update_jobs()
 
 
 def delete_target(kind):
+    """Directory emptied by a delete button: <build>/runs (kind "runs") or the build directory."""
     settings = current_settings()
     if kind == "runs":
         return os.path.join(settings.build, "runs")
@@ -413,6 +447,7 @@ def delete_target(kind):
 
 @ctrl.add("ask_delete")
 def ask_delete(kind):
+    """Open the dialog that confirms emptying a directory."""
     state.delete_kind = kind
     state.delete_path = delete_target(kind)
     state.delete_dialog = True
@@ -420,6 +455,7 @@ def ask_delete(kind):
 
 @ctrl.add("confirm_delete")
 def confirm_delete():
+    """Empty the directory confirmed in the dialog, unless a build or run is active."""
     state.delete_dialog = False
     kind = state.delete_kind
     if driver.busy("build") or driver.busy("run"):
@@ -448,9 +484,10 @@ _ports = {}  # ports in use, kept by restart_studio
 
 @ctrl.add("restart_studio")
 def restart_studio():
-    """Restart the server in place (same process id, ports and address) to
-    load the current code; the page reloads itself when the server is back.
-    Builds and runs already started keep going."""
+    """Restart the server in place (same process id, ports and address) to load the current code.
+
+    The page reloads itself when the server is back. Builds and runs already started keep going.
+    """
     notify("Mise à jour du studio, la page va se recharger…", "info")
 
     def _exec():
@@ -467,6 +504,7 @@ def restart_studio():
 
 
 def read_tail(path, max_bytes=60000):
+    """Last `max_bytes` of a text file, from a line start, or "" if it cannot be read."""
     try:
         with open(path, "rb") as fd:
             fd.seek(0, os.SEEK_END)
@@ -484,6 +522,7 @@ _previous_states = {}
 
 
 def update_jobs():
+    """Update the states of the build and run jobs, and notify when one ends."""
     for kind in ("build", "run"):
         job = driver.jobs.get(kind)
         if job is None:
@@ -511,13 +550,13 @@ def update_jobs():
 
 
 class Results:
-    """Reads <prefix>_main.xmf of the current run and produces the polydata
-    sent to the browser."""
+    """Reader of the <prefix>_main.xmf of the run shown, giving the datasets of its time steps."""
 
     def __init__(self):
         self.forget()
 
     def forget(self):
+        """Drop the reader and the cached dataset."""
         self.path = None
         self.mtime = None
         self.reader = None
@@ -526,12 +565,13 @@ class Results:
         self.data_key = None
 
     def find(self):
+        """Path of the main xmf of the run shown, or None."""
         name, text = viewed_run_ini()
         kind, files = core.result_files(viewed_run_dir(), text, name)
         return files[0] if kind == "xdmf" else None
 
     def refresh(self):
-        """(Re)open the main xmf if it changed. Returns True if new times."""
+        """Open the main xmf, or reopen it if it changed; return True if it was (re)opened."""
         path = self.find()
         if path is None:
             return False
@@ -555,6 +595,11 @@ class Results:
         return True
 
     def dataset(self, index):
+        """Dataset of time step `index` with the derived fields, cached.
+
+        The blocks of a composite output are merged and the cells outside the domain (is_outside)
+        are removed.
+        """
         index = min(max(int(index), 0), len(self.times) - 1)
         key = (self.path, self.mtime, index)
         if self.data_key == key:
@@ -578,6 +623,7 @@ class Results:
 
 
 def threshold(data, name, lo, hi):
+    """Cells of `data` whose cell field `name` is in [lo, hi]."""
     f = vtkThreshold()
     f.SetInputData(data)
     f.SetInputArrayToProcess(0, 0, 0, 1, name)  # cell data
@@ -591,7 +637,7 @@ def threshold(data, name, lo, hi):
 
 
 def add_derived_fields(data):
-    """Fields of canop_fields.derived_fields (hot reloaded, see reload_fields)."""
+    """Add the fields of canop_fields.derived_fields to the cell data (see reload_fields)."""
     cd = data.GetCellData()
     fields = {}
     for i in range(cd.GetNumberOfArrays()):
@@ -600,7 +646,7 @@ def add_derived_fields(data):
             fields[arr.GetName()] = vtk_to_numpy(arr).astype(float)
     try:
         new = canop_fields.derived_fields(fields) or {}
-    except Exception as err:  # bad edit of canop_fields.py: show it, keep the outputs
+    except Exception as err:  # error in canop_fields.py: report it, keep the output fields
         _fields_module["error"] = "%s: %s" % (type(err).__name__, err)
         return
     n = data.GetNumberOfCells()
@@ -623,8 +669,10 @@ _analysis_module = {"mtime": None}
 
 
 def setup_view_module():
-    """Bind canop_view to this module, give its state keys a default and a
-    change handler (overlay keys: recomputed and saved with the run view)."""
+    """Bind canop_view to this module and give its state keys a default and a change handler.
+
+    A change of an overlay key recomputes the overlays and saves the view of the run.
+    """
     canop_view.bind(sys.modules[__name__])
     for key, value in canop_view.DEFAULTS.items():
         if key not in state:
@@ -636,6 +684,7 @@ def setup_view_module():
 
 
 def on_overlay_params(**_):
+    """Recompute the overlays after a change of their parameters, and save the view of the run."""
     if results.reader is not None and state.has_data:
         data = results.dataset(state.time_index)
         if data is not None:
@@ -644,6 +693,7 @@ def on_overlay_params(**_):
 
 
 def _changed(module, record):
+    """Whether the file of `module` changed since the last call (its mtime is kept in `record`)."""
     try:
         mtime = os.stat(module.__file__).st_mtime
     except OSError:
@@ -658,9 +708,12 @@ def _changed(module, record):
 
 
 def reload_fields():
-    """Reload canop_fields.py and canop_view.py when they change: fields
-    recomputed, interface rebuilt and pushed through the open connection,
-    view redrawn. No restart, no reconnection."""
+    """Reload the modules of the studio edited live when their files change.
+
+    These are canop_fields, canop_view, canop_campaign, canop_journal and canop_analysis. The fields
+    are recomputed, the interface is rebuilt and pushed through the open connection, and the view is
+    redrawn, without a restart or a reconnection.
+    """
     import importlib
 
     fields_changed = _changed(canop_fields, _fields_module)
@@ -707,6 +760,7 @@ def reload_fields():
 
 
 def surface(data):
+    """Geometry sent to the browser: the slice of a 3D run in slice mode, else the outer surface."""
     bounds = data.GetBounds()
     is_3d = bounds[5] - bounds[4] > 0
     state.dim = 3 if is_3d else 2
@@ -733,6 +787,7 @@ def surface(data):
 
 
 def update_view(reset_camera=False):
+    """Send the time step shown to the browser: field, edges, overlays and labels."""
     if results.reader is None or not results.times:
         state.has_data = False
         return
@@ -773,8 +828,10 @@ def update_view(reset_camera=False):
 
 
 def orient_camera(bounds):
-    """Look along the slice normal (3D slice), from a corner (3D surface)
-    or along z (2D), then fit the data, once the mesh reached the browser."""
+    """Orient the camera, then fit the data once the mesh has reached the browser.
+
+    The camera looks along the slice normal (3D slice), from a corner (3D surface) or along z (2D).
+    """
     center = [(bounds[2 * i] + bounds[2 * i + 1]) / 2 for i in range(3)]
     if state.dim == 3 and state.view_mode == "slice":
         axis = "xyz".index(state.slice_axis)
@@ -808,6 +865,7 @@ _run_view = {"dir": None, "restoring": False}
 
 
 def restore_run_view():
+    """Restore the view settings saved with the run shown."""
     run_dir = viewed_run_dir()
     _run_view["dir"] = run_dir
     try:
@@ -826,6 +884,7 @@ def restore_run_view():
 
 @state.change(*VIEW_KEYS)
 def save_run_view(**_):
+    """Save the view settings with the run shown, except while they are restored."""
     run_dir = _run_view["dir"]
     if _run_view["restoring"] or not state.has_data or not run_dir or not os.path.isdir(run_dir):
         return
@@ -840,6 +899,10 @@ def save_run_view(**_):
 
 
 def load_results(go_last=True, reset_camera=False, quiet=False):
+    """Load or reload the results of the run shown and update the view.
+
+    go_last shows the last time step; quiet gives no message when there is nothing to show.
+    """
     try:
         changed = results.refresh()
     except Exception as err:  # partially written file
@@ -862,6 +925,7 @@ def load_results(go_last=True, reset_camera=False, quiet=False):
 
 @ctrl.add("open_results")
 def open_results():
+    """Open the results of the run shown and switch to the Visualisation tab."""
     results.forget()
     load_results(go_last=True, reset_camera=True)
     if state.has_data:
@@ -870,24 +934,28 @@ def open_results():
 
 @state.change("time_index", "field", "slice_pos", "show_edges")
 def on_view_params(**_):
+    """Redraw when the time step, the field, the slice position or the edges change."""
     if results.reader is not None:
         update_view()
 
 
 @state.change("view_mode", "slice_axis")
 def on_view_orientation(**_):
+    """Redraw and orient the camera when the view mode or the slice axis changes."""
     if results.reader is not None:
         update_view(reset_camera=True)
 
 
 @state.change("auto_range")
 def on_auto_range(auto_range, **_):
+    """Use the full data range when the automatic range is turned on."""
     if auto_range and state.data_range:
         state.color_range = list(state.data_range)
 
 
 @ctrl.add("set_range")
 def set_range(lo, hi):
+    """Set the color range typed in the legend and turn the automatic range off."""
     try:
         lo, hi = float(lo), float(hi)
     except (TypeError, ValueError):
@@ -902,6 +970,7 @@ def set_range(lo, hi):
 
 
 async def ticker():
+    """Every second: update the jobs, reload edited modules, step `playing`, follow the run."""
     last_results = 0.0
     while True:
         await asyncio.sleep(1.0)
@@ -919,6 +988,7 @@ async def ticker():
 
 @ctrl.add("on_server_ready")
 def start_ticker(**_):
+    """Start the ticker, and make SIGUSR1 restart the studio like the update button."""
     asyncio.create_task(ticker())
     # kill -USR1 <pid>: same as the update button
     import signal
@@ -936,6 +1006,7 @@ def start_ticker(**_):
 
 
 def initial_state(source_override=None):
+    """Initial state of the page, from the saved settings (source_override: other sources)."""
     saved = load_settings()
     settings = core.Settings.from_dict(saved.get("settings"))
     if source_override:
@@ -1040,6 +1111,7 @@ BLUR = {"__events": [("blur", "blur"), ("keyup_enter", "keyup.enter")]}
 
 
 def settings_panel():
+    """Build the settings panel of the drawer: code and build, execution, campaign limits."""
     with v3.VExpansionPanels(multiple=True, v_model=("open_panels", [0, 1]), variant="accordion"):
         with v3.VExpansionPanel(title="Code et compilation"):
             with v3.VExpansionPanelText():
@@ -1144,6 +1216,7 @@ def settings_panel():
 
 
 def params_tab():
+    """Build the Run tab: header of the run, structured editor and text of the ini."""
     with v3.VContainer(fluid=True, classes="pa-3"):
         with html.Div(classes="mb-2"):
             canop_campaign.run_header()  # launch / stop, examples, ini of the run (hot-reloaded)
@@ -1178,6 +1251,7 @@ def params_tab():
 
 
 def structured_editor():
+    """Build the structured editor of the ini: one panel per section, and a form to add a key."""
     v3.VAlert("Chargez un fichier ini ou choisissez un exemple.", v_if="!ini_text", type="info",
               variant="tonal", density="compact")
     with v3.VExpansionPanels(multiple=True, v_model=("open_sections", []), v_if="ini_text"):
@@ -1206,7 +1280,11 @@ def structured_editor():
                             with html.Td(style="width: 32%", classes="mono"):
                                 html.Span("{{ item.key }}",
                                           classes=("item.set ? '' : 'text-medium-emphasis'",))
-                                with v3.VTooltip(activator="parent", location="top"):
+                                with v3.VTooltip(activator="parent", location="top", max_width=520):
+                                    html.Div("{{ item.description }}", v_if="item.description",
+                                             classes="font-weight-medium mb-1")
+                                    html.Div("{{ item.value || item.default }} : {{ item.value_doc }}",
+                                             v_if="item.value_doc", classes="font-italic mb-1")
                                     html.Div("{{ item.status }}")
                                     html.Div("type : {{ item.type }}", v_if="item.type")
                                     html.Div("défaut : {{ item.default }}", v_if="item.default")
@@ -1245,10 +1323,12 @@ def structured_editor():
 
 
 def logs_tab():
+    """Build the Journal tab (canop_journal)."""
     canop_journal.logs_tab()
 
 
 def view_tab():
+    """Build the Visualisation tab (canop_view)."""
     canop_view.view_tab()
 
 
@@ -1306,6 +1386,7 @@ RELOAD_WATCHER = """
 
 
 def build_ui():
+    """Build the whole interface; a rebuild is pushed to the open pages."""
     with SinglePageWithDrawerLayout(server, full_height=True) as layout:
         layout.title.set_text("canoP studio")
         client.Style(CSS)
@@ -1366,9 +1447,11 @@ def build_ui():
 
 
 def code_server_proxy():
-    """URL pattern of the code-server port proxy ('.../proxy/{{port}}/'),
-    or None when no code-server of this user runs on this node: its proxy
-    only reaches ports of the node it runs on."""
+    """URL pattern of the code-server port proxy ('.../proxy/{{port}}/'), or None.
+
+    None when no code-server of this user runs on this node: its proxy only reaches ports of the node
+    it runs on.
+    """
     uri = os.environ.get("VSCODE_PROXY_URI", "")
     if "{{port}}" in uri and uri.startswith("http"):
         return uri
@@ -1399,8 +1482,7 @@ def code_server_proxy():
 
 
 def persistent_secret(path):
-    """Random secret kept in `path` (mode 600), created when missing or when
-    others could read it."""
+    """Random secret kept in `path` (mode 600), created when missing or readable by others."""
     try:
         if os.stat(path).st_mode & 0o077 == 0:
             with open(path, encoding="utf-8") as fd:
@@ -1419,6 +1501,7 @@ def persistent_secret(path):
 
 
 def port_is_free(host, port):
+    """Whether `port` can be bound on `host`."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         # as the server does: connections of a previous run in TIME_WAIT do not hold the port
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1430,8 +1513,10 @@ def port_is_free(host, port):
 
 
 def write_endpoint(port, mcp_port, query, proxy):
-    """Tell the MCP bridge (canop_mcp_bridge.py) of Claude Code where this
-    studio runs; removed at exit. One file per node: the home is shared."""
+    """Record where this studio runs, for the MCP bridge of Claude Code (canop_mcp_bridge.py).
+
+    The file is removed at exit. There is one file per node, since the home directory is shared.
+    """
     import atexit
 
     path = os.path.join(CONFIG_DIR, "studio-%s.json" % socket.gethostname())
@@ -1460,6 +1545,7 @@ def write_endpoint(port, mcp_port, query, proxy):
 
 
 def main():
+    """Parse the command line, set up the studio and its MCP server, and start the trame server."""
     server.cli.add_argument("--canop-source", help="canoP source directory (default: this repository)")
     server.cli.add_argument("--mcp-port", type=int, default=0,
                             help="port of the MCP server (default: first free port from 8190)")

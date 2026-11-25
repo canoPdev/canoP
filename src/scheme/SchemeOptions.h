@@ -4,9 +4,10 @@
 
 /**
  * \file SchemeOptions.h
- * \brief Numerical options of the solver (section [simulation], scalar_limiter included)
- *        and scalar limiters. The options of the physics (fluxes, sources, initial and boundary
- *        conditions, refinement criteria) are read by physics.
+ * \brief Numerical options of the solver (section `[simulation]`) and scalar limiters.
+ *
+ * The options of the physics (fluxes, sources, initial and boundary conditions, refinement
+ * criteria) are read by the Python physics.
  */
 #ifndef CANOP_SCHEME_SCHEME_OPTIONS_H_
 #define CANOP_SCHEME_SCHEME_OPTIONS_H_
@@ -29,7 +30,7 @@ using kalypsso::IX;
 using kalypsso::IY;
 using kalypsso::IZ;
 
-//! scalar limiter (simulation.scalar_limiter)
+//! Scalar limiter of the slopes (`simulation.scalar_limiter`), see limiter::apply().
 enum class Limiter : int
 {
   MINMOD,
@@ -42,20 +43,21 @@ enum class Limiter : int
   OSHER
 };
 
-//! name of an option value in the input file
+//! Name of an option value in the input file.
 template <typename E>
 struct Named
 {
-  const char * name;
-  E            value;
+  const char * name;  //!< name in the input file
+  E            value; //!< value
 };
 
+//! Names of the limiters in the input file.
 inline constexpr Named<Limiter> LIMITERS[] = { { "minmod", Limiter::MINMOD }, { "maxmod", Limiter::MAXMOD },
                                                { "mc", Limiter::MC },         { "smart", Limiter::SMART },
                                                { "superbee", Limiter::SUPERBEE }, { "sweby", Limiter::SWEBY },
                                                { "charm", Limiter::CHARM },   { "osher", Limiter::OSHER } };
 
-//! value of a name of a table, or an error listing the valid names
+//! Value of a name of a table; throws std::runtime_error listing the valid names if unknown.
 template <typename E, size_t N>
 E
 from_name(Named<E> const (&table)[N], std::string const & name, std::string const & what)
@@ -70,16 +72,15 @@ from_name(Named<E> const (&table)[N], std::string const & name, std::string cons
   throw std::runtime_error(what + " = " + name + " is unknown (valid values: " + valid + ")");
 }
 
-/**
- * Numerical options of the solver, read from the [simulation] section (canoP-legacy names).
- */
+//! Numerical options of the solver, read from the section `[simulation]` of the input file.
 struct SchemeOptions
 {
-  int     space_order = 1;
-  int     time_order = 1;
-  real_t  cfl = 0.9;
-  Limiter limiter = Limiter::MINMOD;
+  int     space_order = 1;           //!< 1: first order, 2: MUSCL reconstruction
+  int     time_order = 1;            //!< 1: forward Euler, 2: SSP Runge-Kutta of order 2
+  real_t  cfl = 0.9;                 //!< CFL number
+  Limiter limiter = Limiter::MINMOD; //!< limiter of the slopes (space_order = 2)
 
+  //! Read and check the options; throws std::runtime_error on an invalid value.
   static SchemeOptions
   read(Settings const & cm)
   {
@@ -100,19 +101,23 @@ struct SchemeOptions
 };
 
 // =====================================================================
-// scalar limiters (canoP-legacy shared/ScalarLimiter.cpp)
+// scalar limiters
 // =====================================================================
+//! Scalar limiters of the slopes.
 namespace limiter
 {
 
+//! Differences below this absolute value give a zero slope (limiters of the ratio r).
 constexpr real_t FUZZY_THRESHOLD = 1e-12;
 
+//! True if |a| < FUZZY_THRESHOLD.
 KOKKOS_INLINE_FUNCTION bool
 is_fuzzy_null(real_t a)
 {
   return Kokkos::fabs(a) < FUZZY_THRESHOLD;
 }
 
+//! Argument of smaller absolute value, 0 if the signs differ.
 KOKKOS_INLINE_FUNCTION real_t
 minmod(real_t ul, real_t ur)
 {
@@ -121,6 +126,7 @@ minmod(real_t ul, real_t ur)
   return Kokkos::fabs(ul) < Kokkos::fabs(ur) ? ul : ur;
 }
 
+//! Argument of larger absolute value, 0 if the signs differ.
 KOKKOS_INLINE_FUNCTION real_t
 maxmod(real_t ul, real_t ur)
 {
@@ -130,7 +136,17 @@ maxmod(real_t ul, real_t ur)
 }
 
 /**
- * Limited slope from the left and right differences ul and ur.
+ * \brief Limited slope of a cell from its left and right differences.
+ *
+ * \param type limiter
+ * \param ul   left difference \f$ q_i - q_{i-1} \f$
+ * \param ur   right difference \f$ q_{i+1} - q_i \f$
+ *
+ * minmod, maxmod and MC (monotonized central: minmod(2 minmod(ul, ur), (ul + ur) / 2)) use ul and
+ * ur directly. The other limiters give 0 when \f$ |u_l| \f$ or \f$ |u_r| \f$ is below
+ * FUZZY_THRESHOLD; smart, Sweby, charm and Osher are \f$ \phi(r)\,u_r \f$ with
+ * \f$ r = u_l / u_r \f$ (\f$ \beta = 1.5 \f$ for Sweby and Osher). smart, charm and Osher
+ * are not symmetric in (ul, ur); maxmod and charm are outside the second order TVD region.
  */
 KOKKOS_INLINE_FUNCTION real_t
 apply(Limiter type, real_t ul, real_t ur)

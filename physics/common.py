@@ -1,26 +1,28 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Host side of the physics written with pykokkos: parameters of the run, options of a model (the
-files of <model>/<category>/), files of the kernels and launch of the kernels.
+"""Host side of the physics: options and parameters of a run, assembly and launch of the kernels.
 
-An option of the section [physics] of the input file names a file: physics.initial_condition =
-blast is <model>/initial_conditions/blast.py, physics.hyperbolic_flux = hllc is
-<model>/hyperbolic_fluxes/hllc.py. A new file is a new option, nothing else to change.
+An option of the section ``[physics]`` of the input file names a file of the model:
+``physics.initial_condition = blast`` is ``<model>/initial_conditions/blast.py``,
+``physics.hyperbolic_flux = hllc`` is ``<model>/hyperbolic_fluxes/hllc.py``. A new file is a new
+value of the option; nothing else changes.
 
-pykokkos compiles a kernel with the functions and classes of its file only: the file of each kernel
-of a model is assembled from <model>/model.py, every file of the categories of options it
-uses and its loop (loops.py), in <cache>/sources/<model>/<kernel>_<hash of the file>.py. The
-functions of each file of option are renamed (initial_state of blast.py: initial_state_ic_blast),
-and functions written here call the file of the option of the run, given to the kernel by its
-index. A kernel is compiled once per model (at its first launch, in the cache, kept for the next
-runs), again when a file of its categories changes.
+pykokkos compiles a kernel with the functions and classes of its own file only, so the file of each
+kernel of a model is assembled from ``<model>/model.py``, every option file of the categories that
+the kernel uses and its loop in ``loops.py``, and written to
+``<cache>/sources/<model>/<kernel>_<hash>.py``. The functions of each option file get a suffix
+(``initial_state`` of ``blast.py`` becomes ``initial_state_ic_blast``), and dispatch functions
+written here call the option of the run, given to the kernel as an index. A kernel is compiled at
+its first launch and kept in the cache for the next runs; it is compiled again when its assembled
+file changes.
 
-Parameters: params(dim) of <model>/__init__.py and of the files of the initial and boundary
-conditions return a dictionary {name: value}; the kernels read them with their names, in the
-classes ModelParameters, ICParameters (ICParameters_<name> in the file of a kernel) and BCParameters
-written from these names (parameters_class): mp.gravity_x, ip.radius, bp.P0, ... The names must
-not depend on the input file (the classes of every option are in the kernels).
+Parameters: ``params(dim)`` of ``<model>/__init__.py`` and of the initial and boundary condition
+files return a dictionary ``{name: value}``. The kernels read the values by name through the classes
+``ModelParameters``, ``ICParameters`` (``ICParameters_<option>`` in the file of a kernel) and
+``BCParameters``, generated from these names by ``parameters_class``: ``mp.gravity_x``,
+``ip.radius``, ``bp.P0``, ... The names must not depend on the input file, since the classes of
+every option are compiled into the kernels.
 """
 import ast
 import contextlib
@@ -40,7 +42,7 @@ import pykokkos.core.module_setup as _module_setup
 from physics import jit as _jit
 
 try:
-    import canop_cpp as _settings  # embedded in canoP: the parameters are recorded by Settings
+    import canop_cpp as _settings  # in canoP: the parameters read are recorded by its Settings
 except ImportError:  # outside canoP (tests): defaults only
     _settings = None
 
@@ -50,27 +52,30 @@ MODELS_DIR = HERE  # one directory per model, with its model.py
 
 
 def get_real(section, key, default):
+    """Return the real parameter section.key of the input file (default outside canoP)."""
     return _settings.get_real(section, key, default) if _settings else default
 
 
 def get_int(section, key, default):
+    """Return the integer parameter section.key of the input file (default outside canoP)."""
     return _settings.get_int(section, key, default) if _settings else default
 
 
 def get_string(section, key, default):
+    """Return the string parameter section.key of the input file (default outside canoP)."""
     return _settings.get_string(section, key, default) if _settings else default
 
 
 # =============================================================================
-# models and their options: the files of <model>/<category>/
+# Models and their options: the files of <model>/<category>/
 # =============================================================================
 def models():
-    """the models: the directories of physics with a model.py"""
+    """Return the models: the directories of physics/ that contain a model.py."""
     return sorted(m for m in os.listdir(MODELS_DIR) if os.path.isfile(os.path.join(MODELS_DIR, m, "model.py")))
 
 
 def options(model, category):
-    """the names of the options of a category: the files of <model>/<category>/"""
+    """Return the names of the options of a category: the files of <model>/<category>/."""
     directory = os.path.join(MODELS_DIR, model, category)
     if not os.path.isdir(directory):
         return []
@@ -78,12 +83,15 @@ def options(model, category):
 
 
 def find_option(model, category, name):
-    """the file of the option name of a category: <name>.py; None if there is none"""
+    """Return name if <model>/<category>/<name>.py exists, else None."""
     return name if name in options(model, category) else None
 
 
 def select(model, categories, key, default, optional):
-    """the option physics.<key>: (category, file name), None for "none" when optional"""
+    """Return the option physics.<key> as (category, name), or None for "none" when optional.
+
+    Raise ValueError, with the valid values, when no file of the categories has this name.
+    """
     name = get_string("physics", key, default)
     if optional and name == "none":
         return None
@@ -97,9 +105,11 @@ def select(model, categories, key, default, optional):
 
 
 def variables(model, dim):
-    """the variables of a model (variables of its __init__.py), with its output fields: the
-    conservative variables, the primitive ones of another name, the derived ones (fields:
-    [(name, kind 0 conservative / 1 primitive / 2 derived, index)])"""
+    """Return the variables of a model (``variables`` of its ``__init__.py``) with its output fields.
+
+    ``fields`` lists ``(name, kind, index)``: the conservative variables (kind 0), the primitive
+    variables of another name (kind 1) and the derived fields (kind 2).
+    """
     v = dict(importlib.import_module("physics." + model).variables(dim))
     fields = [(n, 0, i) for i, n in enumerate(v["conservative"])]
     fields += [(n, 1, i) for i, n in enumerate(v["primitive"]) if n not in v["conservative"]]
@@ -109,7 +119,7 @@ def variables(model, dim):
 
 
 def list_options(model, dim):
-    """the options of a model and their valid values (canoP --list)"""
+    """Return the options of a model and their valid values, [(option, values)] (canoP --list)."""
     def names(*categories, none=False):
         return ", ".join((["none"] if none else []) + [o for c in categories for o in options(model, c)])
     return [("physics.initial_condition", names("initial_conditions")),
@@ -128,23 +138,25 @@ def _is_pk(node, text):
 
 
 def option_host(model, category, name):
-    """the host side of an option (params, NEEDS_PRIMITIVE): its file without its functions written
-    with pykokkos and without the import of the model (the classes of its kernels exist in the
-    file of a kernel only)"""
+    """Return the namespace of the host side of an option file (``params``, ``NEEDS_PRIMITIVE``).
+
+    The file is executed without its pykokkos functions and classes and without its relative
+    imports: the classes that its kernels use (``Prim``, ``ICParameters``, ...) exist only in the
+    file of a kernel.
+    """
     path = option_path(model, category, name)
     with open(path, encoding="utf-8") as f:
         text = f.read()
     tree = ast.parse(text, filename=path)
     tree.body = [n for n in tree.body if not _is_pk(n, text) and not (isinstance(n, ast.ImportFrom) and n.level > 0)]
     namespace = {"__name__": "physics_option_%s_%s_%s" % (model, category, name), "__file__": path}
-    # the host side of the file: what remains without its functions of pykokkos and relative imports
     exec(compile(tree, path, "exec"), namespace)  # pylint: disable=exec-used
     return namespace
 
 
 @contextlib.contextmanager
 def _defaults():
-    """the parameters read with their default values, not recorded in the parameters of the run"""
+    """Read the parameters with their default values, without recording them in the run."""
     global _settings
     saved, _settings = _settings, None
     try:
@@ -154,7 +166,7 @@ def _defaults():
 
 
 def parameter_names(model, category, name, dim):
-    """the parameters of an option, with their default values (their names, for its class)"""
+    """Return the parameters of an option with their default values (the fields of its class)."""
     host = option_host(model, category, name)
     if "params" not in host:
         return {}
@@ -163,18 +175,21 @@ def parameter_names(model, category, name, dim):
 
 
 def option_path(model, category, name):
+    """Return the path of the file <model>/<category>/<name>.py."""
     return os.path.join(MODELS_DIR, model, category, name + ".py")
 
 
 # =============================================================================
-# views
+# Views
 # =============================================================================
 _memory_space = []
 
 
 def memory_space():
-    """memory space of the arrays of canoP (canop_cpp.memory_space()): pk.HostSpace, pk.CudaSpace
-    on a GPU. pykokkos takes the views in this space as they are in the kernels (no copy)."""
+    """Return the memory space of the arrays of canoP: pk.HostSpace, or pk.CudaSpace on a GPU.
+
+    pykokkos uses the views of this space in the kernels as they are (no copy).
+    """
     if not _memory_space:
         name = getattr(_settings, "memory_space", lambda: "HostSpace")()
         _memory_space.append(getattr(pk, name))
@@ -185,10 +200,13 @@ _views = {}
 
 
 def view(a, dtype=np.float64):
-    """pykokkos view on an array of canoP, given as a numpy array on its memory (no copy; device
-    memory on a GPU, never read here). canoP gives a new numpy array at each call, on the same
-    memory until the mesh changes: the view of the same memory (address, shape, type) is reused.
-    Neither the numpy array nor the view owns the memory, so a view kept here keeps nothing alive."""
+    """Return a pykokkos view on an array of canoP, given as a numpy array on its memory.
+
+    No copy is made; on a GPU the memory is device memory, never read here. canoP gives a new numpy
+    array at each call, on the same memory until the mesh changes, so the view of the same memory
+    (address, shape, type) is reused. Neither the numpy array nor the view owns the memory: a view
+    kept here keeps nothing alive.
+    """
     assert a.dtype == dtype, (a.dtype, dtype)
     key = (a.__array_interface__["data"][0], a.shape, a.dtype.char)
     v = _views.get(key)
@@ -201,8 +219,7 @@ def view(a, dtype=np.float64):
 
 
 def device_array(values, dtype):
-    """a small array of the host object (parameters, options) in the memory of the arrays of canoP,
-    where the kernels read it (copied once, kept by the view)"""
+    """Return a small host array (parameters, options) copied once into the memory of the kernels."""
     a = np.ascontiguousarray(values, dtype=dtype)
     if memory_space() is not pk.HostSpace:
         a = _settings.device_copy(a)
@@ -210,14 +227,17 @@ def device_array(values, dtype):
 
 
 def params_view(values):
-    """a small array of parameters (copied once, kept by the host object)"""
+    """Return a view of the values of parameters, copied once ([0.0] when there are none)."""
     return device_array([float(v) for v in values] or [0.0], np.float64)
 
 
 def parameters_class(cls, function, view_name, params):
-    """the class of named parameters cls of the kernels and the function that reads it in the view
-    of the values view_name, from the dictionary params {name: value} (int values, not bool: int
-    fields)"""
+    """Return the sources of a class of named parameters and of the function that reads it.
+
+    The class ``cls`` has one field per entry of ``params`` ``{name: value}``: int for an int value
+    (not a bool), float otherwise. The pykokkos function ``function(view_name)`` builds it from the
+    view of the values, in the order of ``params``.
+    """
     fields = ([(k, "int" if isinstance(v, int) and not isinstance(v, bool) else "float") for k, v in params.items()]
               or [("unused", "float")])
     init = ", ".join("%s: %s" % f for f in fields)
@@ -229,11 +249,13 @@ def parameters_class(cls, function, view_name, params):
 
 
 # =============================================================================
-# files of the kernels
+# Files of the kernels
 # =============================================================================
 class Piece(str):
-    """the source of a function or class of pykokkos with its origin (file, first line): the errors of
-    pykokkos in the file of a kernel are given at the lines of the files of the physics (jit.py)"""
+    """Source of a pykokkos function or class, with its origin (file, first line).
+
+    The origin lets jit.py report the errors of pykokkos at the lines of the files of the physics.
+    """
     origin = None
 
 
@@ -244,8 +266,10 @@ def _piece(src, origin):
 
 
 def entities(path, rename=None):
-    """the functions and classes of pykokkos of a file (without its imports and its host side), the
-    functions of rename renamed"""
+    """Return the pykokkos functions and classes of a file, without its imports and its host side.
+
+    The functions named in ``rename`` ``{old: new}`` are renamed.
+    """
     with open(path, encoding="utf-8") as f:
         text = f.read()
     lines = text.split("\n")
@@ -261,8 +285,11 @@ def entities(path, rename=None):
 
 
 def option_entities(path, suffix, classes=None):
-    """the functions and classes of pykokkos of the file of an option, its functions renamed
-    <function>_<suffix> (definitions and calls), its classes renamed by classes {old: new}"""
+    """Return the pykokkos functions and classes of an option file, renamed for the file of a kernel.
+
+    Its functions become ``<function>_<suffix>`` (definitions and calls), its classes are renamed by
+    ``classes`` ``{old: new}``.
+    """
     with open(path, encoding="utf-8") as f:
         text = f.read()
     functions = [n.name for n in ast.parse(text, filename=path).body
@@ -279,7 +306,7 @@ def option_entities(path, suffix, classes=None):
 
 
 def loop(names):
-    """functions of loops.py"""
+    """Return the functions of loops.py named in names, in this order."""
     path = os.path.join(HERE, "loops.py")
     with open(path, encoding="utf-8") as f:
         text = f.read()
@@ -292,15 +319,17 @@ def loop(names):
     return [found[n] for n in names]
 
 
-# functions of loops.py used by one kernel only
+# Functions of loops.py used by one kernel only
 _LOOP_HELPERS = {"fluxes_kernel": ["face_gradient"]}
 
 
 def kernel_source(model, kernel, classes, parts, glue):
-    """the file of a kernel: the classes of named parameters, model.py, the files of the options
-    (parts: (title, functions and classes)), the functions glue, the loop of the kernel; and the
-    segments of its lines that come from the files of the physics (first line, last line, file, its
-    line for the first one)"""
+    """Return the file of a kernel and the segments of its lines that come from the files of the physics.
+
+    The file holds the classes of named parameters, ``model.py``, the option files (``parts``:
+    ``(title, pieces)``), the dispatch functions ``glue`` and the loop of the kernel. A segment is
+    ``(first line, last line, file, line in the file of the first one)``.
+    """
     blocks = [("named parameters (common.parameters_class)", list(classes)),
               ("%s/model.py" % model, entities(os.path.join(MODELS_DIR, model, "model.py")))]
     for title, pieces in parts:
@@ -327,8 +356,10 @@ def kernel_source(model, kernel, classes, parts, glue):
 
 
 def kernel_module(model, kernel, classes, parts=(), glue=()):
-    """the workunit of a kernel, assembled in <cache>/sources/<model>/<kernel>_<hash>.py (a file per
-    content: the runs with other options never change it)"""
+    """Return the workunit of a kernel, from its file ``<cache>/sources/<model>/<kernel>_<hash>.py``.
+
+    The name of the file holds the hash of its content, so runs with other options never change it.
+    """
     text, segments = kernel_source(model, kernel, classes, parts, glue)
     digest = hashlib.sha1(text.encode()).hexdigest()[:16]
     directory = os.path.join(_module_setup.BASE_DIR, "sources", model)
@@ -347,19 +378,21 @@ def kernel_module(model, kernel, classes, parts=(), glue=()):
         sys.modules[name] = module
         try:
             spec.loader.exec_module(module)
-        except Exception:  # noqa: BLE001  (at the lines of the files of the physics)
+        except Exception:  # noqa: BLE001  (reported at the lines of the files of the physics)
             del sys.modules[name]
             raise _jit.PhysicsSourceError(_jit.translate_locations(traceback.format_exc())) from None
     return getattr(sys.modules[name], kernel)
 
 
 # =============================================================================
-# launch of the kernels
+# Launch of the kernels
 # =============================================================================
 @contextlib.contextmanager
 def _file_lock(path):
-    """exclusive lock of a file, shared by the processes of a run (MPI) and of the tests (POSIX
-    lock: shared by the nodes on GPFS)"""
+    """Hold an exclusive lock on a file, shared by the processes of a run (MPI) and of the tests.
+
+    POSIX locks are shared by the nodes on GPFS.
+    """
     with open(path, "w", encoding="utf-8") as lock:
         fcntl.lockf(lock, fcntl.LOCK_EX)
         try:
@@ -372,16 +405,19 @@ _launched = set()
 
 
 def _first_launch(workunit, launch):
-    """pykokkos compiles a kernel at its first launch, in the cache directory, and takes a kernel as
-    compiled as soon as its directory exists: the first launch of each kernel in a process holds the
-    lock of its file, so that the processes compile it once and never load a kernel being compiled.
-    The next launches only use the kernel loaded in memory."""
+    """Launch a kernel; its first launch in the process compiles it, once for all the processes.
+
+    pykokkos compiles a kernel at its first launch, in the cache directory shared by the processes.
+    The first launch of each kernel in a process holds the lock of its file, so that the processes
+    compile it once and never load a kernel being compiled; the next launches use the kernel loaded
+    in memory. The errors of pykokkos are raised as ``jit.PhysicsSourceError``.
+    """
     if workunit in _launched:
         return launch()
     with _file_lock(workunit.__code__.co_filename + ".lock"):
         try:
             res = launch()
-        except _jit.PhysicsSourceError as error:  # its message only, without the calls in pykokkos
+        except _jit.PhysicsSourceError as error:  # its message only, without the traceback in pykokkos
             raise _jit.PhysicsSourceError(str(error)) from None
         except _jit.TRANSLATION_ERRORS as error:
             raise _jit.PhysicsSourceError("pykokkos cannot translate the physics:\n" + str(error)) from None
@@ -393,27 +429,27 @@ def _first_launch(workunit, launch):
 
 
 def run(n, workunit, **kwargs):
-    """pk.parallel_for over n work items"""
+    """Run pk.parallel_for over n work items."""
     return _first_launch(workunit, lambda: pk.parallel_for(n, workunit, **kwargs))
 
 
 def run_teams(league, team_size, workunit, **kwargs):
-    """pk.parallel_for over league teams of team_size threads (pk.AUTO: chosen by Kokkos)"""
+    """Run pk.parallel_for over league teams of team_size threads (pk.AUTO: chosen by Kokkos)."""
     return _first_launch(workunit, lambda: pk.parallel_for(pk.TeamPolicy(league, team_size), workunit, **kwargs))
 
 
 def reduce_max(n, workunit, **kwargs):
-    """pk.parallel_reduce (max) over n work items"""
+    """Return the max reduced by pk.parallel_reduce over n work items."""
     return _first_launch(workunit, lambda: pk.parallel_reduce(n, workunit, reducer=pk.Max, **kwargs))
 
 
-# functions written for the options of the input file
+# Dispatch functions generated for the options of the run
 def _function(signature, body):
     return "@pk.function\ndef %s:\n%s" % (signature, "\n".join("    " + line for line in (body or ["pass"])))
 
 
 def _switch(index, cases, indent="    "):
-    """if index == k: <lines of case k> for the cases {k: lines}"""
+    """Return the lines of an if/elif chain on index, one branch per case {k: lines}."""
     lines = []
     for i, (k, body) in enumerate(cases.items()):
         lines.append("%s %s == %d:" % ("if" if i == 0 else "elif", index, k))
@@ -421,16 +457,19 @@ def _switch(index, cases, indent="    "):
     return lines
 
 
-# categories of options: (directory, short name of the renamed functions, the option may be none)
+# Categories of options: {directory: suffix of the renamed functions}
 CATEGORIES = {"initial_conditions": "ic", "boundary_conditions": "bc", "refine_conditions": "refine",
               "hyperbolic_fluxes": "hyp", "diffusion_fluxes": "diff", "sources": "src", "relaxations": "relax"}
-# the state and the gradients at a face given to diffusion_flux (loops.fluxes_kernel)
+# State and gradients at a face given to diffusion_flux (loops.fluxes_kernel)
 _GRADIENTS = "q: Prim, g0: Prim, g1: Prim, g2: Prim"
 _GRADIENT_NAMES = "q, g0, g1, g2"
 
 
 class Physics:
-    """the physics of a model for a run: options of the input file, parameters, kernels"""
+    """Physics of a model for a run: options of the input file, parameters and kernels.
+
+    canoP calls its methods through ``src/python/Physics.h``.
+    """
 
     def __init__(self, model, dim, bx, xmin, length, periodic, scaling):
         self.model = model
@@ -440,19 +479,19 @@ class Physics:
         self.length = length
         self.scaling = scaling
         self.ncells = bx**dim
-        # the mesh, given by canoP after each change (update_mesh)
+        # Mesh, given by canoP after each change (update_mesh)
         self.num_owned = self.num_all = self.first_outside = self.num_outside = 0
         self.centers = self.dx = self.level = self.border = self.bc_in = self.bc_faces = None
         self.domain = params_view(list(xmin) + list(length))
         self.periodic = device_array([1 if periodic[d] else 0 for d in range(3)], np.int32)
         self.space_order = get_int("simulation", "space_order", 1)
-        # variables and named parameters of the model: {name: value}
+        # Variables and named parameters of the model: {name: value}
         self.vars = variables(model, dim)
         self.model_params = importlib.import_module("physics." + model).params(dim)
         self.options = {c: options(model, c) for c in CATEGORIES}
 
-        # options of the run: index of the file in its category (from 1 for the options which may be
-        # none, 0 for none)
+        # Options of the run: index of the file in its category, from 1 for the categories that accept
+        # "none" (0), from 0 for the others
         def index(selection, category, first):
             if selection is None or selection[0] != category:
                 return 0
@@ -473,23 +512,23 @@ class Physics:
         self.eps_refine = get_real("amr", "epsilon_refine", 0.01)
         self.eps_coarsen = get_real("amr", "epsilon_coarsen", 0.001)
 
-        # named parameters of the options of the run: {name: value}
+        # Named parameters of the options of the run: {name: value}
         ic = option_host(model, "initial_conditions", initial[1])
         self.ic_params = ic["params"](dim) if "params" in ic else {}
         bc = option_host(model, "boundary_conditions", boundary[1])
         self.bc_params = bc["params"](dim) if "params" in bc else {}
         self.refine_primitive = option_host(model, "refine_conditions", refine[1]).get("NEEDS_PRIMITIVE", True)
 
-        # their values, given to the kernels (read by the classes of named parameters)
+        # Their values, given to the kernels and read through the classes of named parameters
         self.par = params_view(self.model_params.values())
         self.ppar = params_view(self.ic_params.values())
         self.bpar = params_view(self.bc_params.values())
 
-        # kernels: model.py, every file of the options of their categories, the loops
+        # Kernels: model.py, every option file of their categories and their loop
         self.K = self._kernels(initial[1], boundary[1])
 
     def _parts(self, category):
-        """the files of a category: (title, functions and classes) of each, renamed"""
+        """Return the option files of a category as (title, renamed functions and classes)."""
         short = CATEGORIES[category]
         classes = {"initial_conditions": "ICParameters", "boundary_conditions": "BCParameters"}.get(category)
         res = []
@@ -500,8 +539,10 @@ class Physics:
         return res
 
     def _option_classes(self, category, cls, function, view_name, selected, values):
-        """the classes of named parameters of every option of a category (the names of the parameters
-        of the option of the run must be those of its defaults)"""
+        """Return the classes of named parameters of every option of a category.
+
+        The names of the parameters of the option of the run must be those of its defaults.
+        """
         res = []
         for name in self.options[category]:
             names = parameter_names(self.model, category, name, self.dim)
@@ -512,6 +553,7 @@ class Physics:
         return res
 
     def _kernels(self, initial, boundary):
+        """Assemble and load the kernels of the model: {name: workunit}."""
         m = self.model
         o = self.options
         model = parameters_class("ModelParameters", "model_parameters", "par", self.model_params)
@@ -520,7 +562,7 @@ class Physics:
         bc = self._option_classes("boundary_conditions", "BCParameters", "bc_parameters", "bpar", boundary,
                                   self.bc_params)
 
-        # calls of the option of the run, by its index
+        # Dispatch to the option of the run, by its index
         initial_state = _function(
             "initial_state(initial: int, x: float, y: float, z: float, ppar: pk.View1D[pk.double], "
             "domain: pk.View1D[pk.double], dim: int) -> Prim",
@@ -597,15 +639,18 @@ class Physics:
             "relaxations_kernel": kernel_module(m, "relaxations_kernel", model, self._parts("relaxations"),
                                                 [relaxations])}
 
-    # ---- interface with canoP (src/python/Physics.h)
+    # ---- Interface with canoP (src/python/Physics.h)
     def variables(self):
-        """the variables of the model: names of the conservative and primitive variables, of the
-        output fields, non-conservative products"""
+        """Return the variables of the model.
+
+        Names of the conservative and primitive variables and of the output fields, and whether the
+        model has non-conservative products.
+        """
         return {"conservative": list(self.vars["conservative"]), "primitive": list(self.vars["primitive"]),
                 "fields": [f[0] for f in self.vars["fields"]], "nonconservative": bool(self.vars["nonconservative"])}
 
     def output_fields(self, U, Q, out, num_owned, fields):
-        """the output fields of index fields (in variables()["fields"]) of the owned octants"""
+        """Compute the output fields of index fields (in variables()["fields"]) of the owned octants."""
         if num_owned > 0 and len(fields) > 0:
             kinds = device_array([self.vars["fields"][k][1] for k in fields], np.int32)
             indices = device_array([self.vars["fields"][k][2] for k in fields], np.int32)
@@ -613,12 +658,17 @@ class Physics:
                 indices=indices, par=self.par, nfields=len(fields), ncells=self.ncells, dim=self.dim)
 
     def refine_needs_primitive(self):
+        """Return True when the refinement criterion reads the primitive variables."""
         return bool(self.refine_primitive)
 
     def update_mesh(self, num_owned, num_all, first_outside, num_outside, centers, dx, level, border, bc_in, bc_faces):
-        """after each change of the mesh: centers [octant][d][cell] (owned and MPI ghost octants),
-        dx (every octant), level and faces at the border of the domain (bit f), the inside
-        octant mirrored by each outside octant and the faces it borders"""
+        """Keep the mesh after each change.
+
+        centers: cell centres ``[octant][d][cell]`` (owned and MPI ghost octants); dx: cell size of
+        every octant; level: level of the octants; border: faces of each octant on the border of the
+        domain (bit ``face``); bc_in, bc_faces: for each octant outside the domain, the inside
+        octant that it mirrors and the faces of the domain that it borders.
+        """
         self.num_owned = num_owned
         self.num_all = num_all
         self.first_outside = first_outside
@@ -631,22 +681,29 @@ class Physics:
         self.bc_faces = view(bc_faces, np.int32)
 
     def initial_condition(self, U, num_owned):
+        """Set the initial state U of the owned octants."""
         run(num_owned * self.ncells, self.K["initial_condition_kernel"], U=view(U), centers=self.centers,
             par=self.par, ppar=self.ppar, domain=self.domain, initial=self.initial, ncells=self.ncells, dim=self.dim)
 
     def fill_boundaries(self, U):
+        """Fill the cells of the octants outside the domain with the boundary condition."""
         if self.num_outside > 0:
             run(self.num_outside * self.ncells, self.K["boundary_kernel"], U=view(U), centers=self.centers,
                 dx=self.dx, bc_in=self.bc_in, bc_faces=self.bc_faces, par=self.par, bpar=self.bpar,
                 domain=self.domain, boundary=self.boundary, first_out=self.first_outside, bx=self.bx, dim=self.dim)
 
     def cons_to_prim(self, U, Q, num):
+        """Compute the primitive variables Q of num octants from their conservative variables U."""
         ncells = U.shape[2]
         if num > 0:
             run(num * ncells, self.K["cons_to_prim_kernel"], U=view(U), Q=view(Q), par=self.par, ncells=ncells,
                 dim=self.dim)
 
     def max_inv_dt(self, U):
+        """Return the max of the inverse stable time step over the owned octants and those outside the domain.
+
+        The states of the cells outside the domain (boundary conditions) limit the time step too.
+        """
         res = -1.0
         for first, num in ((0, self.num_owned), (self.first_outside, self.num_outside)):
             if num > 0:
@@ -656,6 +713,11 @@ class Physics:
         return res
 
     def fluxes(self, dr, Ug, Qg, Sx, Sy, Sz, FL, FR, num_all, dt):
+        """Compute the numerical fluxes FL, FR of the faces normal to dr, times dt / h, of num_all octants.
+
+        Ug, Qg: ghosted blocks of the conservative and primitive variables; Sx, Sy, Sz: slopes. FR
+        is written only for a model with non-conservative products.
+        """
         nf = self.bx ** (self.dim - 1) * (self.bx + 1)
         run(num_all * nf, self.K["fluxes_kernel"], Ug=view(Ug), Qg=view(Qg), Sx=view(Sx), Sy=view(Sy), Sz=view(Sz),
             FL=view(FL), FR=view(FR), centers=self.centers, par=self.par, bpar=self.bpar, dx=self.dx,
@@ -663,19 +725,24 @@ class Physics:
             boundary=self.boundary, hyperbolic=self.hyperbolic, diffusion=self.diffusion, dt=dt)
 
     def sources(self, Uin, Uout, num_owned, dt):
+        """Add dt times the rate sources of Uin to Uout, in the owned octants."""
         if self.source != 0 and num_owned > 0:
             run(num_owned * self.ncells, self.K["sources_kernel"], Uin=view(Uin), Uout=view(Uout), par=self.par,
                 ncells=self.ncells, dim=self.dim, dt=dt, source=self.source)
 
     def relaxations(self, Uold, Unew, num_owned, dt):
+        """Apply the instantaneous relaxation to Unew in the owned octants, after the time step."""
         if self.relaxation != 0 and num_owned > 0:
             run(num_owned * self.ncells, self.K["relaxations_kernel"], Unew=view(Unew), par=self.par,
                 ncells=self.ncells, dim=self.dim, relaxation=self.relaxation)
 
     def refine_flags(self, Ug, Qg, flags, num_owned, level_min, level_max):
-        """one team per octant: on a GPU a team is a block of threads, one per cell up to 128 (a team
+        """Compute the refinement flags of the owned octants: -1 coarsen, 0 keep, 1 refine.
+
+        One team per octant: on a GPU a team is a block of threads, one per cell up to 128 (a team
         of the default size would leave most of its threads idle on small blocks); on the host the
-        size chosen by Kokkos (one thread: the octant is one work item, as the other kernels)"""
+        size is chosen by Kokkos (one thread: the octant is one work item, as in the other kernels).
+        """
         if num_owned <= 0:
             return
         size = pk.AUTO if memory_space() is pk.HostSpace else min(self.ncells, 128)

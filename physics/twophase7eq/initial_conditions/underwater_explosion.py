@@ -1,11 +1,18 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""underwater_explosion: gas (up) above water (down, y < y0), a bubble of hot gas (in) of
-radius in the water
+"""underwater_explosion: bubble of high-pressure gas in water, below a layer of gas.
 
-initial_state: the primitive state at x, y, z; ip: the parameters of params (ICParameters, the
-names of the dictionary)."""
+Above the water surface (y >= y0) the state is "up"; below it, the state is "in" inside the bubble
+of centre (x_c, y_c, z_c) and "down" elsewhere. The fluid is at rest. Parameters (section
+``[underwater_explosion]``, defaults in SI units):
+
+- ``x_c``, ``y_c``, ``z_c``, ``radius``: centre and radius of the bubble;
+- ``y0``: height of the water surface;
+- ``rhog_<s>``, ``rhol_<s>``, ``ag_<s>``, ``Pg_<s>``, ``Pl_<s>`` for ``<s>`` = ``up``, ``down``,
+  ``in``: densities of the gas and of the liquid, gas volume fraction and pressures of the gas and
+  of the liquid of each state.
+"""
 import pykokkos as pk
 
 from physics.common import get_real  # noqa: F401  # pylint: disable=unused-import
@@ -13,7 +20,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     res["x_c"] = get_real("underwater_explosion", "x_c", 0.5)

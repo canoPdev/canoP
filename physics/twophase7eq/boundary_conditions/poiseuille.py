@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""poiseuille: no-slip walls, imposed pressure P0 + gradP x at the inlet and outlet (x faces)
+"""poiseuille: no-slip walls, imposed pressure P0 + gradP x at the inlet and the outlet (x faces).
 
-Cells outside the domain: ghost_state (face of the domain, xout the abscissa of the outside cell,
-xa, ya, za and h the centre and size of the inside cell adjacent to the face, uadj its state,
-umirror the state of the inside cell mirrored through the face). Faces of the domain: wall_kind,
-the treatment of the face of the inside cell (x, y, z, h) (model.py wall_face_state). bp: the
-parameters of params (BCParameters, the names of the dictionary).
+On the faces normal to y and z, the ghost cells mirror the inside cells with every velocity reversed
+(no-slip wall, wall kind 2). On the x faces, the ghost cells take the state of the adjacent inside
+cell with the pressure of both phases P0 + gradP x at their centre (imposed pressure, wall kind 5).
+Parameters (section ``[poiseuille]``):
+
+- ``P0``: pressure at x = 0;
+- ``gradP``: pressure gradient along x.
 """
 import pykokkos as pk
 
@@ -16,7 +18,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     res["P0"] = get_real("poiseuille", "P0", 0.0240096)

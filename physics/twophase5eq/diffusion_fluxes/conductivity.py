@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""conductivity: thermal conduction flux of the mixture (eos_g/l.kappa)
+"""conductivity: heat flux ``-kappa grad T`` of the mixture.
 
-diffusion_flux: adds the flux along x to F (rotated: q the state at the face, the mean of the two
-cells; g0, g1, g2 the gradients of the primitive variables at the face along x, y, z, unlimited:
-g0 the difference of the two cells, g1 and g2 the mean of their centred differences); inv_dt:
-inverse of its stable time step."""
+``kappa = ag kappa_g + (1 - ag) kappa_l``, with ``param.eos_g.kappa`` and ``param.eos_l.kappa``.
+Inverse stable time step: ``kappa / (m Cv h^2)``, ``Cv`` the heat capacity averaged with the mass
+fractions.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)

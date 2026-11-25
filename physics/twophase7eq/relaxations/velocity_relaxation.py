@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""velocity_relaxation: instantaneous relaxation towards the mass averaged velocity
+"""velocity_relaxation: instantaneous relaxation of the two phases to their mass-averaged velocity.
 
-relaxation: projection of w on the equilibrium, qn the primitive state of w."""
+The momenta take the mass-averaged velocity V; the kinetic energy lost,
+``sum_k m_k (V_k - V)^2 / 2``, heats the phases, each by ``m_k (V_k - V)^2 / 2``.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
@@ -11,8 +13,11 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 @pk.function
 def velocity_relaxation(w: Cons, qn: Prim, eg: Eos, el: Eos, dim: int) -> None:
-    """instantaneous relaxation towards the mass averaged velocity V: the kinetic energy lost,
-    sum_k mk (vk - V)^2 / 2, heats the phases"""
+    """Relax w instantaneously to the mass-averaged velocity of the two phases.
+
+    The momenta take the mass-averaged velocity V; the kinetic energy lost,
+    ``sum_k m_k (V_k - V)^2 / 2``, heats the phases, each by ``m_k (V_k - V)^2 / 2``.
+    """
     eking: float = 0.0
     cinetg: float = 0.0
     cinetl: float = 0.0

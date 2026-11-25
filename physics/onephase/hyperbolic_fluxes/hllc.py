@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""hllc: HLLC flux
+"""hllc: HLLC approximate Riemann solver.
 
-riemann: the left (GL) and right (GR) fluxes of a face along x (states rotated: face states qL, qR,
-states of the two cells uL, uR), GL and GR are zero at the call."""
+Wave speeds ``SL = min(uL, uR) - max(cL, cR)`` and ``SR = max(uL, uR) + max(cL, cR)``.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
@@ -12,6 +12,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 @pk.function
 def flux_hllc(ql: Prim, qr: Prim, eos: Eos, dim: int, F: Cons) -> None:
+    """Add to F the HLLC flux along x of the face states ql, qr."""
     rl: float = ql.m
     pl: float = ql.P
     ul: float = ql.vx
@@ -63,5 +64,5 @@ def flux_hllc(ql: Prim, qr: Prim, eos: Eos, dim: int, F: Cons) -> None:
 
 @pk.function
 def riemann(qL: Prim, qR: Prim, uL: Cons, uR: Cons, p: Params, dim: int, GL: Cons, GR: Cons) -> None:
-    """conservative model: GL only"""
+    """Riemann solver of the face: the flux in GL (conservative model)."""
     flux_hllc(qL, qR, p.eos, dim, GL)

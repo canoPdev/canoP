@@ -1,13 +1,9 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""reflective: walls, the normal velocity is reversed
+"""reflective: slip walls on every face of the domain.
 
-Cells outside the domain: ghost_state (face of the domain, xout the abscissa of the outside cell,
-xa, ya, za and h the centre and size of the inside cell adjacent to the face, uadj its state,
-umirror the state of the inside cell mirrored through the face). Faces of the domain: wall_kind,
-the treatment of the face of the inside cell (x, y, z, h) (model.py wall_face_state). bp: the
-parameters of params (BCParameters, the names of the dictionary).
+The ghost cells mirror the inside cells with the normal velocity reversed (wall kind 1).
 """
 import pykokkos as pk
 
@@ -16,7 +12,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """No parameters."""
     return {}
 
 

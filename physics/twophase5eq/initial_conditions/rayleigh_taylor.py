@@ -1,11 +1,25 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""rayleigh_taylor: heavy fluid m_up above light fluid m_down (interface x0, pressure P0 at
-the interface, hydrostatic with param.gravity_x), velocity perturbation of the interface
+"""rayleigh_taylor: heavy fluid above a light fluid in hydrostatic equilibrium, interface perturbed.
 
-initial_state: the primitive state at x, y, z; ip: the parameters of params (ICParameters, the
-names of the dictionary)."""
+The interface is the plane x = x0 and the gravity is along x: the light fluid (m_down) is below the
+interface, the heavy fluid (m_up) above. The pressure is hydrostatic, ``P0 + m gravity_x (x - x0)``,
+and the perturbation is a velocity along x::
+
+    V_x = amplitude cos(2 pi mode y / L_y) cos(2 pi mode z / L_z) exp(-(x - x0)^2 / (2 width^2))
+
+with ``L_y``, ``L_z`` the lengths of the domain (the z factor is 1 in 2D). The fluids are half gas,
+half liquid (``half_mixture``). Parameters (section ``[rayleigh_taylor]``):
+
+- ``m_down``, ``m_up``: densities below and above the interface;
+- ``x0``: position of the interface;
+- ``P0``: pressure at the interface;
+- ``amplitude``, ``perturb_mode``, ``perturb_width``: amplitude, mode and width of the perturbation;
+- ``param.gravity_x``: the gravity of the model, read here for the hydrostatic pressure;
+- ``randomEnabled``: 1 (random perturbation) is not available;
+- ``rand_seed``: read but not used.
+"""
 import math
 
 import pykokkos as pk
@@ -15,7 +29,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 
 def params(dim):
-    """the parameters, read in the input file"""
+    """Parameters read from the input file."""
     res = {}
 
     if get_int("rayleigh_taylor", "randomEnabled", 0):

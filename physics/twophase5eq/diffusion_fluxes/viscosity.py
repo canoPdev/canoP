@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""viscosity: Newtonian viscous flux of the mixture (eos_g/l.mu, eta)
+"""viscosity: Newtonian viscous stress of the mixture.
 
-diffusion_flux: adds the flux along x to F (rotated: q the state at the face, the mean of the two
-cells; g0, g1, g2 the gradients of the primitive variables at the face along x, y, z, unlimited:
-g0 the difference of the two cells, g1 and g2 the mean of their centred differences); inv_dt:
-inverse of its stable time step."""
+The stress is ``tau = mu (grad V + grad V^T) + eta div(V) I``, with the dynamic viscosity ``mu`` and
+the second viscosity coefficient ``eta`` averaged with the volume fractions (``param.eos_g.mu``,
+``param.eos_g.eta``, ``param.eos_l.mu``, ``param.eos_l.eta``). Inverse stable time step:
+``mu / (m h^2)``.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
@@ -14,7 +15,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 @pk.function
 def grad_v(g0: Prim, g1: Prim, g2: Prim, dvel: int, ddir: int) -> float:
-    """derivative of the velocity component dvel along the direction ddir"""
+    """Return the derivative of the velocity component dvel along the direction ddir."""
     if ddir == 0:
         return vel(g0, dvel)
     if ddir == 1:
@@ -24,7 +25,7 @@ def grad_v(g0: Prim, g1: Prim, g2: Prim, dvel: int, ddir: int) -> float:
 
 @pk.function
 def viscous_flux(mu: float, eta: float, q: Prim, g0: Prim, g1: Prim, g2: Prim, dim: int, F: Cons) -> None:
-    """Newtonian viscous flux along x"""
+    """Add to F the Newtonian viscous flux along x."""
     div: float = 0
     for d in range(dim):
         div += grad_v(g0, g1, g2, d, d)

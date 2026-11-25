@@ -1,10 +1,16 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""allregime: all-regime flux (param.K, low Mach correction)
+"""allregime: all-regime flux, with an optional low Mach correction.
 
-riemann: the left (GL) and right (GR) fluxes of a face along x (states rotated: face states qL, qR,
-states of the two cells uL, uR), GL and GR are zero at the call."""
+Acoustic solver with the impedance ``a = K max(mL cL, mR cR)`` of the face (``param.K``)::
+
+    u* = (uL + uR) / 2 - (PR - PL) / (2 a)
+    P* = (PL + PR) / 2 - theta a (uR - uL) / 2
+
+with ``theta = min(|u*| / max(cL, cR), 1)`` when ``param.lowmach_correction_enabled`` is set, else
+1. The advected quantities are taken from the upwind face state.
+"""
 import pykokkos as pk
 
 from ..model import *  # noqa: F401,F403 (states and physics of the model)
@@ -12,6 +18,7 @@ from ..model import *  # noqa: F401,F403 (states and physics of the model)
 
 @pk.function
 def flux_allregime(ql: Prim, qr: Prim, eos: Eos, K: float, lowmach: int, dim: int, F: Cons) -> None:
+    """Add to F the all-regime flux along x of the face states ql, qr."""
     rl: float = ql.m
     pl: float = ql.P
     ul: float = ql.vx
@@ -26,7 +33,7 @@ def flux_allregime(ql: Prim, qr: Prim, eos: Eos, K: float, lowmach: int, dim: in
     if lowmach != 0:
         theta = pk.fmin(pk.fabs(ustar) / pk.fmax(al / rl, ar / rr), 1.)
     pstar: float = 0.5 * (pl + pr) - 0.5 * (ur - ul) * aface * theta
-    # upwind state
+    # Upwind state
     qu: Prim = qr
     if ustar > 0:
         qu = ql
@@ -41,5 +48,5 @@ def flux_allregime(ql: Prim, qr: Prim, eos: Eos, K: float, lowmach: int, dim: in
 
 @pk.function
 def riemann(qL: Prim, qR: Prim, uL: Cons, uR: Cons, p: Params, dim: int, GL: Cons, GR: Cons) -> None:
-    """conservative model: GL only"""
+    """Riemann solver of the face: the flux in GL (conservative model)."""
     flux_allregime(qL, qR, p.eos, p.K, p.lowmach, dim, GL)

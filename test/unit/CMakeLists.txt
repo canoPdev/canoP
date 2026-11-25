@@ -1,4 +1,4 @@
-# googletest, as kalypsso-core (downloaded into external/googletest)
+# googletest, the version used by kalypsso-core (downloaded into external/googletest)
 include(FetchContent)
 FetchContent_Declare(
   googletest

@@ -1,25 +1,35 @@
 # SPDX-FileCopyrightText: 2025 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""The 5 equations model (two phases in pressure and velocity equilibrium, isobaric mixture of two
-stiffened gases) written with pykokkos: states, parameters, equation of state, conversions,
-reconstruction of the face states and treatment of the faces of the domain. The options of the
-input file are the files of the directories of the model (initial_conditions/<name>.py, ...), see
-../loops.py.
+"""Kernel functions of the twophase5eq model: states, equation of state, conversions, face states.
 
-  conservative variables: 0 mg, 1 ml, 2.. mV (dim), 2 + dim mE, 3 + dim ag
-  primitive variables:    0 mg, 1 ml, 2 P, 3 T, 4 ag, 5.. V (dim)
-Parameters of the model: Params (make_params), from the named parameters ModelParameters
-(params of __init__.py): eos_g, eos_l, gravity, low Mach correction. The volume fraction is transported in
-non-conservative form: the left and right fluxes of a face differ by ag of each cell times the
-transport velocity (hyperbolic_fluxes).
+This file is compiled into every kernel of the model (``loops.py``), with the option files of the
+categories the kernel uses; the option files import it and call its functions.
+
+States (classes ``Prim`` and ``Cons``) and their arrays ``[octant][variable][cell]``, d being the
+dimension::
+
+    conservative  0 mg, 1 ml, 2..1+d mV, 2+d mE, 3+d ag
+    primitive     0 mg, 1 ml, 2 P, 3 T, 4 ag, 5..4+d V
+
+Equation of state: each phase k (g, l) is a stiffened gas with covolume b_k and reference energy
+q_k, and the mixture is isobaric. With the specific internal energy e of the mixture, ``a_g = ag``,
+``a_l = 1 - ag``, ``m_g = mg``, ``m_l = ml`` and ``xi_k = (a_k - b_k m_k) / (gamma_k - 1)``::
+
+    m e = sum_k xi_k (P + gamma_k pinf_k) + sum_k m_k q_k
+
+The sound speed follows a Wood-like closure (``isobaric_soundspeed``) and the temperature T assumes
+thermal equilibrium (``isothermic_temperature``). ``Params`` (built by ``make_params``) holds the
+parameters of the model, from the named parameters ``ModelParameters`` (``params`` of
+``__init__.py``).
 """
 import pykokkos as pk
 
 
 # =============================================================================
-# states, parameters and equation of state (isobaric mixture of two stiffened gases)
+# States, parameters and equation of state (isobaric mixture of two stiffened gases)
 # =============================================================================
+# Equation of state and transport coefficients of a phase
 @pk.classtype
 class Eos:
     def __init__(self, gamma: float, q: float, b: float, pinf: float, Cv: float, mu: float, eta: float, kappa: float):
@@ -33,6 +43,7 @@ class Eos:
         self.kappa: float = kappa
 
 
+# Primitive state: partial densities, pressure, temperature, gas volume fraction, velocity
 @pk.classtype
 class Prim:
     def __init__(self, mg: float, ml: float, P: float, T: float, ag: float, vx: float, vy: float, vz: float):
@@ -46,6 +57,7 @@ class Prim:
         self.vz: float = vz
 
 
+# Conservative state: partial densities, momentum, total energy, gas volume fraction
 @pk.classtype
 class Cons:
     def __init__(self, mg: float, ml: float, mx: float, my: float, mz: float, E: float, ag: float):
@@ -58,6 +70,7 @@ class Cons:
         self.ag: float = ag
 
 
+# Parameters of the model, built by make_params
 @pk.classtype
 class Params:
     def __init__(self, eg: Eos, el: Eos, gravity_x: float, gravity_y: float, gravity_z: float, lowmach: int):
@@ -72,14 +85,14 @@ class Params:
 
 @pk.function
 def make_params(m: ModelParameters) -> Params:
-    """the parameters of the model (ModelParameters: params of __init__.py)"""
+    """Return the parameters of the model from the named parameters (params of __init__.py)."""
     eg: Eos = Eos(m.eos_g_gamma, m.eos_g_q, m.eos_g_b, m.eos_g_pinf, m.eos_g_Cv, m.eos_g_mu, m.eos_g_eta, m.eos_g_kappa)
     el: Eos = Eos(m.eos_l_gamma, m.eos_l_q, m.eos_l_b, m.eos_l_pinf, m.eos_l_Cv, m.eos_l_mu, m.eos_l_eta, m.eos_l_kappa)
     return Params(eg, el, m.gravity_x, m.gravity_y, m.gravity_z, m.lowmach)
 
 @pk.function
 def gravity(p: Params, d: int) -> float:
-    """component d of the gravity"""
+    """Return the component d of the gravity."""
     if d == 0:
         return p.gravity_x
     if d == 1:
@@ -89,17 +102,19 @@ def gravity(p: Params, d: int) -> float:
 
 @pk.function
 def zero_prim() -> Prim:
+    """Return a primitive state with every variable zero."""
     return Prim(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @pk.function
 def zero_cons() -> Cons:
+    """Return a conservative state with every variable zero."""
     return Cons(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @pk.function
 def isobaric_pressure(eint: float, ag: float, mg: float, ml: float, eg: Eos, el: Eos) -> float:
-    """pressure of a mixture in pressure equilibrium"""
+    """Return the pressure of the isobaric mixture from its specific internal energy."""
     a0xsi0: float = (ag - eg.b * mg) / (eg.gamma - 1.0)
     a1xsi1: float = (1.0 - ag - el.b * ml) / (el.gamma - 1.0)
     xsi: float = a0xsi0 + a1xsi1
@@ -110,7 +125,7 @@ def isobaric_pressure(eint: float, ag: float, mg: float, ml: float, eg: Eos, el:
 
 @pk.function
 def isobaric_soundspeed(p: float, ag: float, mg: float, ml: float, eg: Eos, el: Eos) -> float:
-    """sound speed of a mixture in pressure equilibrium (Wood-like closure of canoP-legacy)"""
+    """Return the sound speed of the isobaric mixture (Wood-like closure)."""
     a0xsi0: float = (ag - eg.b * mg) / (eg.gamma - 1.0)
     a1xsi1: float = (1.0 - ag - el.b * ml) / (el.gamma - 1.0)
     xsi0rho0cs20: float = eg.gamma * (p + eg.pinf) / (eg.gamma - 1.0)
@@ -122,7 +137,7 @@ def isobaric_soundspeed(p: float, ag: float, mg: float, ml: float, eg: Eos, el: 
 
 @pk.function
 def isobaric_eint(p: float, ag: float, mg: float, ml: float, eg: Eos, el: Eos) -> float:
-    """specific internal energy of a mixture in pressure equilibrium"""
+    """Return the specific internal energy of the isobaric mixture at the pressure p."""
     a0xsi0: float = (ag - eg.b * mg) / (eg.gamma - 1.0)
     a1xsi1: float = (1.0 - ag - el.b * ml) / (el.gamma - 1.0)
     xsi: float = a0xsi0 + a1xsi1
@@ -133,7 +148,7 @@ def isobaric_eint(p: float, ag: float, mg: float, ml: float, eg: Eos, el: Eos) -
 
 @pk.function
 def isothermic_temperature(eint: float, ag: float, mg: float, ml: float, eg: Eos, el: Eos) -> float:
-    """temperature of a mixture in thermal equilibrium"""
+    """Return the temperature of the mixture in thermal equilibrium."""
     y: float = mg / (mg + ml)
     Cv: float = y * eg.Cv + (1.0 - y) * el.Cv
     qm: float = y * eg.q + (1.0 - y) * el.q
@@ -144,6 +159,7 @@ def isothermic_temperature(eint: float, ag: float, mg: float, ml: float, eg: Eos
 
 @pk.function
 def vel(q: Prim, d: int) -> float:
+    """Return the velocity component d."""
     if d == 0:
         return q.vx
     if d == 1:
@@ -153,6 +169,7 @@ def vel(q: Prim, d: int) -> float:
 
 @pk.function
 def set_vel(q: Prim, d: int, v: float) -> None:
+    """Set the velocity component d."""
     if d == 0:
         q.vx = v
     elif d == 1:
@@ -163,6 +180,7 @@ def set_vel(q: Prim, d: int, v: float) -> None:
 
 @pk.function
 def mom(u: Cons, d: int) -> float:
+    """Return the momentum component d."""
     if d == 0:
         return u.mx
     if d == 1:
@@ -172,6 +190,7 @@ def mom(u: Cons, d: int) -> float:
 
 @pk.function
 def set_mom(u: Cons, d: int, v: float) -> None:
+    """Set the momentum component d."""
     if d == 0:
         u.mx = v
     elif d == 1:
@@ -182,6 +201,7 @@ def set_mom(u: Cons, d: int, v: float) -> None:
 
 @pk.function
 def cons_to_prim(c: Cons, p: Params, dim: int) -> Prim:
+    """Return the primitive state of the conservative state c."""
     m: float = c.mg + c.ml
     ekin: float = 0.0
     q: Prim = Prim(c.mg, c.ml, 0.0, 0.0, c.ag, 0.0, 0.0, 0.0)
@@ -198,6 +218,7 @@ def cons_to_prim(c: Cons, p: Params, dim: int) -> Prim:
 
 @pk.function
 def prim_to_cons(q: Prim, p: Params, dim: int) -> Cons:
+    """Return the conservative state of the primitive state q."""
     m: float = q.mg + q.ml
     ekin: float = 0.0
     c: Cons = Cons(q.mg, q.ml, 0.0, 0.0, 0.0, 0.0, q.ag)
@@ -211,11 +232,13 @@ def prim_to_cons(q: Prim, p: Params, dim: int) -> Cons:
 
 @pk.function
 def soundspeed(q: Prim, p: Params) -> float:
+    """Return the sound speed of the primitive state q."""
     return isobaric_soundspeed(q.P, q.ag, q.mg, q.ml, p.eg, p.el)
 
 
 @pk.function
 def total_energy(q: Prim, p: Params, dim: int) -> float:
+    """Return the total energy per unit volume of the primitive state q."""
     r: float = q.mg + q.ml
     ekin: float = 0.0
     for d in range(dim):
@@ -225,14 +248,16 @@ def total_energy(q: Prim, p: Params, dim: int) -> float:
 
 @pk.function
 def mix(q: Prim, vg: float, vl: float) -> float:
+    """Return the mean of the phase values vg and vl weighted by the volume fractions."""
     return q.ag * vg + (1.0 - q.ag) * vl
 
 
 # =============================================================================
-# arrays (the index of mE and ag depends on the dimension)
+# Arrays (the index of mE and ag depends on the dimension)
 # =============================================================================
 @pk.function
 def load_cons(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int) -> Cons:
+    """Return the conservative state of the cell ic of the octant iOct of the array A."""
     mz: float = 0.0
     if dim == 3:
         mz = A[iOct][4][ic]
@@ -242,6 +267,7 @@ def load_cons(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int) -> Cons:
 
 @pk.function
 def store_cons(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int, u: Cons) -> None:
+    """Store the conservative state u in the cell ic of the octant iOct of the array A."""
     A[iOct][0][ic] = u.mg
     A[iOct][1][ic] = u.ml
     A[iOct][2][ic] = u.mx
@@ -254,6 +280,7 @@ def store_cons(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int, u: Cons) -
 
 @pk.function
 def load_prim(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int) -> Prim:
+    """Return the primitive state of the cell ic of the octant iOct of the array A."""
     vz: float = 0.0
     if dim == 3:
         vz = A[iOct][7][ic]
@@ -263,6 +290,7 @@ def load_prim(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int) -> Prim:
 
 @pk.function
 def store_prim(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int, q: Prim) -> None:
+    """Store the primitive state q in the cell ic of the octant iOct of the array A."""
     A[iOct][0][ic] = q.mg
     A[iOct][1][ic] = q.ml
     A[iOct][2][ic] = q.P
@@ -275,11 +303,11 @@ def store_prim(A: pk.View3D[pk.double], iOct: int, ic: int, dim: int, q: Prim) -
 
 
 # =============================================================================
-# time step
+# Time step
 # =============================================================================
 @pk.function
 def hyperbolic_inv_dt(q: Prim, p: Params, h: float, dim: int) -> float:
-    """inverse of the stable time step of the hyperbolic fluxes: sum_d (c + |v_d|) / h"""
+    """Return the inverse stable time step of the hyperbolic fluxes, ``sum_d (c + |V_d|) / h``."""
     c: float = soundspeed(q, p)
     V: float = 0.0
     for d in range(dim):
@@ -288,22 +316,23 @@ def hyperbolic_inv_dt(q: Prim, p: Params, h: float, dim: int) -> float:
 
 
 # =============================================================================
-# states of the problems: mg, ml, ag, P at rest; mixture of mass m at pressure P; geometry
+# States of the problems and geometry
 # =============================================================================
 @pk.function
 def rest_state(mg: float, ml: float, ag: float, P: float) -> Prim:
-    """state mg, ml, ag, P at rest"""
+    """Return the state at rest of partial densities mg, ml, gas volume fraction ag, pressure P."""
     return Prim(mg, ml, P, 0.0, ag, 0.0, 0.0, 0.0)
 
 
 @pk.function
 def half_mixture(m: float, P: float) -> Prim:
+    """Return the state at rest of density m and pressure P, half gas and half liquid."""
     return Prim(0.5 * m, 0.5 * m, P, 0.0, 0.5, 0.0, 0.0, 0.0)
 
 
 @pk.function
 def dist2(x: float, y: float, z: float, xc: float, yc: float, zc: float, dim: int) -> float:
-    """squared distance to the point xc, yc, zc"""
+    """Return the squared distance from (x, y, z) to the point (xc, yc, zc), z ignored in 2D."""
     d2: float = 0.0
     d2 += (x - xc) * (x - xc)
     d2 += (y - yc) * (y - yc)
@@ -313,10 +342,11 @@ def dist2(x: float, y: float, z: float, xc: float, yc: float, zc: float, dim: in
 
 
 # =============================================================================
-# reconstruction of the face states (MUSCL), rotations
+# Reconstruction of the face states (MUSCL), rotations
 # =============================================================================
 @pk.function
 def rotate_prim(q: Prim, d: int) -> None:
+    """Swap the velocity components x and d: the direction d becomes x, and back."""
     tmp: float = q.vx
     if d == 1:
         q.vx = q.vy
@@ -328,6 +358,7 @@ def rotate_prim(q: Prim, d: int) -> None:
 
 @pk.function
 def rotate_cons(u: Cons, d: int) -> None:
+    """Swap the momentum components x and d: the direction d becomes x, and back."""
     tmp: float = u.mx
     if d == 1:
         u.mx = u.my
@@ -339,7 +370,7 @@ def rotate_cons(u: Cons, d: int) -> None:
 
 @pk.function
 def add_slope(q: Prim, S: pk.View3D[pk.double], iOct: int, ics: int, s: int, dim: int) -> None:
-    """MUSCL reconstruction: q += s/2 slope"""
+    """Add s/2 times the slope of the cell ics to q (MUSCL reconstruction)."""
     q.mg += 0.5 * s * S[iOct][0][ics]
     q.ml += 0.5 * s * S[iOct][1][ics]
     q.P += 0.5 * s * S[iOct][2][ics]
@@ -353,7 +384,7 @@ def add_slope(q: Prim, S: pk.View3D[pk.double], iOct: int, ics: int, s: int, dim
 
 @pk.function
 def combine_prim(a: Prim, wa: float, b: Prim, wb: float, dim: int) -> Prim:
-    """wa a + wb b, variable by variable (state and gradients at a face for the diffusion fluxes)"""
+    """Return wa a + wb b, variable by variable (state and gradients at a face for the diffusion)."""
     q: Prim = zero_prim()
     q.mg = wa * a.mg + wb * b.mg
     q.ml = wa * a.ml + wb * b.ml
@@ -368,7 +399,10 @@ def combine_prim(a: Prim, wa: float, b: Prim, wb: float, dim: int) -> Prim:
 @pk.function
 def face_state(Qg: pk.View3D[pk.double], S: pk.View3D[pk.double], iOct: int, c0: int, c1: int, c2: int, s: int,
                so2: int, bx: int, dim: int) -> Prim:
-    """state of the cell at its face of side s (+1: upper, -1: lower): MUSCL reconstruction"""
+    """Return the state of the cell (c0, c1, c2) at its face of side s (+1 upper, -1 lower).
+
+    MUSCL reconstruction: the state of the cell, plus half its slope at second order (so2 == 2).
+    """
     q: Prim = load_prim(Qg, iOct, cell_index(c0, c1, c2, bx + 4, 2, dim), dim)
     if so2 == 2:
         add_slope(q, S, iOct, cell_index(c0, c1, c2, bx + 2, 1, dim), s, dim)
@@ -376,13 +410,13 @@ def face_state(Qg: pk.View3D[pk.double], S: pk.View3D[pk.double], iOct: int, c0:
 
 
 # =============================================================================
-# walls: face states at the faces of the domain, kind of treatment (wall_kind of the
-# boundary condition): 1 reflect, 2 no-slip, 3 outflow, 4 imposed state (the state of the ghost
-# cell), 5 imposed pressure (the reconstructed state of the ghost cell)
+# Walls: face states at the faces of the domain. Kinds of treatment (wall_kind of the boundary
+# condition): 1 reflective, 2 no-slip, 3 outflow, 4 imposed state (the state of the ghost cell),
+# 5 imposed pressure (the reconstructed face state of the ghost cell)
 # =============================================================================
 @pk.function
 def reverse_momenta(u: Cons, d: int, dim: int) -> None:
-    """reverse the normal momentum (d), or all of them (d < 0)"""
+    """Reverse the momentum component d, or every component when d < 0."""
     for k in range(dim):
         if d < 0 or k == d:
             set_mom(u, k, -mom(u, k))
@@ -390,7 +424,7 @@ def reverse_momenta(u: Cons, d: int, dim: int) -> None:
 
 @pk.function
 def reverse_velocities(q: Prim, d: int, noslip: int, dim: int) -> None:
-    """reverse the normal velocity (d), or all of them (noslip)"""
+    """Reverse the velocity component d, or every component when noslip == 1."""
     for k in range(dim):
         if noslip == 1 or k == d:
             set_vel(q, k, -vel(q, k))
@@ -398,12 +432,16 @@ def reverse_velocities(q: Prim, d: int, noslip: int, dim: int) -> None:
 
 @pk.function
 def wall_face_state(kind: int, d: int, qin: Prim, qghost: Prim, qface: Prim, dim: int) -> Prim:
-    """ghost face state of a face of the domain of normal d: qin, the face state of the inside cell,
-    qghost, the state of the ghost cell, qface, the reconstructed face state of the ghost cell (kept
-    by the other kinds)"""
+    """Return the ghost face state at a face of the domain of normal d, for the kind of wall.
+
+    qin is the face state of the inside cell, qghost the state of the ghost cell and qface the
+    reconstructed face state of the ghost cell. Kinds 1 to 3 take qin, with the normal velocity (1)
+    or every velocity (2) reversed, or unchanged (3); kind 4 takes qghost; the other kinds keep
+    qface.
+    """
     q: Prim = qface
     if kind == 1 or kind == 2 or kind == 3:
-        # reflect, noslip, outflow: the inside face state, velocity reversed
+        # Reflective, no-slip, outflow: the inside face state, velocities reversed for the walls
         q = qin
         if kind != 3:
             noslip: int = 0
@@ -412,15 +450,18 @@ def wall_face_state(kind: int, d: int, qin: Prim, qghost: Prim, qface: Prim, dim
             reverse_velocities(q, d, noslip, dim)
     elif kind == 4:
         q = qghost
-    # kind 5: the reconstructed face state of the ghost cell (the ghost cells hold the imposed
-    # pressure at their centres: at the face, the imposed pressure of the face)
+    # Kind 5: the reconstructed face state of the ghost cell; the ghost cells hold the imposed
+    # pressure at their centres, so the face gets the imposed pressure of the face
     return q
 
 
 @pk.function
 def wall_gradient(kind: int, d: int, gin: Prim, dim: int) -> Prim:
-    """the difference along a direction tangential to a face of the domain of normal d in the ghost
-    cell: the mirror image of that of the inside cell gin (zero for an imposed state)"""
+    """Return the difference of the ghost cell along a direction tangential to a face of normal d.
+
+    It is the mirror image of that of the inside cell gin: gin with the normal velocity (kind 1) or
+    every velocity (kind 2) reversed, and zero for an imposed state (kind 4).
+    """
     g: Prim = gin
     if kind == 4:
         g = zero_prim()
@@ -433,12 +474,14 @@ def wall_gradient(kind: int, d: int, gin: Prim, dim: int) -> Prim:
 
 
 # =============================================================================
-# fluxes of a face, derived output fields
+# Fluxes of a face, derived output fields
 # =============================================================================
 @pk.function
 def derived_field(k: int, u: Cons, q: Prim, p: Params, dim: int) -> float:
-    """the derived output fields (variables of __init__.py): 0 mixture density m, 1 gas mass
-    fraction yg"""
+    """Return the derived output field k (variables of __init__.py).
+
+    0: mixture density m; 1: gas mass fraction yg.
+    """
     if k == 0:
         return u.mg + u.ml
     return u.mg / (u.mg + u.ml)
@@ -446,6 +489,7 @@ def derived_field(k: int, u: Cons, q: Prim, p: Params, dim: int) -> float:
 
 @pk.function
 def add_cons(F: Cons, D: Cons) -> None:
+    """Add the flux D to the flux F."""
     F.mg += D.mg
     F.ml += D.ml
     F.mx += D.mx
@@ -457,6 +501,7 @@ def add_cons(F: Cons, D: Cons) -> None:
 
 @pk.function
 def store_flux(A: pk.View3D[pk.double], iOct: int, f: int, dim: int, F: Cons, dtdx: float) -> None:
+    """Store the flux F times dtdx = dt / h in the face f of the octant iOct of the array A."""
     A[iOct][0][f] = F.mg * dtdx
     A[iOct][1][f] = F.ml * dtdx
     A[iOct][2][f] = F.mx * dtdx
@@ -468,11 +513,14 @@ def store_flux(A: pk.View3D[pk.double], iOct: int, f: int, dim: int, F: Cons, dt
 
 
 # =============================================================================
-# refinement: relative jump of a scalar
+# Refinement: relative jump of a scalar
 # =============================================================================
 @pk.function
 def scalar_gradient(qi: float, qj: float) -> float:
-    """relative jump of a scalar between two neighbor cells, in [0, 1]"""
+    """Return the relative jump of a scalar between two neighbour cells, in [0, 1].
+
+    The jump is 0 when both values are below 0.001 in absolute value.
+    """
     mx: float = pk.fmax(pk.fabs(qi), pk.fabs(qj))
     if mx < 0.001:
         return 0.0

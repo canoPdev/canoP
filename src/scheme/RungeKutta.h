@@ -4,8 +4,10 @@
 
 /**
  * \file RungeKutta.h
- * \brief Last step of the Runge-Kutta scheme of order 2 (SSP, Heun), after its two stages
- *        U1 = U^n + dt L(U^n) and U2 = U1 + dt L(U1): U^{n+1} = (U^n + U2) / 2.
+ * \brief Last step of the SSP Runge-Kutta scheme of order 2 (Heun).
+ *
+ * After the two stages \f$ U_1 = U^n + \Delta t\,L(U^n) \f$ and
+ * \f$ U_2 = U_1 + \Delta t\,L(U_1) \f$: \f$ U^{n+1} = (U^n + U_2) / 2 \f$.
  */
 #ifndef CANOP_SCHEME_RUNGE_KUTTA_H_
 #define CANOP_SCHEME_RUNGE_KUTTA_H_
@@ -15,6 +17,7 @@
 namespace canop
 {
 
+//! \f$ U^{n+1} = (U^n + U_2) / 2 \f$, stored in U2.
 template <size_t dim, typename device_t>
 struct RungeKutta2Functor
 {
@@ -22,7 +25,7 @@ struct RungeKutta2Functor
 
   typename T::DataArrayBlock_t Un; //!< state at t^n
   typename T::DataArrayBlock_t U2; //!< state after the second stage, replaced by U^{n+1}
-  int                          nvar;
+  int                          nvar; //!< number of variables
 
   //! U2 = (Un + U2) / 2 on the owned cells
   static void

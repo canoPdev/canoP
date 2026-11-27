@@ -357,10 +357,15 @@ public:
   /**
    * \brief Fluxes of the faces of direction dir of the owned and MPI ghost octants, times dt/dx.
    *
+   * \param mesh    gives the number of owned and MPI ghost octants
+   * \param dir     direction of the faces (0: x, 1: y, 2: z)
+   * \param Ug      conservative state with its ghost cells
+   * \param Qg      its primitive variables
    * \param S       limited slopes of Qg along x, y, z
    * \param FluxesL flux seen by the cell on the left of each face
    * \param FluxesR flux seen by the cell on the right (the same array as FluxesL for a
    *                conservative model)
+   * \param dt      time step
    */
   void
   fluxes(Mesh const & mesh, int dir, Ghosted Ug, Ghosted Qg, Ghosted const S[3], Block FluxesL, Block FluxesR, real_t dt)

@@ -57,6 +57,9 @@ breathe_projects = {"canoP": DOXYGEN_XML}
 breathe_default_project = "canoP"
 breathe_default_members = ("members",)
 cpp_index_common_prefix = ["canop::"]
+# Each doxygenfile of the C++ API page declares the namespace canop again: Sphinx reports it as a
+# duplicate C++ declaration, an error on Read the Docs (warnings are errors there).
+suppress_warnings = ["duplicate_declaration.cpp"]
 
 
 def run_doxygen(app):

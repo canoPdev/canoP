@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Shared logic to edit canoP parameter files, build canoP and launch runs.
+"""Edit canoP parameter files, build canoP and launch runs: the core logic of canoP studio.
 
-Used by the ParaView plugin (tools/paraview) and the trame application
-(tools/trame). Pure Python, no dependency outside the standard library.
+Independent of the user interface (tools/trame) and of any package outside the standard library.
 """
 
+import copy
+import functools
 import glob
+import json
 import os
 import re
 import shlex
@@ -16,68 +18,169 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 
 # this file lives in <canoP>/tools
 DEFAULT_SOURCE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# one executable per dimension (<build>/src/canoP_2d, canoP_3d) with every model of the physics
-# (src/models, in C++); the model is chosen in the ini: simulation.model
+# one executable per dimension (<build>/src/canoP_2d, canoP_3d); the model of the physics
+# (physics/<model>/, written in Python with pykokkos) is chosen in the ini: simulation.model
 DIMS = [2, 3]
 LAUNCHERS = ["direct", "mpirun", "srun", "sbatch"]
+# the build: on this node (direct), or as a Slurm job on a compute node (sbatch)
+BUILD_LAUNCHERS = ["direct", "sbatch"]
 GPU_BACKENDS = ("Cuda", "HIP", "SYCL")
+# backends of the shared Kokkos that canoP builds with pykokkos-base (Cuda uses OpenMP on the host)
+PYKOKKOS_BACKENDS = ("OpenMP", "Cuda")
 GPU_REQUESTS = ("gpus-per-task", "gres")  # Slurm: --gpus-per-task=G, or --gres=gpu:G (per node)
 
-# shell lines run before cmake and before the solver: the modules of the
-# Ruche cluster when a module system is there, nothing otherwise (a laptop,
-# where the compilers, MPI and HDF5 are found in the PATH)
-DEFAULT_ENV_PLAIN = "\n".join(
-    [
-        "# shell lines run before cmake and before the solver, e.g.",
-        "# module load cmake hdf5   or   export CC=gcc-15 CXX=g++-15",
-    ]
-)
-DEFAULT_ENV_MODULES = "\n".join(
-    [
-        "# shell lines run before cmake and before the solver",
-        "type module >/dev/null 2>&1 || source /etc/profile",
-        "module purge",
-        "module load gcc/15.1.0/gcc-15.1.0",
-        "module load cmake/3.31.9/gcc-15.1.0",
-        "module load openmpi/4.1.8/gcc-15.1.0-cuda",
-        "module load hdf5/1.12.1/gcc-15.1.0-openmpi-cuda",
-    ]
-)
+# --------------------------------------------------------------------------
+# pre-filled values of the settings (all editable; the code depends on none of them). The Slurm
+# partitions are found with sinfo (prefill_slurm). The modules and the GPU architecture cannot be
+# detected: with a module system, those of the Ruche cluster (mesocentre Paris-Saclay) are
+# pre-filled, otherwise comments.
+# --------------------------------------------------------------------------
 _MODULES = bool(os.environ.get("LMOD_CMD") or os.environ.get("MODULESHOME"))
-DEFAULT_ENV = DEFAULT_ENV_MODULES if _MODULES else DEFAULT_ENV_PLAIN
-# shell lines added for the GPU backends: CUDA 13 of Ruche (it accepts gcc 15; it compiles for the
-# A100 of the partition gpua100, not for the V100 of the partitions gpu and gpu_test)
-DEFAULT_GPU_ENV_MODULES = "\n".join(
-    [
-        "# shell lines added for the GPU backends",
-        "module load cuda/13.0.2/none-none",
-    ]
-)
-DEFAULT_GPU_ENV = DEFAULT_GPU_ENV_MODULES if _MODULES else ""
 
-DEFAULT_CMAKE = " ".join(
+# shell lines run before cmake and before the solver (environment of the OpenMP backend): the
+# compilers, CMake, MPI, HDF5 and a python3 >= 3.11 (the first in the PATH, given to cmake; canoP makes
+# its venv <sources>/.local/python<version> from it when it lacks numpy or pybind11 3.1.0: Readme.md)
+if _MODULES:
+    # gcc 15 has no cc: CC=gcc, or CMake takes /usr/bin/cc for the C code (p4est)
+    PREFILL_ENV_LINES = [
+        "module load gcc/15.1.0/gcc-15.1.0 cmake/3.31.9/gcc-15.1.0 openmpi/4.1.8/gcc-15.1.0-cuda "
+        "hdf5/1.12.1/gcc-15.1.0-openmpi-cuda python/3.14.0/gcc-15.1.0",
+        "export CC=gcc CXX=g++",
+    ]
+    # the CUDA toolkit of the Cuda backend: CUDA 13 accepts gcc 15
+    PREFILL_GPU_LINES = ["module load cuda/13.0.2/none-none"]
+    PREFILL_ARCH_GPU = "AMPERE80"  # A100 (the GPUs of gpua100)
+else:
+    PREFILL_ENV_LINES = ["# compilers, CMake, MPI, HDF5 and python3 (>= 3.11) of the PATH; export CC=gcc CXX=g++ "
+                         "to choose other compilers"]
+    PREFILL_GPU_LINES = ["# the CUDA toolkit (nvcc) of the Cuda backend, e.g. module load cuda"]
+    PREFILL_ARCH_GPU = ""
+DEFAULT_ENV = "\n".join(PREFILL_ENV_LINES)
+DEFAULT_CMAKE = "\n".join(
     [
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCANOP_KALYPSSO_CORE_BUILD=ON",
-        "-DKALYPSSO_CORE_KOKKOS_BUILD=ON",
-        "-DKALYPSSO_CORE_KOKKOS_BACKEND=OpenMP",
         "-DKALYPSSO_CORE_BUILD_P4EST=ON",
         "-DKALYPSSO_CORE_BUILD_SPDLOG=ON",
     ]
 )
+# fields with one value per backend, swapped when the backend changes (Settings.switch_backend)
+BACKEND_FIELDS = ("env_setup", "cmake_options", "slurm_options")
+# CMake options that the studio sets from the settings (the backend and architectures of Kokkos; canoP
+# never uses the Kokkos built by kalypsso-core): removed from the CMake options of the panel
+MANAGED_CMAKE_OPTIONS = ("-DKALYPSSO_CORE_KOKKOS_BACKEND=", "-DKokkos_ARCH_", "-DKALYPSSO_CORE_KOKKOS_BUILD=")
 
-DEFAULT_SLURM = "\n".join(
-    [
-        "#SBATCH --partition=cpu_short",
-        "#SBATCH --time=01:00:00",
-        "#SBATCH --nodes=1",
-    ]
-)
+
+def cmake_words(text):
+    """Split a field of CMake options into shell words; a line may be continued with a backslash."""
+    return shlex.split(text.replace("\\\n", " "))
+
+
+def clean_cmake_options(text):
+    """Remove the CMake options that the studio sets (MANAGED_CMAKE_OPTIONS) from `text`, line by line.
+
+    The layout is kept; the text is returned unchanged when it has none of them or cannot be split.
+    """
+    lines = []
+    for line in text.replace("\\\n", " ").splitlines():
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            return text
+        kept = [w for w in words if not w.startswith(MANAGED_CMAKE_OPTIONS)]
+        if len(kept) == len(words):
+            lines.append(line)
+        elif kept:
+            lines.append(" ".join(shlex.quote(w) for w in kept))
+    cleaned = "\n".join(lines)
+    return text if cleaned == text.replace("\\\n", " ") else cleaned
+
+
+# names that the GPU of a Kokkos architecture can have in the name of a Slurm partition
+_GPU_NAMES = {"KEPLER": ("k80", "k40", "k20"), "MAXWELL": ("m40", "m60"), "PASCAL": ("p100", "p40"),
+              "VOLTA": ("v100",), "TURING": ("t4", "rtx"), "AMPERE80": ("a100",), "AMPERE86": ("a40", "a10", "a6000"),
+              "AMPERE87": ("orin",), "ADA": ("l40", "l4"), "HOPPER": ("h100", "h200", "gh200"),
+              "BLACKWELL": ("b200", "gb200", "b100", "b300")}
+
+
+def _seconds(limit):
+    """Seconds of a sinfo time limit ([days-]hours:minutes:seconds, minutes:seconds, infinite)."""
+    if not limit or limit in ("infinite", "UNLIMITED"):
+        return float("inf")
+    days, _, rest = limit.rpartition("-")
+    parts = [int(x) for x in rest.split(":") if x.isdigit()]
+    while len(parts) < 3:
+        parts.insert(0, 0)
+    return int(days or 0) * 86400 + parts[-3] * 3600 + parts[-2] * 60 + parts[-1]
+
+
+def prefill_slurm(kind, arch_gpu=PREFILL_ARCH_GPU):
+    """Pre-filled Slurm lines of a kind: 'cpu' (runs of a CPU backend), 'gpu' or 'build' (a build job).
+
+    The partition is found with sinfo: for 'cpu' and 'build', the default partition when it has no
+    GPU, else the CPU partition with the shortest time limit; for 'gpu', the partition whose name
+    tells the GPU of arch_gpu (a100 for AMPERE80), else the first one with GPUs. When none fits, the
+    partition line is a commented placeholder (omitted without Slurm, except for 'gpu'). The time is
+    one hour, or the time limit of the partition when it is shorter.
+    """
+    parts = slurm_partitions_info()
+    cpu = [p for p in parts if not p["gpus"]]
+    if kind == "gpu":
+        gpu = [p for p in parts if p["gpus"]]
+        names = next((v for k, v in _GPU_NAMES.items() if arch_gpu.startswith(k)), ())
+        chosen = next((p for p in gpu if any(n in p["name"].lower() for n in names)), gpu[0] if gpu else None)
+    else:
+        chosen = next((p for p in cpu if p["default"]), min(cpu, key=lambda p: p["seconds"]) if cpu else None)
+    lines = []
+    if chosen:
+        lines.append("#SBATCH --partition=%s" % chosen["name"])
+    elif parts or kind == "gpu":
+        lines.append("# #SBATCH --partition=<%s partition>" % ("GPU" if kind == "gpu" else "CPU"))
+    lines.append("#SBATCH --time=%s" % ("01:00:00" if not chosen or chosen["seconds"] >= 3600 else chosen["limit"]))
+    if kind != "build":
+        lines.append("#SBATCH --nodes=1")
+    return "\n".join(lines)
+
+
+def default_profile(backend, env_setup=DEFAULT_ENV, cmake_options=DEFAULT_CMAKE, arch_gpu=PREFILL_ARCH_GPU):
+    """Pre-filled fields of a backend, {field: value}, derived from those of another backend.
+
+    The environment gets (GPU) or loses (CPU) the lines of the CUDA toolkit, the CMake options stay
+    the same, and the Slurm lines are those of a CPU or GPU partition.
+    """
+    gpu = backend in GPU_BACKENDS
+    lines = [line for line in env_setup.splitlines() if line not in PREFILL_GPU_LINES]
+    if gpu:
+        lines += PREFILL_GPU_LINES
+    return {"env_setup": "\n".join(lines), "cmake_options": clean_cmake_options(cmake_options),
+            "slurm_options": prefill_slurm("gpu" if gpu else "cpu", arch_gpu)}
+
+
+# the python of the environment, its shared library and its headers, for cmake (Settings.python_args;
+# conda gives LDLIBRARY = libpython3.x.a without installing it)
+_PYTHON_CMAKE_ARGS = """\
+import os, sys, sysconfig as s
+d, v, a = s.get_config_var("LIBDIR") or "", s.get_config_var("VERSION"), getattr(sys, "abiflags", "")
+names = ["libpython%s%s.so" % (v, a), "libpython%s%s.dylib" % (v, a), s.get_config_var("INSTSONAME"),
+         s.get_config_var("LDLIBRARY")]
+lib = next((os.path.join(d, n) for n in names if n and os.path.isfile(os.path.join(d, n))), None)
+print("-DPython3_EXECUTABLE=" + sys.executable)
+if lib:
+    print("-DPython3_LIBRARY=" + lib)
+print("-DPython3_INCLUDE_DIR=" + s.get_path("include"))"""
+PYTHON_SETUP = [
+    'CANOP_PYTHON=$(command -v python3) || { echo "canoP needs a python3 (>= 3.11) in the PATH"; exit 1; }',
+    # one argument per line (no mapfile: macOS has bash 3.2)
+    'CANOP_PYTHON_ARGS=()',
+    'while IFS= read -r CANOP_ARG; do CANOP_PYTHON_ARGS+=("$CANOP_ARG"); done < <("$CANOP_PYTHON" -c %s)'
+    % shlex.quote(_PYTHON_CMAKE_ARGS),
+]
+PYTHON_ARGS = '"${CANOP_PYTHON_ARGS[@]}"'
 
 BUILD_LOG = "canoP_build.log"
 RUN_LOG = "canoP.log"
@@ -91,8 +194,10 @@ _KEY_RE = re.compile(r"^\s*([^#;=\s\[][^=]*?)\s*[=:]\s*(.*?)\s*$")
 
 
 def parse_ini(text):
-    """Ordered list of (section, key, value). Section and key are lowercased
-    like the kalypsso ConfigMap does; inline ' ;' comments are stripped."""
+    """Ordered list of (section, key, value) of an ini text.
+
+    Sections and keys are lowercased, as in the kalypsso ConfigMap; inline ' ;' comments are stripped.
+    """
     out = []
     section = ""
     for line in text.splitlines():
@@ -123,6 +228,7 @@ def ini_sections(text):
 
 
 def ini_get(text, section, key, default=None):
+    """Value of section.key in an ini text (the last one if repeated), or `default`."""
     section, key = section.lower(), key.lower()
     value = default
     for s, k, v in parse_ini(text):
@@ -132,7 +238,7 @@ def ini_get(text, section, key, default=None):
 
 
 def _locate(lines, section, key):
-    """(index of the key line or None, index after which to insert, section found)."""
+    """Return (index of the key line or None, index after which to insert the key, section found)."""
     sec_l, key_l = section.lower(), key.lower()
     current = None
     found_sec = False
@@ -174,6 +280,7 @@ def ini_set(text, section, key, value):
 
 
 def ini_remove(text, section, key):
+    """Remove the line of section.key, keeping comments and layout."""
     lines = text.splitlines()
     key_at, _, _ = _locate(lines, section, key)
     if key_at is not None:
@@ -182,6 +289,7 @@ def ini_remove(text, section, key):
 
 
 def ini_add_section(text, section):
+    """Append an empty [section] unless the ini already has it."""
     if section.lower() in ini_sections(text):
         return text
     lines = text.splitlines()
@@ -192,31 +300,30 @@ def ini_add_section(text, section):
 
 
 def ini_model(text):
-    """Model of the physics of an ini (simulation.model, monofluid by default as in canoP)."""
-    return ini_get(text, "simulation", "model", "monofluid") or "monofluid"
+    """Model of the physics of an ini (simulation.model, onephase by default as in canoP)."""
+    return ini_get(text, "simulation", "model", "onephase") or "onephase"
 
 
 def physics_models(source_dir):
-    """Models of the physics: the names (Model::NAME, the values of simulation.model) of the models of
-    src/models."""
-    names = set()
-    for path in glob.glob(os.path.join(glob.escape(source_dir), "src", "models", "*.h")):
-        try:
-            with open(path, errors="replace") as fd:
-                names.update(re.findall(r'static\s+constexpr\s+const\s+char\s*\*\s*NAME\s*=\s*"([^"]+)"', fd.read()))
-        except OSError:
-            continue
-    return sorted(names)
+    """Models of the physics: the directories of <source>/physics that hold a model.py."""
+    root = os.path.join(source_dir, "physics")
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    return sorted(m for m in names if os.path.isfile(os.path.join(root, m, "model.py")))
 
 
 def example_inis(source_dir, model=None):
-    """Parameter files shipped with the code (settings/*.ini), relative to source_dir; model: only
-    those of this model of the physics (simulation.model)."""
+    """Parameter files shipped with the code (settings/**/*.ini), relative to source_dir.
+
+    With `model`, only those of this model of the physics (simulation.model).
+    """
     out = []
     for path in sorted(glob.glob(os.path.join(glob.escape(source_dir), "settings", "**", "*.ini"), recursive=True)):
         if model:
             try:
-                with open(path, errors="replace") as fd:
+                with open(path, encoding="utf-8", errors="replace") as fd:
                     if ini_model(fd.read()) != model:
                         continue
             except OSError:
@@ -239,7 +346,7 @@ _TYPES = {
     "getFloat": "real",
     "getBool": "bool",
     "getString": "string",
-    "ignore": "ignored",  # keys of canoP-legacy that canoP accepts and does not use (Settings::ignore)
+    "ignore": "ignored",  # keys that canoP accepts and does not use (Settings::ignore)
 }
 # a key per axis: "periodic_" + comp[d], std::string(AXES[d]) + "_c", std::string("V") + AXES[d] + "_left"
 _LITERAL_RE = re.compile(r'(?:std::string\s*\(\s*)?"([^"]*)"\s*\)?')
@@ -251,8 +358,10 @@ _FROM_NAME_RE = re.compile(r'\bfrom_name\(\s*([A-Z_][A-Z0-9_]*)\s*,[^;]*?"(\w+)\
 
 
 def _axis_keys(expr):
-    """The keys of an expression made of string literals and of one axis name (AXES[d], comp[d]): one
-    key per axis (x, y, z), or None."""
+    """Keys of an expression made of string literals and one axis name (AXES[d], comp[d]).
+
+    Return one key per axis (x, y, z), or None.
+    """
     parts = [p.strip() for p in expr.split("+")]
     keys = [""]
     axes = 0
@@ -268,11 +377,12 @@ def _axis_keys(expr):
     return keys if axes == 1 else None
 # for (const char * key : { "a", "b" }) cm.ignore("io", key);
 _LOOP_RE = re.compile(r'for\s*\(\s*const\s+char\s*\*\s*(\w+)\s*:\s*\{([^}]*)\}\s*\)\s*\w+\s*\.\s*'
-                      r'(getInteger64|getInteger|getReal|getFloat|getBool|getString|ignore)\s*\(\s*"([^"]*)"\s*,\s*(\w+)\s*[,)]')
+                      r'(getInteger64|getInteger|getReal|getFloat|getBool|getString|ignore)'
+                      r'\s*\(\s*"([^"]*)"\s*,\s*(\w+)\s*[,)]')
 
 
 def _call_args(src, pos):
-    """Split the arguments of a call whose '(' is just before pos."""
+    """Split the arguments of a call whose '(' is just before pos; None if the call is not closed."""
     depth, args, start, i = 0, [], pos, pos
     in_str = False
     while i < len(src):
@@ -298,14 +408,33 @@ def _call_args(src, pos):
     return None
 
 
-def scan_code_parameters(source_dir):
-    """Find the ConfigMap getters with a literal key in the sources.
+def scan_code_parameters(source_dir, physics_root=None):
+    """Parameters of canoP: those of its C++ sources and those of the physics in physics_root/physics.
 
-    Returns {(section, key): {"type", "default", "files"}} and "choices" ({"*": [values]}) for the
+    A campaign of the studio has its own physics; physics_root defaults to the sources.
+    """
+    physics, _ = scan_physics_parameters(physics_root or source_dir)
+    return merge_physics_parameters(scan_cpp_parameters(source_dir), physics)
+
+
+def scan_cpp_parameters(source_dir):
+    """Find the ConfigMap getters with a literal key in the C++ sources.
+
+    Return {(section, key): {"type", "default", "files"}}, with "choices" ({"*": [values]}) for the
     options read with a table of names (from_name). A section that is not a string literal (e.g.
-    "material" + std::to_string(i)) is stored as '*'."""
+    "material" + std::to_string(i)) is stored as '*'.
+    """
     params = {}
     tables, links = {}, []  # names of the options (C++ tables) and the keys read with them
+
+    def add(rel, section, key, typ, default):
+        entry = params.setdefault((section, key), {"type": typ, "default": default, "files": set()})
+        if entry["type"] == "ignored" and typ != "ignored":
+            entry["type"] = typ  # read as well
+        entry["files"].add(rel)
+        if not entry["default"] and default:
+            entry["default"] = default
+
     roots = [
         os.path.join(source_dir, "src"),
         os.path.join(source_dir, "external", "kalypsso-core", "src"),
@@ -317,20 +446,11 @@ def scan_code_parameters(source_dir):
                     continue
                 path = os.path.join(dirpath, f)
                 try:
-                    with open(path, errors="replace") as fd:
+                    with open(path, encoding="utf-8", errors="replace") as fd:
                         src = fd.read()
                 except OSError:
                     continue
                 rel = os.path.relpath(path, source_dir)
-
-                def add(section, key, typ, default):
-                    entry = params.setdefault((section, key), {"type": typ, "default": default, "files": set()})
-                    if entry["type"] == "ignored" and typ != "ignored":
-                        entry["type"] = typ  # read as well
-                    entry["files"].add(rel)
-                    if not entry["default"] and default:
-                        entry["default"] = default
-
                 for m in _GETTER_RE.finditer(src):
                     args = _call_args(src, m.end())
                     if not args or len(args) < 2:
@@ -348,22 +468,80 @@ def scan_code_parameters(source_dir):
                     default = re.sub(r"^KALYPSSO_NUM\((.*)\)$", r"\1", default)
                     typ = _TYPES[m.group(1)] + ("[]" if m.group(2) else "")
                     for key in keys:
-                        add(section, key, typ, default)
+                        add(rel, section, key, typ, default)
                 for m in _LOOP_RE.finditer(src):
                     if m.group(1) != m.group(5):
                         continue
                     for key in re.findall(r'"([^"]+)"', m.group(2)):
-                        add(m.group(4).lower(), key.lower(), _TYPES[m.group(3)], "")
+                        add(rel, m.group(4).lower(), key.lower(), _TYPES[m.group(3)], "")
                 for m in _NAMED_TABLE_RE.finditer(src):
                     tables[m.group(1)] = re.findall(r'\{\s*"([^"]+)"\s*,', m.group(2))
                 for m in _FROM_NAME_RE.finditer(src):
                     links.append((m.group(1), m.group(2).lower(), m.group(3).lower()))
-    # the values of the options read with a table of names (the same for every model: a model
-    # refuses those it does not have when the run starts)
+    # the values of the options read with a table of names
     for table, section, key in links:
         if tables.get(table) and (section, key) in params:
             params[(section, key)]["choices"] = {"*": tables[table]}
     return params
+
+
+def merge_physics_parameters(cpp, physics):
+    """Merge the parameters of the physics (scan_physics_parameters) into a copy of the C++ ones.
+
+    The defaults and types of the physics take precedence over those of the examples of kalypsso-core,
+    whose problems read keys of the same names (blast.radius, ...).
+    """
+    params = copy.deepcopy(cpp)
+    for (section, key), p in physics.items():
+        entry = params.setdefault((section, key), {"type": p["type"], "default": "", "files": set()})
+        entry["files"] = {f for f in entry["files"] if not f.startswith("external" + os.sep)} | p["files"]
+        if p["default"]:
+            entry["default"] = p["default"]
+            entry["type"] = p["type"]
+        if p["choices"]:
+            entry["choices"] = p["choices"]
+        for name in ("descriptions", "choice_docs"):
+            if p.get(name):
+                entry[name] = p[name]
+    return params
+
+
+def scan_physics_parameters(source_dir, timeout=180):
+    """Parameters read by the Python physics in <source_dir>/physics (canoP sources or a campaign).
+
+    Return ({(section, key): {"type", "default", "files", "choices"}}, errors), where "choices" is
+    {model or "*": [values]} for the options. Many keys are computed, so the params(dim) functions of
+    the physics are run by canop_physics.py, in a subprocess.
+    """
+    if not os.path.isfile(os.path.join(source_dir, "physics", "__init__.py")):
+        return {}, []
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "canop_physics.py")
+    try:
+        res = subprocess.run([sys.executable, "-I", script, source_dir], capture_output=True, text=True,
+                             timeout=timeout, stdin=subprocess.DEVNULL, check=False)
+        data = json.loads(res.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as err:
+        return {}, ["physics: %s" % (getattr(err, "stderr", None) or err)]
+    out = {}
+    for p in data.get("parameters", []):
+        out[(p["section"], p["key"])] = {"type": p["type"], "default": p["default"], "files": set(p["files"]),
+                                         "choices": p["choices"], "descriptions": p.get("descriptions") or {},
+                                         "choice_docs": p.get("choice_docs") or {}}
+    return out, data.get("errors", [])
+
+
+def fill_descriptions(physics, reference):
+    """Parameters of a physics (scan_physics_parameters) with the descriptions of a reference physics.
+
+    The keys that the physics does not describe take the descriptions of the reference (the physics of
+    the sources): the copy of a campaign may predate them.
+    """
+    out = dict(physics)
+    for k, entry in physics.items():
+        ref = reference.get(k) or {}
+        if not entry.get("descriptions") and ref.get("descriptions"):
+            out[k] = dict(entry, descriptions=ref["descriptions"])
+    return out
 
 
 def choices_for(entry, model):
@@ -372,15 +550,86 @@ def choices_for(entry, model):
     return choices.get(model) or choices.get("*") or []
 
 
+#: descriptions of the parameters of the solver (src/, kalypsso-core) and of those read by
+#: physics/common.py, in reStructuredText (also used by docs/_ext/canop_reference.py). The parameters of
+#: the models and of their options are described in the docstrings of the physics (canop_physics.py).
+PARAMETER_DESCRIPTIONS = {
+    ("simulation", "model"): "Model: a directory of ``physics/``.",
+    ("simulation", "tcurrent"): "Initial time.",
+    ("simulation", "tmax"): "Final time.",
+    ("simulation", "nstepmax"): "Maximum number of time steps (0: the initial condition only).",
+    ("simulation", "cfl"): "CFL number.",
+    ("simulation", "space_order"): "1: first order; 2: MUSCL reconstruction of the primitive variables.",
+    ("simulation", "time_order"): "1: forward Euler; 2: Runge-Kutta 2 (SSP). Use 2 with ``space_order = 2``.",
+    ("simulation", "scalar_limiter"): "Slope limiter of the MUSCL reconstruction.",
+    ("amr", "bx"): "Cells of a block per direction (power of 2, at least 4).",
+    ("amr", "by"): "Cells of a block along y: equal to ``bx`` (the cells are cubic).",
+    ("amr", "bz"): "Cells of a block along z (3D): equal to ``bx``.",
+    ("amr", "min_refine"): "Minimum level of the cells (at least log2(bx)).",
+    ("amr", "max_refine"): "Maximum level of the cells; ``min_refine = max_refine`` gives a uniform mesh.",
+    ("amr", "epsilon_refine"): "A cell is refined when its refinement criterion exceeds this threshold.",
+    ("amr", "epsilon_coarsen"): "A cell is coarsened when its refinement criterion is below this threshold.",
+    ("amr", "ntree_x"): "Number of trees of the brick along x (also ``ntree_y``, ``ntree_z``).",
+    ("amr", "ntree_y"): "Number of trees of the brick along y.",
+    ("amr", "ntree_z"): "Number of trees of the brick along z.",
+    ("amr", "ltree"): "Length of a tree.",
+    ("amr", "periodic_x"): "1: periodic along x (overrides the boundary condition).",
+    ("amr", "periodic_y"): "1: periodic along y.",
+    ("amr", "periodic_z"): "1: periodic along z.",
+    ("amr", "cycle_frequency"): "Time steps between two adaptations of the mesh.",
+    ("amr", "load_balancing_frequency"): "Time steps between two load balancings (MPI).",
+    ("io", "output_prefix"): "Prefix of the output files (``<prefix>_main.xmf``, ``<prefix>_iter*.h5``).",
+    ("io", "save_count"): "Number of outputs over [tcurrent, tmax] (0: none, -1: every step).",
+    ("io", "write_variables"): "Derived fields written with the conservative variables (comma separated).",
+    ("io", "restart_enabled"): "1: restart from ``restart_filename``.",
+    ("io", "restart_filename"): "Output file to restart from.",
+    ("physics", "initial_condition"): "Initial condition: a file of ``physics/<model>/initial_conditions/``.",
+    ("physics", "boundary_condition"): "Boundary condition: a file of ``physics/<model>/boundary_conditions/``.",
+    ("physics", "refine_condition"): "Refinement criterion: a file of ``physics/<model>/refine_conditions/``.",
+    ("physics", "hyperbolic_flux"): "Hyperbolic flux: a file of ``physics/<model>/hyperbolic_fluxes/``, or "
+                                    "``none``.",
+    ("physics", "diffusion_flux"): "Diffusion flux (viscosity, heat conduction): a file of "
+                                   "``physics/<model>/diffusion_fluxes/``, or ``none``.",
+    ("physics", "relaxation"): "Instantaneous relaxation: a file of ``physics/<model>/relaxations/``, or ``none``.",
+    ("physics", "source"): "Source term: a file of ``physics/<model>/sources/``, or ``none``.",
+    ("diagnostic", "conservativity_checks"): "Print the volume integrals of the conservative variables at the "
+                                             "beginning and at the end of the run.",
+}
+
+
+def _plain(text):
+    """Text without the marks of reStructuredText (``literal``), on one line, capitalized."""
+    text = " ".join(str(text).replace("``", "").split())
+    return text[:1].upper() + text[1:]
+
+
+def describe(entry, section, key, model):
+    """Description of the key section.key (code entry of scan_code_parameters) for a model, as plain text.
+
+    That of the physics of the model comes first, then those of physics/common.py and of the solver,
+    then that of another model.
+    """
+    docs = (entry or {}).get("descriptions") or {}
+    text = (docs.get(model) or docs.get("*") or PARAMETER_DESCRIPTIONS.get((section, key))
+            or next(iter(docs.values()), ""))
+    return _plain(text)
+
+
+def value_summary(entry, model, value):
+    """Summary of the file of a value of an option (physics.initial_condition = blast, ...), or ''."""
+    docs = ((entry or {}).get("choice_docs") or {}).get(model) or {}
+    return _plain(docs.get(str(value or "").strip().strip('"'), ""))
+
+
 STATUS_READ = "read by code"
-STATUS_IGNORED = "known, not used (option of canoP-legacy)"
+STATUS_IGNORED = "known, without effect"
 STATUS_MAYBE = "maybe (computed section name)"
 STATUS_UNKNOWN = "UNKNOWN to the code"
 STATUS_DEFAULT = "default"
 
 
 def classify(code, section, key):
-    """(code entry or None, status) for an ini key."""
+    """Return (code entry or None, status) of an ini key."""
     if (section, key) in code:
         entry = code[(section, key)]
         return entry, STATUS_IGNORED if entry["type"] == "ignored" else STATUS_READ
@@ -392,8 +641,11 @@ def classify(code, section, key):
 
 
 def parameter_rows(ini_text, code, show_all=False):
-    """Rows (section, key, value, entry, status): the ini keys first, then the
-    code parameters of the ini sections (all sections if show_all)."""
+    """Rows (section, key, value, entry, status) of the parameter table.
+
+    The keys of the ini come first, then the code parameters of the ini sections (of all sections if
+    show_all).
+    """
     ini = parse_ini(ini_text)
     sections = set(ini_sections(ini_text))
     rows, seen = [], set()
@@ -418,23 +670,30 @@ def parameter_rows(ini_text, code, show_all=False):
 
 @dataclass
 class Settings:
+    """Settings of the studio: sources, build, environment, launchers and campaign limits."""
+
     source_dir: str = DEFAULT_SOURCE_DIR
     build_dir: str = ""  # empty: <source>/_build
     dim: int = DIMS[0]  # executable canoP_2d or canoP_3d
+    # environment, CMake options and Slurm lines of the runs: those of the current backend (BACKEND_FIELDS);
+    # backend_profiles keeps those of the other backends, switched with the backend (switch_backend)
     env_setup: str = DEFAULT_ENV
     cmake_options: str = DEFAULT_CMAKE
     build_jobs: int = 8
+    build_launcher: str = BUILD_LAUNCHERS[0]  # direct: on this node; sbatch: a Slurm job on a compute node
+    # Slurm lines of a build job (one task, build_jobs cores), editable by the user only
+    build_slurm_options: str = field(default_factory=lambda: prefill_slurm("build"))
     run_dir: str = ""  # empty: <build>/runs/<ini name>
     launcher: str = LAUNCHERS[0]
     nprocs: int = 1
     omp_threads: int = 0  # 0: OMP_NUM_THREADS left unset
     extra_args: str = ""
-    slurm_options: str = DEFAULT_SLURM
+    slurm_options: str = field(default_factory=lambda: prefill_slurm("cpu"))
     # Kokkos backend and architectures: each combination has its own build directory
     kokkos_backend: str = "OpenMP"
     kokkos_arch_host: str = ""  # Kokkos_ARCH_<name>, empty: none (compiler default)
-    kokkos_arch_gpu: str = ""  # GPU backends only
-    gpu_env_setup: str = DEFAULT_GPU_ENV  # shell lines added for the GPU backends (e.g. module load cuda/...)
+    kokkos_arch_gpu: str = PREFILL_ARCH_GPU  # GPU backends only (required to build)
+    backend_profiles: dict = field(default_factory=lambda: {"Cuda": default_profile("Cuda")})
     gpus_per_task: int = 1  # GPU backends: GPUs per MPI process (gres: per node)
     gpu_request: str = GPU_REQUESTS[0]
     # limits of the campaigns driven by an agent (MCP tools), editable by the user only
@@ -447,28 +706,89 @@ class Settings:
     camp_max_gpu_hours: int = 50  # GPU-hours requested by a submission
 
     def __post_init__(self):
+        """Replace invalid values by defaults and keep the profiles of the pykokkos backends only."""
         try:
             self.dim = int(self.dim)
         except (TypeError, ValueError):
             self.dim = DIMS[0]
         if self.dim not in DIMS:
             self.dim = DIMS[0]
+        if self.build_launcher not in BUILD_LAUNCHERS:
+            self.build_launcher = BUILD_LAUNCHERS[0]
+        # the shared Kokkos built by canoP for pykokkos: OpenMP or Cuda
+        if self.kokkos_backend not in PYKOKKOS_BACKENDS:
+            self.kokkos_backend = PYKOKKOS_BACKENDS[0]
+        profiles = self.backend_profiles if isinstance(self.backend_profiles, dict) else {}
+        self.backend_profiles = {
+            b: {k: str(p.get(k, "")) for k in BACKEND_FIELDS}
+            for b, p in profiles.items()
+            if b in PYKOKKOS_BACKENDS and isinstance(p, dict)
+        }
+        # the backend and architectures come from the settings, not from the CMake options
+        self.cmake_options = clean_cmake_options(self.cmake_options)
+        for p in self.backend_profiles.values():
+            p["cmake_options"] = clean_cmake_options(p["cmake_options"])
 
     @classmethod
     def from_dict(cls, data):
+        """Settings from a dict, e.g. read from settings.json; unknown keys are ignored."""
+        data = dict(data or {})
         names = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in (data or {}).items() if k in names})
+        settings = cls(**{k: v for k, v in data.items() if k in names})
+        # settings saved without backend profiles (one environment plus optional GPU lines, one set of
+        # Slurm lines): the environment of a GPU backend is that environment plus the GPU lines (the
+        # pre-filled ones when there are none); Slurm lines pre-filled for the other kind of partition
+        # are replaced by those of the backend
+        if "backend_profiles" not in data:
+            env = settings.env_setup
+            gpu_lines = str(data.get("gpu_env_setup") or "").strip()
+            slurm = settings.slurm_options
+
+            def profile(b):
+                gpu = b in GPU_BACKENDS
+                p = default_profile(b, env, settings.cmake_options, settings.kokkos_arch_gpu)
+                if gpu:
+                    p["env_setup"] = env.rstrip("\n") + "\n" + (gpu_lines or "\n".join(PREFILL_GPU_LINES))
+                if slurm.strip() != prefill_slurm("cpu" if gpu else "gpu", settings.kokkos_arch_gpu):
+                    p["slurm_options"] = slurm
+                return p
+
+            current = profile(settings.kokkos_backend)
+            settings.env_setup, settings.slurm_options = current["env_setup"], current["slurm_options"]
+            settings.backend_profiles = {b: profile(b) for b in PYKOKKOS_BACKENDS if b != settings.kokkos_backend}
+        return settings
 
     def to_dict(self):
+        """Settings as a dict, as saved in settings.json."""
         return asdict(self)
 
     @property
     def source(self):
+        """Absolute path of the canoP sources."""
         return os.path.abspath(os.path.expanduser(self.source_dir or DEFAULT_SOURCE_DIR))
 
     @property
     def gpu(self):
+        """Whether the current backend is a GPU backend."""
         return self.kokkos_backend in GPU_BACKENDS
+
+    def switch_backend(self, backend):
+        """Make `backend` the current backend.
+
+        The environment, CMake options and Slurm lines of the current backend are saved in
+        backend_profiles; those of `backend` (saved, or pre-filled from the current ones) become the
+        current fields.
+        """
+        if backend == self.kokkos_backend or backend not in PYKOKKOS_BACKENDS:
+            return
+        profiles = dict(self.backend_profiles)
+        profiles[self.kokkos_backend] = {k: getattr(self, k) for k in BACKEND_FIELDS}
+        new = profiles.pop(backend, None) or default_profile(backend, self.env_setup, self.cmake_options,
+                                                             self.kokkos_arch_gpu)
+        for k in BACKEND_FIELDS:
+            setattr(self, k, new.get(k, ""))
+        self.kokkos_backend = backend
+        self.backend_profiles = profiles
 
     @property
     def variant(self):
@@ -488,41 +808,73 @@ class Settings:
         return base if self.variant == "openmp" else base + "_" + self.variant
 
     def cmake_args(self):
-        """CMake options with the backend and architectures of the settings (replacing those written there)."""
-        args = [a for a in shlex.split(self.cmake_options)
-                if not a.startswith(("-DKALYPSSO_CORE_KOKKOS_BACKEND=", "-DKokkos_ARCH_"))]
+        """CMake options of the current backend, with the Kokkos backend and architectures of the settings.
+
+        These configure the shared Kokkos that canoP builds for pykokkos, and replace any written in the
+        CMake options field.
+        """
+        args = [a for a in cmake_words(self.cmake_options) if not a.startswith(MANAGED_CMAKE_OPTIONS)]
         args.append("-DKALYPSSO_CORE_KOKKOS_BACKEND=%s" % self.kokkos_backend)
         if self.kokkos_arch_host:
             args.append("-DKokkos_ARCH_%s=ON" % self.kokkos_arch_host)
         if self.gpu and self.kokkos_arch_gpu:
             args.append("-DKokkos_ARCH_%s=ON" % self.kokkos_arch_gpu)
-        wrapper = self.nvcc_wrapper()
-        if wrapper and not any(a.startswith("-DCMAKE_CXX_COMPILER=") for a in args):
-            args.append("-DCMAKE_CXX_COMPILER=%s" % wrapper)
         return " ".join(shlex.quote(a) for a in args)
 
+    def python_args(self):
+        """Shell words giving cmake the Python of the environment, with its library and headers.
+
+        This is the Python of pykokkos, embedded by canoP; PYTHON_SETUP must run before. The library is
+        given explicitly because CMake alone may find that of another installation of the same version.
+        Empty when the CMake options name a Python.
+        """
+        if "-DPython3_EXECUTABLE=" in self.cmake_options:
+            return ""
+        return PYTHON_ARGS
+
     def nvcc_wrapper(self):
-        """The compiler of a Cuda build with the Kokkos built by kalypsso-core: its nvcc_wrapper (nvcc
-        for the device code, the host compiler of the environment for the rest), which Kokkos requires
-        as the C++ compiler with Cuda; None otherwise (another backend, or an installed Kokkos)."""
-        if self.kokkos_backend != "Cuda" or "-DKALYPSSO_CORE_KOKKOS_BUILD=OFF" in shlex.split(self.cmake_options):
-            return None
+        """Path of the nvcc_wrapper of the Kokkos sources (those of kalypsso-core, built by canoP)."""
         return os.path.join(self.source, "external", "kalypsso-core", "external", "kokkos", "bin", "nvcc_wrapper")
 
+    def compiler_args(self):
+        """Shell words giving cmake the compiler of a Cuda build, as Kokkos requires.
+
+        The compiler is the nvcc_wrapper of the Kokkos sources, unless the CMake options name one.
+        """
+        if self.kokkos_backend != "Cuda" or "-DCMAKE_CXX_COMPILER=" in self.cmake_options:
+            return ""
+        return shlex.quote("-DCMAKE_CXX_COMPILER=" + self.nvcc_wrapper())
+
     def environment(self):
-        """Shell lines before cmake and the solver: env_setup, and gpu_env_setup for the GPU backends."""
-        return self.env_setup + ("\n" + self.gpu_env_setup if self.gpu and self.gpu_env_setup.strip() else "")
+        """Shell lines run before cmake and the solver: the environment of the current backend."""
+        return self.env_setup
+
+    def environment_problem(self):
+        """Return why the environment cannot be used as is, or None.
+
+        A problem is a line (not a comment) that still has a <...> to replace, e.g. <venv> copied from
+        an example, which bash would read as a redirection.
+        """
+        for line in self.env_setup.splitlines():
+            code = line.split("#", 1)[0]
+            m = re.search(r"<[A-Za-z][\w .-]*>", code)
+            if m:
+                return "the %s environment has %s to replace: %s" % (self.kokkos_backend, m.group(0), line.strip())
+        return None
 
     def run_directory(self, name):
+        """Run directory of the ini `name`: run_dir if set, else <build>/runs/<name>."""
         if self.run_dir:
             return os.path.abspath(os.path.expanduser(self.run_dir))
         return os.path.join(self.build, "runs", name or "canoP_run")
 
     @property
     def exe_name(self):
+        """Name of the executable of the dimension: canoP_2d or canoP_3d."""
         return "canoP_%dd" % self.dim
 
     def executable(self):
+        """Path of the built executable, or None if it is not built."""
         path = os.path.join(self.build, "src", self.exe_name)
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
@@ -530,9 +882,11 @@ class Settings:
 
 
 def clean_env():
-    """Environment for child processes, without the paths of the Python that
-    runs this code (ParaView or a virtualenv): their MPI, HDF5 or Python would
-    otherwise be picked up by cmake and by the solver."""
+    """Environment for child processes, without the paths of the Python that runs this code.
+
+    The MPI, HDF5 or Python of a virtual environment (or of an application such as ParaView) would
+    otherwise be picked up by cmake and by the solver.
+    """
     markers = {os.path.abspath(sys.prefix), os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))}
     markers = [m for m in markers if m not in ("/", "/usr", "/usr/local", "/opt")]
     drop = {
@@ -550,15 +904,17 @@ def clean_env():
 
 
 def tail(path, n=40):
+    """Return the last `n` lines of a text file, or "" if it cannot be read."""
     try:
-        with open(path, errors="replace") as fd:
+        with open(path, encoding="utf-8", errors="replace") as fd:
             return "".join(fd.readlines()[-n:])
     except OSError:
         return ""
 
 
 def _write_script(path, lines):
-    with open(path, "w") as fd:
+    """Write an executable shell script."""
+    with open(path, "w", encoding="utf-8") as fd:
         fd.write("\n".join(lines) + "\n")
     os.chmod(path, 0o755)
 
@@ -577,20 +933,19 @@ class Job:
         self._slurm_checked = 0.0
 
     def _query_slurm(self):
+        """Update the Slurm state of the job (squeue, else sacct), at most every 10 s."""
         if time.time() - self._slurm_checked < 10:
             return
         self._slurm_checked = time.time()
         try:
             q = subprocess.run(
                 ["squeue", "-h", "-j", self.job_id, "-o", "%T"],
-                env=clean_env(), capture_output=True, text=True, timeout=30,
-            )
+                env=clean_env(), capture_output=True, text=True, timeout=30, check=False)
             state = q.stdout.strip()
             if not state:
                 a = subprocess.run(
                     ["sacct", "-n", "-X", "-P", "-j", self.job_id, "-o", "State"],
-                    env=clean_env(), capture_output=True, text=True, timeout=30,
-                )
+                    env=clean_env(), capture_output=True, text=True, timeout=30, check=False)
                 state = (a.stdout.strip().split() or ["FINISHED"])[0]
             self._slurm_state = state
         except (OSError, subprocess.TimeoutExpired):
@@ -598,7 +953,7 @@ class Job:
 
     @property
     def state(self):
-        """'running', 'pending', 'finished', 'failed', 'cancelled'."""
+        """State of the job: 'running', 'pending', 'finished', 'failed' or 'cancelled'."""
         if self.job_id:
             self._query_slurm()
             s = (self._slurm_state or "").upper()
@@ -622,10 +977,12 @@ class Job:
 
     @property
     def active(self):
+        """Whether the job is running or pending."""
         return self.state in ("running", "pending")
 
     @property
     def description(self):
+        """One-line description: kind, state, Slurm job id or pid, exit code."""
         what = "slurm job %s" % self.job_id if self.job_id else "pid %d" % self.proc.pid
         code = ""
         if self.proc is not None and self.proc.poll() not in (None, 0):
@@ -633,8 +990,9 @@ class Job:
         return "%s %s (%s%s)" % (self.kind, self.state, what, code)
 
     def stop(self):
+        """Cancel the Slurm job, or stop the process group (SIGTERM, then SIGKILL after 5 s)."""
         if self.job_id:
-            subprocess.run(["scancel", self.job_id], env=clean_env())
+            subprocess.run(["scancel", self.job_id], env=clean_env(), check=False)
             self._slurm_checked = 0.0
             return
         if self.proc.poll() is None:
@@ -654,20 +1012,26 @@ class Driver:
         self.jobs = {}
 
     def busy(self, kind):
+        """Whether a job of this kind ("build" or "run") is running or pending."""
         job = self.jobs.get(kind)
         return job is not None and job.active
 
     @staticmethod
     def _launch(kind, script, log, cwd):
-        with open(log, "w") as out:
-            proc = subprocess.Popen(
+        """Run a shell script in a new process group, with its output in `log`."""
+        with open(log, "w", encoding="utf-8") as out:
+            # the job outlives this call
+            proc = subprocess.Popen(  # pylint: disable=consider-using-with
                 ["bash", script], cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, env=clean_env(), start_new_session=True,
             )
         return Job(kind, log, cwd, proc=proc)
 
     def start_build(self, s, configure=False, build=True):
-        """Returns (ok, message)."""
+        """Configure and/or build, on this node or as a Slurm job on a compute node (build_launcher).
+
+        Return (ok, message).
+        """
         if self.busy("build"):
             return False, "a build is already running"
         if not os.path.isfile(os.path.join(s.source, "CMakeLists.txt")):
@@ -675,24 +1039,62 @@ class Driver:
         os.makedirs(s.build, exist_ok=True)
         if not os.path.isfile(os.path.join(s.build, "CMakeCache.txt")):
             configure = True
-        lines = ["#!/bin/bash", "set -e", s.environment(), "set -x"]
+        if s.environment_problem():
+            return False, s.environment_problem()
+        if configure and s.gpu and not s.kokkos_arch_gpu:
+            return False, ("choose the GPU architecture (Kokkos_ARCH, e.g. AMPERE80 for an A100): the Kokkos "
+                           "built by canoP is compiled for it, and a build node has no GPU to find it")
+        jobs = max(1, int(s.build_jobs))
+        # CMAKE_BUILD_PARALLEL_LEVEL: also the jobs of the Kokkos that canoP builds when it configures
+        lines = [s.environment(), "export CMAKE_BUILD_PARALLEL_LEVEL=%d" % jobs, "set -x"]
         if configure:
-            lines.append("cmake -B %s -S %s %s" % (shlex.quote(s.build), shlex.quote(s.source), s.cmake_args()))
+            if s.python_args():
+                lines += PYTHON_SETUP
+            lines.append("cmake -B %s -S %s %s %s %s" % (shlex.quote(s.build), shlex.quote(s.source), s.cmake_args(),
+                                                         s.python_args(), s.compiler_args()))
         if build:
             lines.append(
-                "cmake --build %s --parallel %d --target %s"
-                % (shlex.quote(s.build), int(s.build_jobs), shlex.quote(s.exe_name))
+                "cmake --build %s --parallel %d --target %s" % (shlex.quote(s.build), jobs, shlex.quote(s.exe_name))
             )
         lines.append('echo "=== canoP build finished ==="')
-        script = os.path.join(s.build, "canoP_build.sh")
-        _write_script(script, lines)
-        job = self._launch("build", script, os.path.join(s.build, BUILD_LOG), s.build)
-        self.jobs["build"] = job
         what = "configure + build" if configure and build else "configure" if configure else "build"
+        log = os.path.join(s.build, BUILD_LOG)
+
+        if s.build_launcher == "sbatch":
+            header = [
+                "#!/bin/bash",
+                "#SBATCH --job-name=canoP_build",
+                "#SBATCH --output=%s" % BUILD_LOG,
+                "#SBATCH --ntasks=1",
+                "#SBATCH --cpus-per-task=%d" % jobs,
+            ]
+            script = os.path.join(s.build, "canoP_build.slurm")
+            _write_script(script, header + s.build_slurm_options.splitlines() + ["set -e"] + lines)
+            # the previous log would be shown until the job starts
+            if os.path.exists(log):
+                os.remove(log)
+            try:
+                res = subprocess.run(["sbatch", script], cwd=s.build, env=clean_env(), capture_output=True,
+                                     text=True, timeout=60, check=False)
+            except (OSError, subprocess.TimeoutExpired) as err:
+                return False, "sbatch failed: %s" % err
+            if res.returncode != 0:
+                return False, "sbatch failed: %s%s" % (res.stdout, res.stderr)
+            m = re.search(r"(\d+)", res.stdout)
+            if not m:
+                return False, "cannot read the job id from sbatch: %s" % res.stdout
+            self.jobs["build"] = Job("build", log, s.build, job_id=m.group(1))
+            return True, "%s submitted (slurm job %s, %d cores), log %s" % (what, m.group(1), jobs, log)
+
+        script = os.path.join(s.build, "canoP_build.sh")
+        _write_script(script, ["#!/bin/bash", "set -e"] + lines)
+        job = self._launch("build", script, log, s.build)
+        self.jobs["build"] = job
         return True, "%s started (pid %d), log %s" % (what, job.proc.pid, job.log)
 
     @staticmethod
     def run_command(s, exe, ini_name):
+        """Command line of the solver for the launcher of the settings."""
         cmd = "%s --ini %s %s" % (shlex.quote(exe), shlex.quote(ini_name), s.extra_args)
         if s.launcher == "mpirun":
             cmd = "mpirun -np %d %s" % (s.nprocs, cmd)
@@ -704,7 +1106,7 @@ class Driver:
         return cmd.strip()
 
     def start_run(self, s, ini_text, name):
-        """Write <run dir>/<name>.ini and start the solver. Returns (ok, message)."""
+        """Write <run dir>/<name>.ini and start the solver; return (ok, message)."""
         if self.busy("run"):
             return False, "a run is already going on, stop it first"
         if self.busy("build"):
@@ -714,10 +1116,12 @@ class Driver:
             return False, "no %s executable in %s, build first" % (s.exe_name, os.path.join(s.build, "src"))
         if not ini_text.strip():
             return False, "the parameter file is empty"
+        if s.environment_problem():
+            return False, s.environment_problem()
         run_dir = s.run_directory(name)
         os.makedirs(run_dir, exist_ok=True)
         ini_name = name + ".ini"
-        with open(os.path.join(run_dir, ini_name), "w") as fd:
+        with open(os.path.join(run_dir, ini_name), "w", encoding="utf-8") as fd:
             fd.write(ini_text if ini_text.endswith("\n") else ini_text + "\n")
         out_dir = ini_get(ini_text, "output", "outputDir", "./") or "./"
         os.makedirs(os.path.join(run_dir, out_dir), exist_ok=True)
@@ -741,18 +1145,18 @@ class Driver:
             if s.omp_threads > 0:
                 header.append("#SBATCH --cpus-per-task=%d" % s.omp_threads)
             if s.gpu:
-                header.append("#SBATCH --gpus-per-task=%d" % max(1, s.gpus_per_task)
-                              if s.gpu_request == "gpus-per-task" else "#SBATCH --gres=gpu:%d" % max(1, s.gpus_per_task))
+                ngpus = max(1, s.gpus_per_task)
+                header.append("#SBATCH --gpus-per-task=%d" % ngpus if s.gpu_request == "gpus-per-task"
+                              else "#SBATCH --gres=gpu:%d" % ngpus)
             script = os.path.join(run_dir, "canoP_job.slurm")
             _write_script(script, header + s.slurm_options.splitlines() + body)
-            # an old log would be shown until the job starts
+            # the previous log would be shown until the job starts
             if os.path.exists(log):
                 os.remove(log)
             try:
                 res = subprocess.run(
                     ["sbatch", script], cwd=run_dir, env=clean_env(),
-                    capture_output=True, text=True, timeout=60,
-                )
+                    capture_output=True, text=True, timeout=60, check=False)
             except (OSError, subprocess.TimeoutExpired) as err:
                 return False, "sbatch failed: %s" % err
             if res.returncode != 0:
@@ -760,7 +1164,7 @@ class Driver:
             m = re.search(r"(\d+)", res.stdout)
             if not m:
                 return False, "cannot read the job id from sbatch: %s" % res.stdout
-            with open(os.path.join(run_dir, "canoP_job.id"), "w") as fd:
+            with open(os.path.join(run_dir, "canoP_job.id"), "w", encoding="utf-8") as fd:
                 fd.write(m.group(1) + "\n")
             self.jobs["run"] = Job("run", log, run_dir, job_id=m.group(1))
             return True, "%s, run directory %s" % (res.stdout.strip(), run_dir)
@@ -772,6 +1176,7 @@ class Driver:
         return True, "run started (pid %d) in %s" % (job.proc.pid, run_dir)
 
     def stop(self):
+        """Stop the active run and build; return a message."""
         stopped = []
         for kind in ("run", "build"):
             job = self.jobs.get(kind)
@@ -782,18 +1187,35 @@ class Driver:
 
 
 def kokkos_options(source):
-    """Backends and architectures of the Kokkos shipped with canoP, read in its CMake files:
-    {"backends": [...], "host": [(name, label)], "Cuda": [...], "HIP": [...], "SYCL": [...]}."""
+    """Backends and architectures that canoP can be built with.
+
+    Return {"backends": [...], "host": [(name, label)], "Cuda": [...], "HIP": [...], "SYCL": [...]}:
+    the backends of the shared Kokkos that canoP builds for pykokkos (OpenMP or Cuda), with the
+    architectures found in the Kokkos sources.
+    """
+    out = {"backends": list(PYKOKKOS_BACKENDS), "host": [], "Cuda": [], "HIP": [], "SYCL": []}
+    o = kalypsso_kokkos_options(source)
+    out["host"], out["Cuda"] = o["host"], o["Cuda"]
+    return out
+
+
+def kalypsso_kokkos_options(source):
+    """Backends and architectures of the Kokkos shipped with kalypsso-core, read in its CMake files.
+
+    Same form as kokkos_options.
+    """
     out = {"backends": [], "host": [], "Cuda": [], "HIP": [], "SYCL": []}
     for path in glob.glob(os.path.join(glob.escape(source), "external", "*", "cmake", "build_or_find_kokkos.cmake")):
-        m = re.search(r"KOKKOS_BACKEND\s+PROPERTY\s+STRINGS\s+([^)]*)\)", open(path, errors="replace").read())
+        with open(path, encoding="utf-8", errors="replace") as fd:
+            m = re.search(r"KOKKOS_BACKEND\s+PROPERTY\s+STRINGS\s+([^)]*)\)", fd.read())
         if m:
             out["backends"] = [b for b in re.findall(r'"([^"]+)"', m.group(1)) if b != "Undefined"]
     arch = glob.glob(os.path.join(glob.escape(source), "external", "*", "external", "kokkos", "cmake",
                                   "kokkos_arch.cmake")) + \
         glob.glob(os.path.join(glob.escape(source), "external", "kokkos", "cmake", "kokkos_arch.cmake"))
     if arch:
-        text = open(arch[0], errors="replace").read()
+        with open(arch[0], encoding="utf-8", errors="replace") as fd:
+            text = fd.read()
         out["host"] = re.findall(r'^declare_and_check_host_arch\((\w+)\s+"([^"]*)"\)', text, re.M)
         for name, label, show in re.findall(r'^kokkos_arch_option\((\w+)\s+GPU\s+"([^"]*)"\s+"(\w+)"\)', text,
                                             re.M):
@@ -809,29 +1231,69 @@ def kokkos_options(source):
     return out
 
 
-def slurm_partitions():
-    """[(name, gres)] of the Slurm partitions, or [] without Slurm."""
+@functools.lru_cache(maxsize=1)
+def slurm_partitions_info():
+    """Slurm partitions, read once with sinfo, or [] without Slurm.
+
+    Each is {"name", "default", "gpus" (per node), "limit" (time limit), "seconds", "cpus" (per node),
+    "nodes", "gres"}.
+    """
     try:
-        q = subprocess.run(["sinfo", "-h", "-o", "%P|%G"], env=clean_env(), capture_output=True, text=True,
-                           timeout=20)
+        q = subprocess.run(["sinfo", "-h", "-o", "%P|%G|%l|%c|%D"], env=clean_env(), capture_output=True,
+                           text=True, timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return []
-    seen = []
+    parts = []
     for line in q.stdout.splitlines():
-        name, _, gres = line.partition("|")
+        name, gres, limit, cpus, nodes = (line.split("|") + [""] * 4)[:5]
+        default = name.endswith("*")
         name = name.rstrip("*")
-        if name and name not in [n for n, _ in seen]:
-            seen.append((name, "" if gres == "(null)" else gres))
-    return seen
+        if name and name not in [p["name"] for p in parts]:
+            m = re.search(r"gpu(?::[\w.-]+)?:(\d+)", gres)
+            parts.append({"name": name, "default": default, "gpus": int(m.group(1)) if m else 0, "limit": limit,
+                          "seconds": _seconds(limit), "cpus": cpus.rstrip("+"), "nodes": nodes,
+                          "gres": "" if gres == "(null)" else gres})
+    return parts
+
+
+def _duration(seconds):
+    """A time limit as shown to the user, in French: 30 min, 1 h, 1 j 12 h, sans limite."""
+    if seconds == float("inf"):
+        return "sans limite"
+    d, r = divmod(int(seconds), 86400)
+    h, r = divmod(r, 3600)
+    m = r // 60
+    return " ".join(x for x in ("%d j" % d if d else "", "%d h" % h if h else "", "%d min" % m if m else "") if x) \
+        or "0 min"
+
+
+def slurm_partitions():
+    """Slurm partitions as [(name, gres)], or [] without Slurm."""
+    return [(p["name"], p["gres"]) for p in slurm_partitions_info()]
+
+
+def slurm_partitions_text():
+    """One line per Slurm partition with its limits, or [] without Slurm.
+
+    E.g. 'gpua100 : 1 j max, 9 nœuds de 32 cœurs, 4 GPU par nœud'; the default partition is marked by *.
+    """
+    out = []
+    for p in slurm_partitions_info():
+        words = ["%s max" % _duration(p["seconds"])]
+        if p["nodes"] and p["cpus"]:
+            words.append("%s nœuds de %s cœurs" % (p["nodes"], p["cpus"]))
+        if p["gpus"]:
+            words.append("%d GPU par nœud" % p["gpus"])
+        out.append("%s%s : %s" % (p["name"], " *" if p["default"] else "", ", ".join(words)))
+    return out
 
 
 def slurm_jobs_alive(root):
-    """Ids of the Slurm jobs recorded under root (canoP_job.id files) that are
-    still pending or running."""
+    """Ids of the Slurm jobs recorded under `root` (canoP_job.id files) that are pending or running."""
     ids = []
     for path in glob.glob(os.path.join(glob.escape(root), "**", "canoP_job.id"), recursive=True):
         try:
-            with open(path) as fd:
+            with open(path, encoding="utf-8") as fd:
                 ids.append(fd.read().strip())
         except OSError:
             pass
@@ -840,15 +1302,18 @@ def slurm_jobs_alive(root):
         return []
     try:
         q = subprocess.run(["squeue", "-h", "-j", ",".join(ids), "-o", "%i"],
-                           env=clean_env(), capture_output=True, text=True, timeout=30)
+                           env=clean_env(), capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return []
     return q.stdout.split()
 
 
 def clear_directory(path, source):
-    """Delete everything inside path (the directory itself is kept).
-    Returns (ok, message). Refuses paths that would take the sources with them."""
+    """Delete everything inside `path`, keeping the directory itself; return (ok, message).
+
+    Refused for /, the home directory, a directory that holds the sources, and a directory with
+    active Slurm jobs.
+    """
     path = os.path.realpath(path)
     source = os.path.realpath(source)
     home = os.path.realpath(os.path.expanduser("~"))
@@ -886,10 +1351,12 @@ def xdmf_complete(path):
 
 
 def live_xdmf_main(main):
-    """canoP writes the closing tags of <prefix>_main.xmf only at the end of the
-    run (and its includes stay in a stdio buffer until then). While the run is
-    going, build a hidden temporal collection next to it with the per-iteration
-    xmf files already complete. Returns its path, or None if there is none."""
+    """Build a temporal collection of the outputs already complete while the run is going.
+
+    canoP writes the closing tags of <prefix>_main.xmf only at the end of the run, and its includes
+    stay in a stdio buffer until then. The hidden collection, next to it, includes the per-iteration
+    xmf files that are complete. Return its path, or None if there is none.
+    """
     prefix = main[: -len("_main.xmf")]
     live = os.path.join(os.path.dirname(main), "." + os.path.basename(prefix) + "_studio_live.xmf")
     steps = [f for f in sorted(glob.glob(glob.escape(prefix) + "_iter*.xmf")) if xdmf_complete(f)]
@@ -904,14 +1371,14 @@ def live_xdmf_main(main):
            % os.path.basename(f) for f in steps]
         + ["    </Grid>\n  </Domain>\n</Xdmf>\n"])
     try:
-        with open(live) as fd:
+        with open(live, encoding="utf-8") as fd:
             if fd.read() == text:
                 return live  # unchanged: keep the mtime so the reader is not reopened
     except OSError:
         pass
     try:
         tmp = live + ".tmp"
-        with open(tmp, "w") as fd:
+        with open(tmp, "w", encoding="utf-8") as fd:
             fd.write(text)
         os.replace(tmp, live)
     except OSError:
@@ -920,9 +1387,12 @@ def live_xdmf_main(main):
 
 
 def output_prefix(ini_text, directory=None):
-    """Prefix of the outputs. canoP writes io.output_prefix ("output" by default) into
-    output.outputPrefix; the runs of older versions of canoP used output.outputPrefix. With the
-    output directory, the first of these prefixes whose files are there (else the first one)."""
+    """Prefix of the outputs of an ini.
+
+    canoP writes io.output_prefix ("output" by default) into output.outputPrefix; runs of earlier
+    canoP versions set output.outputPrefix directly. With the output directory, return the first of
+    these prefixes whose files are there (else the first one).
+    """
     names = []
     for name in (ini_get(ini_text, "io", "output_prefix", ""), ini_get(ini_text, "output", "outputPrefix", ""),
                  "output"):
@@ -936,9 +1406,11 @@ def output_prefix(ini_text, directory=None):
 
 
 def result_files(run_dir, ini_text, name):
-    """('xdmf', [main xmf]) or ('vtu', [files]) or (None, []).
-    While a run is writing, the xdmf entry is a temporary collection of the
-    outputs already complete (see live_xdmf_main)."""
+    """Return ('xdmf', [main xmf]), ('vtu', [files]) or (None, []) for the outputs of a run.
+
+    While a run is writing, the xdmf entry is a temporary collection of the outputs already complete
+    (see live_xdmf_main).
+    """
     out_dir = ini_get(ini_text, "output", "outputDir", "./") or "./"
     base = os.path.normpath(os.path.join(run_dir, out_dir))
     prefix = output_prefix(ini_text, base)

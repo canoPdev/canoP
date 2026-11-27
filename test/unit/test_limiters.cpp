@@ -3,8 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 /**
- * Scalar limiters (models/common.h).
+ * \file test_limiters.cpp
+ * \brief Unit tests of the scalar limiters (scheme/SchemeOptions.h).
  */
+#include <algorithm>
+#include <cmath>
+
 #include "test_utils.h"
 
 namespace canop
@@ -15,7 +19,7 @@ namespace test
 constexpr Limiter ALL_LIMITERS[] = { Limiter::MINMOD, Limiter::MAXMOD, Limiter::MC,    Limiter::SMART,
                                      Limiter::SUPERBEE, Limiter::SWEBY, Limiter::CHARM, Limiter::OSHER };
 
-//! extrema: no slope
+//! extrema: zero slope
 TEST(Limiters, ZeroAtExtrema)
 {
   for (Limiter l : ALL_LIMITERS)
@@ -56,6 +60,7 @@ TEST(Limiters, TVD)
         EXPECT_LE(std::abs(limiter::apply(l, a, b)), 2 * std::min(a, b) * (1 + 1e-15)) << int(l);
 }
 
+//! symmetric limiters: the slope does not depend on the order of the differences
 TEST(Limiters, Symmetric)
 {
   for (Limiter l : { Limiter::MINMOD, Limiter::MAXMOD, Limiter::MC, Limiter::SUPERBEE })
@@ -64,6 +69,7 @@ TEST(Limiters, Symmetric)
         EXPECT_EQ(limiter::apply(l, a, b), limiter::apply(l, b, a)) << int(l);
 }
 
+//! values for the differences (1, 3)
 TEST(Limiters, Values)
 {
   EXPECT_EQ(limiter::apply(Limiter::MINMOD, 1.0, 3.0), 1.0);

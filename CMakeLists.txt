@@ -63,16 +63,15 @@ endif()
 
 include(cmake/setup_install.cmake)
 
-#
-# Generate kalypsso_config.h and kalypsso_version.h (with git info and build date)
-#
-include(cmake/generate_config_h.cmake)
-
 # ##################################################################################################
 # ##################################################################################################
 # now we build canoP
 # ##################################################################################################
 # ##################################################################################################
+
+# Python, pybind11 and, by default, the shared Kokkos and pykokkos built here (before kalypsso-core,
+# which uses this Kokkos)
+include(cmake/pykokkos.cmake)
 
 include(cmake/build_or_find_kalypsso_core.cmake)
 
@@ -84,11 +83,6 @@ if(CANOP_ENABLE_TESTING)
   enable_testing()
   add_subdirectory(test)
 endif()
-
-# add target canop-doc
-if(CANOP_BUILD_DOC)
-  add_subdirectory(doc)
-endif(CANOP_BUILD_DOC)
 
 # ##################################################################################################
 # Install ####

@@ -16,13 +16,14 @@ import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FILES = ["package.json", "extension.js", "media/canop.svg"]
+FILES = ["package.json", "extension.js", "media/canop.svg", "media/canop.png"]
 
 CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension=".json" ContentType="application/json"/>
   <Default Extension=".js" ContentType="application/javascript"/>
   <Default Extension=".svg" ContentType="image/svg+xml"/>
+  <Default Extension=".png" ContentType="image/png"/>
   <Default Extension=".vsixmanifest" ContentType="text/xml"/>
 </Types>
 """
@@ -34,6 +35,7 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
     <Identity Language="en-US" Id="{name}" Version="{version}" Publisher="{publisher}"/>
     <DisplayName>{display}</DisplayName>
     <Description xml:space="preserve">{description}</Description>
+    <Icon>extension/{icon}</Icon>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="{engine}"/>
     </Properties>
@@ -44,6 +46,7 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
   <Dependencies/>
   <Assets>
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/{icon}" Addressable="true"/>
   </Assets>
 </PackageManifest>
 """
@@ -54,16 +57,19 @@ def main():
         sys.exit(__doc__)
     out = sys.argv[1]
     script = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else ""
-    with open(os.path.join(HERE, "package.json")) as fd:
+    with open(os.path.join(HERE, "package.json"), encoding="utf-8") as fd:
         pkg = json.load(fd)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", CONTENT_TYPES)
         z.writestr("extension.vsixmanifest", MANIFEST.format(
             name=pkg["name"], version=pkg["version"], publisher=pkg["publisher"], display=pkg["displayName"],
-            description=pkg["description"], engine=pkg["engines"]["vscode"]))
+            description=pkg["description"], engine=pkg["engines"]["vscode"], icon=pkg["icon"]))
         for rel in FILES:
-            with open(os.path.join(HERE, rel)) as fd:
+            if rel.endswith(".png"):
+                z.write(os.path.join(HERE, rel), "extension/" + rel)
+                continue
+            with open(os.path.join(HERE, rel), encoding="utf-8") as fd:
                 text = fd.read()
             if rel == "extension.js":
                 text = text.replace("__CANOP_STUDIO_SCRIPT__", json.dumps(script)[1:-1])

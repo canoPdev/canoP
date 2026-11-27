@@ -1,0 +1,51 @@
+# pylint for the Python of canoP (physics/, tools/, test/), run from the root of the sources:
+#   pylint physics tools test
+# (also a hook of .pre-commit-config.yaml)
+
+[MAIN]
+# directories without __init__.py (tools/, test/) given on the command line
+recursive = yes
+# module names from the root (else test/physics/physics.py would be the package physics)
+source-roots = .
+# the modules of the studio and of the tests import each other by name (after the site-packages:
+# tools/trame/ is not the package trame)
+init-hook = import sys; sys.path += ["tools/trame", "tools", "test/regression"]
+# canop_cpp: module embedded in the executables of canoP (src/python/PythonInterpreter.cpp);
+# pykokkos (submodule external/pykokkos) and the packages of the studio: not checked, so that the
+# result is the same with or without them (pre-commit installs pylint and numpy only)
+ignored-modules = canop_cpp, pykokkos, h5py, vtkmodules, trame, trame_vtk, signac, flow, mcp, mcp_types,
+                  httpx2, uvicorn, matplotlib
+jobs = 0
+
+[BASIC]
+# names injected when the kernels are assembled (physics/common.py): the classes of named
+# parameters, cell_index of loops.py; List of the pykokkos annotations
+additional-builtins = ICParameters, BCParameters, ModelParameters, cell_index, List
+
+[FORMAT]
+max-line-length = 120
+
+[MESSAGES CONTROL]
+disable =
+    # notation of the physics (Ug, Qg, IEG, dx, ...) and of the studio
+    invalid-name,
+    missing-module-docstring, missing-class-docstring, missing-function-docstring,
+    # the kernels and their signatures are set by the interfaces of canoP
+    too-many-arguments, too-many-positional-arguments, too-many-locals, too-many-branches,
+    too-many-statements, too-many-return-statements, too-many-instance-attributes,
+    too-few-public-methods, too-many-lines, too-many-nested-blocks,
+    # the files of the options of a model share its states and functions: from ..model import *
+    wildcard-import, unused-wildcard-import,
+    # a file of the physics implements a common interface: it may ignore some arguments
+    unused-argument,
+    # the kernels are in the Python that pykokkos translates: no 'in' on a tuple, no max()
+    consider-using-in, consider-using-max-builtin, consider-using-min-builtin,
+    # the models are independent copies on purpose
+    duplicate-code,
+    # the modules of the studio reloaded when saved keep their state in globals and on the trame
+    # server, and register lambdas that call their current functions
+    global-statement, protected-access, unnecessary-lambda,
+    # the studio catches everything at its edges (callbacks, jobs) and reports it
+    broad-exception-caught,
+    # style
+    consider-using-f-string, import-outside-toplevel, wrong-import-position,

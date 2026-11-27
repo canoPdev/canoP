@@ -1,11 +1,28 @@
 [files]
-extend-exclude = ["external/*", "doc/doxyfile.in", "dependencies/cmake/modulefile.in"]
+extend-exclude = ["external/*", "cmake/patches/*", "doc/doxyfile.in", "dependencies/cmake/modulefile.in"]
 
 [default.extend-words]
 IY = "IY"
 LOD = "LOD"
+# French (messages of canoP studio)
+abord = "abord"
+adresse = "adresse"
+construits = "construits"
+continuent = "continuent"
+cours = "cours"
+environnement = "environnement"
+exemple = "exemple"
+exemples = "exemples"
+fonction = "fonction"
+invalide = "invalide"
+limite = "limite"
+ressemble = "ressemble"
+somme = "somme"
+sur = "sur"
 
 [default.extend-identifiers]
+# sound speed of the liquid, left state (twophase7eq hll.py)
+cll = "cll"
 gam0 = "gam0"
 gam_int = "gam_int"
 iten = "iten"

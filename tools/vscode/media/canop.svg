@@ -1,8 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
   <!-- SPDX-FileCopyrightText: 2026 canoP authors -->
   <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
-  <rect x="2.75" y="2.75" width="18.5" height="18.5" rx="1"/>
-  <path d="M12 2.75v18.5M2.75 12h18.5"/>
-  <path d="M16.6 2.75V12M12 7.4h9.25"/>
-  <path d="M14.3 2.75v4.65M12 5.07h4.6"/>
+  <title>canoP</title>
+  <g fill="#687583">
+    <rect x="7.485" y="2.610" width="4.155" height="4.155"/>
+    <rect x="12.180" y="2.430" width="2.078" height="2.078"/>
+    <rect x="14.617" y="2.430" width="2.078" height="2.078"/>
+    <rect x="4.867" y="4.867" width="2.078" height="2.078"/>
+    <rect x="12.180" y="4.867" width="2.078" height="2.078"/>
+    <rect x="14.617" y="4.867" width="2.078" height="2.078"/>
+    <rect x="16.965" y="4.777" width="1.039" height="1.039"/>
+    <rect x="18.184" y="4.777" width="1.039" height="1.039"/>
+    <rect x="16.965" y="5.996" width="1.039" height="1.039"/>
+    <rect x="18.184" y="5.996" width="1.039" height="1.039"/>
+    <rect x="2.610" y="7.485" width="4.155" height="4.155"/>
+    <rect x="17.055" y="7.305" width="2.078" height="2.078"/>
+    <rect x="19.492" y="7.305" width="2.078" height="2.078"/>
+    <rect x="2.610" y="12.360" width="4.155" height="4.155"/>
+    <rect x="17.055" y="14.617" width="2.078" height="2.078"/>
+    <rect x="19.492" y="14.617" width="2.078" height="2.078"/>
+    <rect x="4.867" y="17.055" width="2.078" height="2.078"/>
+    <rect x="7.485" y="17.235" width="4.155" height="4.155"/>
+    <rect x="12.360" y="17.235" width="4.155" height="4.155"/>
+    <rect x="17.055" y="17.055" width="2.078" height="2.078"/>
+  </g>
 </svg>

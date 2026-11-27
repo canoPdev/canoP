@@ -38,6 +38,31 @@ if(CANOP_KALYPSSO_CORE_BUILD)
       GIT_REPOSITORY https://github.com/pkestene/kalypsso-core-priv.git
       GIT_TAG main)
   else()
+    # Cuda with the shared Kokkos of canoP (cmake/pykokkos.cmake): no relocatable device code, so the
+    # device functions of kalypsso-core must be in its headers; the patch moves them there.
+    if(KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "Cuda")
+      set(CANOP_KALYPSSO_CORE_PATCH
+          ${PROJECT_SOURCE_DIR}/cmake/patches/kalypsso-core-cuda-device-code-in-headers.patch)
+      find_package(Git REQUIRED)
+      execute_process(
+        COMMAND ${GIT_EXECUTABLE} apply --reverse --check ${CANOP_KALYPSSO_CORE_PATCH}
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/external/kalypsso-core
+        RESULT_VARIABLE CANOP_KALYPSSO_CORE_PATCHED
+        OUTPUT_QUIET ERROR_QUIET)
+      if(NOT CANOP_KALYPSSO_CORE_PATCHED EQUAL 0)
+        execute_process(
+          COMMAND ${GIT_EXECUTABLE} apply ${CANOP_KALYPSSO_CORE_PATCH}
+          WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/external/kalypsso-core
+          RESULT_VARIABLE CANOP_KALYPSSO_CORE_PATCH_RESULT)
+        if(NOT CANOP_KALYPSSO_CORE_PATCH_RESULT EQUAL 0)
+          message(
+            FATAL_ERROR
+              "[canoP / kalypsso-core] cannot apply ${CANOP_KALYPSSO_CORE_PATCH} to external/kalypsso-core "
+              "(needed by Cuda with a shared Kokkos): has kalypsso-core changed?")
+        endif()
+        message("[canoP / kalypsso-core] applied ${CANOP_KALYPSSO_CORE_PATCH} (Cuda, shared Kokkos)")
+      endif()
+    endif()
     FetchContent_Declare(kalypsso_core_external SYSTEM SOURCE_DIR
                                                 ${PROJECT_SOURCE_DIR}/external/kalypsso-core)
   endif()

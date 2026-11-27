@@ -7,14 +7,15 @@ SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 # canoP studio
 
 canoP studio is a web application, built with [trame](https://kitware.github.io/trame/),
-to prepare, build, run and look at canoP simulations from a browser:
+to prepare, build, run and look at canoP simulations from a browser (user documentation:
+`docs/user-guide/studio.md` and `campaigns.md`, <https://canop.readthedocs.io>):
 
 - **Paramètres**: load one of the ini files shipped with the code
   (`settings/`), edit it section by section or as text, and save it. Each key
-  shows its type and its default value found in the C++ sources, and, for the
-  options of the model (`callback.initial_condition`, ...), their valid
-  values. Keys that the code never reads are flagged, which usually means a
-  typo.
+  shows its type and its default value found in the C++ sources and in the
+  physics written in Python (`physics/`), and, for the options of the model
+  (`physics.initial_condition`, ...), their valid values. Keys that the code
+  never reads are flagged, which usually means a typo.
 - **Journal**: follow the build and run logs while they are written.
 - **Visualisation**: show the results of the current run and follow them
   while it runs. The view offers fields and color maps, the AMR mesh,
@@ -26,33 +27,101 @@ client) can drive it: edit the parameters, build, run, read the logs, change
 the view, look at images of the results and compute statistics.
 
 The settings panel on the left holds the build settings (sources, build
-directory, dimension, modules, cmake options) and the run settings (run
-directory, launcher, MPI processes, OpenMP threads, Slurm options).
+directory, dimension, Kokkos backend and architectures, modules, cmake
+options, where to compile) and the run settings (run directory, launcher, MPI
+processes, OpenMP threads, Slurm options). The environment, the CMake options
+and the Slurm lines of the runs are those of the Kokkos backend chosen.
 
-## canoP on CPUs and GPUs
+## canoP with its physics in Python
 
+canoP embeds the Python of the environment, and builds its shared Kokkos,
+pykokkos-base and pykokkos itself (see the Compilation section of the main
+`Readme.md`):
+
+- **Environment, CMake options, Slurm lines of the runs** (settings panel,
+  user only): each Kokkos backend has its own, switched with the backend
+  (the Cuda environment adds the CUDA toolkit, the Cuda Slurm lines give a
+  GPU partition). The environment gives the compilers, CMake, MPI, HDF5
+  and a `python3` (>= 3.11, e.g. that of a module): the build gives it to
+  cmake, unless the CMake options name a `-DPython3_EXECUTABLE`. When it
+  lacks numpy or pybind11 3.1.0, the first configuration makes the venv
+  `<canoP>/.local/python<version>` from it (numpy, h5py, pybind11 3.1.0; pip needs
+  access to PyPI once), shared by all the build directories; a Python that
+  has them (a venv or a conda environment first in the `PATH`) is used as is. The runs
+  need the compiler and cmake as well: pykokkos compiles the kernels of the
+  physics at their first use.
+- **Pre-filled values**: the Slurm lines give a partition of the cluster
+  found with `sinfo` (the default one for the CPU runs and the builds, one
+  with GPUs for the GPU runs, preferably the one whose name tells the GPU of
+  the architecture: `a100` for `AMPERE80`), one hour or less; the partitions
+  and their limits are listed under the Slurm options of the runs. The
+  modules and the GPU architecture cannot be found: where a module system is
+  found, those of the Ruche cluster (Paris-Saclay), elsewhere comments. The
+  studio depends on none of these values: edit them for another machine. The
+  environment is kept to the minimum: the modules (a Python one included)
+  and `export CC=gcc CXX=g++` (the gcc module has no `cc`); the CUDA module
+  for Cuda.
+- **CMake options**: one per line or several per line (a line may end with
+  `\`). The studio adds the backend and the architectures of Kokkos, and
+  removes `-DKALYPSSO_CORE_KOKKOS_BACKEND`, `-DKokkos_ARCH_*` and
+  `-DKALYPSSO_CORE_KOKKOS_BUILD` from the field.
+- **Kokkos**: the first configuration of a build directory builds and
+  installs the shared Kokkos of canoP in `<build>/_deps/kokkos` (a few
+  minutes), with the backend (OpenMP or Cuda) and the architectures of the
+  settings (`Kokkos_ARCH`); each combination has its own build directory
+  (`<build>_cuda_ampere80`). pykokkos-base is compiled with canoP.
+- **Build on a compute node**: "Compiler sur" (`build_launcher`) chooses
+  this node (`direct`) or a Slurm job (`sbatch`): one task with "Jobs de
+  compilation" cores, the Slurm lines of the build (user only, partition
+  and time). The log is `<build>/canoP_build.log` as for a direct build.
+  A Cuda build needs no GPU: it can be done on a CPU node.
+- **GPU (Cuda)**: choose the architecture of the GPU (`AMPERE80` for an
+  A100: the build node has no GPU to detect it). The build gives cmake the
+  `nvcc_wrapper` of the sources of Kokkos as the C++ compiler, and canoP
+  applies its kalypsso-core patch (`cmake/patches/`). The kernels of the
+  physics are compiled by the first run on a GPU node (nvcc, 20 to 45 s
+  each, more on a loaded file system): importing pykokkos initializes
+  Kokkos, which needs a GPU. The GPUs are requested by `--gpus-per-task` or
+  `--gres=gpu:G` (setting).
 - **Dimension**: one executable per dimension, `<build>/src/canoP_2d` and
-  `canoP_3d`, with every model of the physics (`src/models`); the build makes
-  the one of the settings. The model is chosen in the ini, `simulation.model`.
-- **Kokkos backend**: OpenMP, or a GPU backend (Cuda, HIP, SYCL) with the
-  architecture of the GPU (`Kokkos_ARCH_AMPERE80` for an A100, ...), from the
-  Kokkos built by kalypsso-core. Each backend and architecture has its own
-  build directory (`<build>_cuda_ampere80`, ...): switching back and forth
-  rebuilds nothing. With Cuda the studio gives cmake the `nvcc_wrapper` of
-  that Kokkos as the C++ compiler, unless the CMake options name one
-  (`-DCMAKE_CXX_COMPILER=...`).
-- **GPU environment** (user only): shell lines added to the environment for
-  the GPU backends; on Ruche `module load cuda/13.0.2/none-none` by default
-  (CUDA 13 with gcc 15: A100, not the V100 of the partitions gpu and
-  gpu_test). The
-  Slurm lines must give a GPU partition (`#SBATCH --partition=gpua100`); the
-  GPUs are requested by `--gpus-per-task` or `--gres=gpu:G` (setting).
-- **Parameters**: the keys read by the C++ sources, those computed per axis
-  as well (`std::string(AXES[d]) + "_c"`: `blast.x_c`, ...); the valid values
-  of the options come from the tables of names of the code (`from_name`).
+  `canoP_3d`; the build makes the one of the settings. The model of the
+  physics (`physics/<model>/`) is chosen in the ini, `simulation.model`.
+- **First run of a model**: pykokkos compiles its kernels (about 10 s each,
+  a `pykokkos: ... compiled` line in the log; about 1 min more the first
+  time for a compiler and Kokkos), kept in `<build>/pykokkos_cache`; again
+  after a change of a file of its physics.
+- **Physics of a campaign**: each campaign (`hors-campagne` included) is a
+  git repository with its own physics, `_campaigns/<campaign>/physics/`,
+  copied from `physics/` of the sources when the campaign is made: the
+  physics of its runs is edited there. At each launch the studio commits it
+  if it changed, copies that commit in the run directory (`canoP_physics/`,
+  given to canoP by `CANOP_PHYSICS_DIR`: a later edit does not change a run
+  already launched), writes the commits of canoP and of the physics at the
+  top of the ini of the run (`# [canoP studio]` lines, also in the document
+  of the run) and commits the inis, views, `analysis.py` and signac files.
+  The studio refuses to launch with an executable that does not read
+  `CANOP_PHYSICS_DIR`. The `README.md` of each campaign tells how to
+  reproduce it from a clone of its repository (button "Préparer à nouveau"
+  of the Campagne tab).
+- **Initial condition alone**: the button "Condition initiale" of the Run
+  tab runs the ini of the editor without any time step
+  (`simulation.nstepmax = 0`: canoP writes one output, the initial
+  condition refined level by level up to `amr.max_refine`) and shows it in
+  the Visualisation. The run is not launched and nothing is committed: the
+  outputs go to `<run>/condition_initiale/` (or
+  `_campaigns/<campaign>/condition_initiale/` when the editor has no run),
+  ignored by the repository of the campaign, with the current physics of
+  the campaign (`CANOP_PHYSICS_DIR`), the launcher and execution settings of
+  the run. Its view files are links to those of the run. "Revenir au run"
+  shows the outputs of the run again.
+- **Parameters**: the keys of the physics are often computed
+  (`get_real(name, a + "_c", 0.5) for a in AXES`), so the studio runs the
+  `params(dim)` functions of each model and option in a subprocess
+  (`tools/canop_physics.py`), with stand-ins for pykokkos and for the module
+  that canoP embeds: nothing is compiled. The physics scanned is that of the
+  campaign of the run in the editor.
 - **Outputs**: `<io.output_prefix>_main.xmf` and `_iter*.xmf` (prefix
-  `output` by default); the runs of the older canoP named by
-  `output.outputPrefix` are still found.
+  `output` by default).
 
 The meshes are drawn by the browser with vtk.js, so the server needs no GPU
 and no OpenGL. It runs on a login node.
@@ -82,7 +151,7 @@ en direct       : http://localhost:8090/index.html?secret=...
 - With code-server, open the first address, on the same host and port as
   code-server itself. code-server forwards `/proxy/<port>/` to the
   application, and asks for its own login first. This only works when the
-  application runs on the node of code-server (ruche01 vs ruche02): start it
+  application runs on the node of code-server (one login node of several): start it
   from a code-server terminal. The address is only printed in that case.
 - Otherwise, open an ssh tunnel from your machine, then open the second
   address:

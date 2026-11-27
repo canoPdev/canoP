@@ -27,6 +27,8 @@ Never, when using the studio:
 - edit, create or delete files in `.local/canop-studio/` (settings, tokens, logs, studio state);
 - edit, create or delete signac data in `_campaigns/`: `signac.rc`, `signac_statepoint.json`,
   `signac_job_document.json`, `signac_project_document.json`, or run directories (`workspace/<id>/`);
+- commit, reset, check out or rewrite the git repository of a campaign (`_campaigns/<campaign>/.git`):
+  the studio commits there at each launch, and records the commits in the runs;
 - submit or cancel jobs yourself: `sbatch`, `srun`, `scancel`, `python project.py submit` or
   `python project.py run`. Submitting outside the studio bypasses its campaign limits;
 - stop, kill or restart the studio process (`kill`, `pkill`, `canop-studio` with other options);
@@ -48,21 +50,39 @@ You may edit them when the user asks for a change of the view or of the analysis
 
 - `_campaigns/<campaign>/workspace/<id>/canoP_view.py` and `canoP_fields.py`: the view and derived
   fields of that run;
-- `_campaigns/<campaign>/analysis.py`: the Analyse tab of that campaign.
+- `_campaigns/<campaign>/analysis.py`: the Analyse tab of that campaign;
+- `_campaigns/<campaign>/physics/`: the physics of that campaign (see below), when the user asks for
+  a change of the physics of its runs.
 
 Change only the run or campaign you were asked about, and keep the functions the studio calls.
 
 ## The physics of canoP
 
-The physics is written in C++: the models in `src/models`, their initial and boundary conditions in
-`src/init`. Each executable (`canoP_2d`, `canoP_3d`) has every model; the ini chooses the model
-(`simulation.model`) and its options (`callback.initial_condition = blast`, ...). `get_parameters`
-gives the valid values of the options and the parameters the code reads.
+The physics is written in Python with pykokkos, one directory per model in `physics/` (see
+`Readme.md`, "Physics of a model"). The ini chooses the model (`simulation.model`) and its options:
+`physics.initial_condition = blast` is the file `physics/<model>/initial_conditions/blast.py`.
 
-canoP runs on CPUs (OpenMP) or on GPUs (Kokkos backend Cuda, HIP or SYCL with the architecture of the
-GPU, setting `kokkos_backend` and `kokkos_arch_gpu`). Each backend and architecture has its own build
-directory: build it before running. The GPU environment (modules) and the Slurm partition are set by
-the user.
+Each campaign of the studio (`hors-campagne` included) has its own copy of the physics,
+`_campaigns/<campaign>/physics/`, made from `physics/` of the sources when the campaign is made, in
+the git repository of the campaign. The runs of the studio use that copy, not `physics/` of the
+sources: to change the physics of a run, edit the `physics/` of its campaign. At each launch the
+studio commits it if it changed, copies that commit in the run directory (`canoP_physics/`, read by
+canoP through `CANOP_PHYSICS_DIR`) and writes the commits of canoP and of the physics at the top of
+the ini (`# [canoP studio]` lines). `physics/` of the sources is used by the tests, by runs outside
+the studio, and as the starting point of new campaigns.
+`get_parameters` gives the valid values of the options and the parameters of the physics. A change of
+a file of the physics recompiles the kernels of that model at its next run (about 10 s per kernel,
+`physics/jit.py`; about 1 min more the first time for a compiler and Kokkos).
+
+canoP runs on the host (Kokkos backend OpenMP) or on a GPU (Cuda, with the architecture of the GPU,
+e.g. `kokkos_arch_gpu = AMPERE80` for an A100). canoP builds its shared Kokkos (at the first
+configuration of a build directory, a few minutes), pykokkos-base and pykokkos (submodule
+`external/pykokkos`). Each backend has its own environment, CMake options and Slurm lines of the
+runs (user only, switched with `kokkos_backend`); the environment gives a python3, from which canoP
+makes its venv `.local/python<version>` (numpy, h5py, pybind11 3.1.0) when it lacks them.
+`build_launcher = sbatch` compiles on a compute node (a Slurm job of `build_jobs` cores; Cuda needs
+no GPU to compile). On a GPU the kernels of the physics are compiled by the first run on a GPU node
+(20 to 45 s each), not on a login node.
 
 ## Developing canoP studio itself
 
@@ -77,9 +97,8 @@ only when the user asks for a change of the studio.
   first, because it interrupts their page.
 - Changes of `tools/trame/campaign_template/` apply to new campaigns. Existing campaigns keep their
   own copies.
-- The parameters are found by scanning the C++ sources (`scan_code_parameters` in
-  `tools/canop_core.py`): the getters of the ConfigMap with a literal key or a key per axis, and the
-  tables of names of the options (`from_name`).
+- The parameters of the physics are found by `tools/canop_physics.py`, run in a subprocess: it runs
+  the `params(dim)` functions of the models and options with stand-ins for pykokkos and `canop_cpp`.
 
 ## Git
 

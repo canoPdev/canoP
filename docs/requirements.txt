@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Python packages of the documentation (Doxygen is installed separately, see .readthedocs.yaml)
+sphinx>=8,<9
+myst-parser>=4
+furo
+breathe>=4.35
+sphinx-copybutton
+numpy

@@ -4,7 +4,7 @@
 
 /**
  * \file Slopes.h
- * \brief Limited slopes of the primitive variables (canoP-legacy compute_delta).
+ * \brief Limited slopes of the primitive variables (MUSCL reconstruction).
  */
 #ifndef CANOP_SCHEME_SLOPES_H_
 #define CANOP_SCHEME_SLOPES_H_
@@ -15,33 +15,39 @@ namespace canop
 {
 
 /**
- * Limited differences of the primitive variables in each direction, on the blocks and their
- * first ghost layer. They are the MUSCL slopes (space_order = 2) and, divided by the cell length,
- * the gradients of the diffusion fluxes; they are zero when neither is needed.
+ * \brief Limited differences of the primitive variables in each direction, on the blocks and
+ *        their first ghost layer.
+ *
+ * These are the MUSCL slopes (`space_order = 2`), zero at first order. The diffusion fluxes do
+ * not use them: they compute unlimited gradients at the faces (`face_gradient` in
+ * `physics/loops.py`).
  */
-template <size_t dim, typename Model, typename device_t>
+template <size_t dim, typename device_t>
 struct SlopesFunctor
 {
   using T = KernelTypes<dim, device_t>;
-  typename T::DataArrayGhostedBlock_t Qg;
-  typename T::DataArrayGhostedBlock_t S[3];
-  Limiter                             limiter;
-  bool                                enabled;
+  typename T::DataArrayGhostedBlock_t Qg;      //!< primitive variables, 2 ghost layers
+  typename T::DataArrayGhostedBlock_t S[3];    //!< slopes along x, y, z, 1 ghost layer
+  Limiter                             limiter; //!< scalar limiter
+  bool                                enabled; //!< false at first order: zero slopes
+  int                                 nvar;    //!< number of primitive variables
 
+  //! Slopes of the octants 0 to num_octants - 1.
   static void
   apply(typename T::DataArrayGhostedBlock_t Qg,
         typename T::DataArrayGhostedBlock_t Sx,
         typename T::DataArrayGhostedBlock_t Sy,
         typename T::DataArrayGhostedBlock_t Sz,
         int32_t                             num_octants,
-        SchemeOptions const &               opt)
+        Limiter                             limiter,
+        bool                                enabled)
   {
     for_each_cell<dim, typename T::exec_space>("canop::Slopes",
                                                0,
                                                num_octants,
                                                to_icoord<dim>(Sx.ghosted_block_size()),
                                                to_icoord<dim>(Sx.shift()),
-                                               SlopesFunctor{ Qg, { Sx, Sy, Sz }, opt.limiter, opt.need_slopes() });
+                                               SlopesFunctor{ Qg, { Sx, Sy, Sz }, limiter, enabled, static_cast<int>(Qg.num_vars()) });
   }
 
   KOKKOS_INLINE_FUNCTION void
@@ -51,7 +57,7 @@ struct SlopesFunctor
     {
       const auto cm = shifted<dim>(c, dir, -1);
       const auto cp = shifted<dim>(c, dir, +1);
-      for (int ivar = 0; ivar < Model::NPRIM; ++ivar)
+      for (int ivar = 0; ivar < nvar; ++ivar)
       {
         real_t s = 0;
         if (enabled)

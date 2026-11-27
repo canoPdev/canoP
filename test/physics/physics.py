@@ -7,10 +7,10 @@
   physics.py outflow --exe-2d canoP_2d [--workdir DIR]
       a problem along x stays uniform along y with outflow (neuman) faces in y
   physics.py mirror --exe-2d canoP_2d [--workdir DIR]
-      a reflective wall is a symmetry plane, viscous and conductive fluxes included: the half
-      domain with the wall gives the half of the symmetric full domain
+      a reflective wall is a symmetry plane, viscous fluxes included: the half domain with the
+      wall gives the half of the symmetric full domain
   physics.py energy --exe-2d canoP_2d [--workdir DIR]
-      the relaxations of the 7 equations model conserve the masses and the total energy in a
+      the relaxations of the 7-equation model conserve the masses and the total energy in a
       closed domain
 
 Exit code 77 (CTest SKIP_RETURN_CODE) when numpy or h5py is missing.
@@ -33,6 +33,7 @@ from cases import RELAXATIONS, SHOCK_TUBE_5EQ, SHOCK_TUBE_7EQ, TWO_PHASE, WALLS,
 
 
 def read(path, names):
+    """cell centres (x, y as integers, in units of 2^-20) and the given variables of an output"""
     with h5py.File(path, "r") as f:
         xyz = f["unstructured_mesh/coordinates"][()][f["unstructured_mesh/connectivity"][()]].mean(axis=1)
         data = {n: f["celldata/" + n][()] for n in names}
@@ -40,20 +41,23 @@ def read(path, names):
 
 
 def check(name, value, tol):
+    """print a checked quantity; true if value <= tol"""
     ok = value <= tol
     print("  %-50s %.3e  %s" % (name, value, "ok" if ok else "FAILED (> %.1e)" % tol))
     return ok
 
 
 def outflow(args):
+    """Riemann problems along x with outflow faces in y (every model): no variation along y"""
     ok = True
     cases = [
-        (Case("outflow_monofluid", "settings_monofluid_rarefaction", 5, 0.05, reference=None), ["m", "mE", "mV_x", "mV_y"]),
-        (Case("outflow_bifluid5eq", "settings_bifluid5eq_rarefaction", 5, 0.1, dict(SHOCK_TUBE_5EQ, **{"amr.periodic_y": 0}),
-              reference=None),
+        (Case("outflow_onephase", "settings_onephase_rarefaction", 5, 0.05, reference=None),
+         ["m", "mE", "mV_x", "mV_y"]),
+        (Case("outflow_twophase5eq", "settings_twophase5eq_rarefaction", 5, 0.1,
+              dict(SHOCK_TUBE_5EQ, **{"amr.periodic_y": 0}), reference=None),
          ["mg", "ml", "ag", "mE", "mV_x", "mV_y"]),
-        (Case("outflow_bifluid7eq", "settings_bifluid7eq_rarefaction", 5, 0.1, dict(SHOCK_TUBE_7EQ, **{"amr.periodic_y": 0}),
-              reference=None),
+        (Case("outflow_twophase7eq", "settings_twophase7eq_rarefaction", 5, 0.1,
+              dict(SHOCK_TUBE_7EQ, **{"amr.periodic_y": 0}), reference=None),
          ["mg", "ml", "ag", "mgEg", "mgVg_x", "mgVg_y", "mlVl_y"]),
     ]
     for case, names in cases:
@@ -67,15 +71,16 @@ def outflow(args):
 
 
 def mirror(args):
+    """viscous blast with walls: the half domain [0, 0.5] x [0, 1] with a wall at x = 0.5 equals
+    the half x < 0.5 of the full domain, symmetric about x = 0.5 (onephase, twophase7eq)"""
     ok = True
     viscous = {"amr.periodic_x": 0, "amr.periodic_y": 0, "simulation.time_order": 2, "blast.x_c": 0.5, "blast.y_c": 0.4,
-               "callback.viscosity_flux": "viscosity_enabled", "callback.conductivity_flux": "conductivity_enabled"}
+               "physics.diffusion_flux": "viscosity"}
     models = [
-        ("settings_monofluid_blast", dict(viscous, **{"param.eosFluid.mu": 0.02, "param.eosFluid.eta": 0.01,
-                                                      "param.eosFluid.kappa": 0.02}), ["m", "mE", "mV_x", "mV_y"]),
-        ("settings_bifluid7eq_blast", dict(viscous, **TWO_PHASE, **RELAXATIONS, **{
-            "param.eos_g.mu": 0.02, "param.eos_l.mu": 0.03, "param.eos_g.eta": 0.01,
-            "param.eos_g.kappa": 0.02, "param.eos_l.kappa": 0.01}),
+        ("settings_onephase_blast", dict(viscous, **{"param.eosFluid.mu": 0.02, "param.eosFluid.eta": 0.01}),
+         ["m", "mE", "mV_x", "mV_y"]),
+        ("settings_twophase7eq_blast", dict(viscous, **TWO_PHASE, **RELAXATIONS, **{
+            "param.eos_g.mu": 0.02, "param.eos_l.mu": 0.03, "param.eos_g.eta": 0.01}),
          ["mg", "ml", "ag", "mgEg", "mlEl", "mgVg_x", "mgVg_y", "mlVl_x", "mlVl_y"]),
     ]
     for base, over, names in models:
@@ -92,12 +97,15 @@ def mirror(args):
             return False
         for n in names:
             a, b = df[n][sel][of], dh[n][oh]
-            ok = check("%s: max |half - full| / max" % n, np.abs(a - b).max() / max(np.abs(a).max(), 1e-300), 1e-12) and ok
+            ok = check("%s: max |half - full| / max" % n, np.abs(a - b).max() / max(np.abs(a).max(), 1e-300),
+                       1e-12) and ok
     return ok
 
 
 def energy(args):
-    case = Case("energy_bifluid7eq", "settings_bifluid7eq_blast", 5, 0.12, dict(TWO_PHASE, **WALLS, **RELAXATIONS),
+    """two-phase blast with walls and the relaxations of the 7-equation model: the integrals of
+    the masses and of the total energy are conserved"""
+    case = Case("energy_twophase7eq", "settings_twophase7eq_blast", 5, 0.12, dict(TWO_PHASE, **WALLS, **RELAXATIONS),
                 reference=None)
     out = reg.run_canop(case, args.exe_2d, os.path.join(args.workdir, case.name))
     names = ["mg", "ml", "mgEg", "mlEl"]
@@ -107,7 +115,8 @@ def energy(args):
     print(case.name + ": closed domain, pressure and velocity relaxations")
     ok = True
     for n in ["mg", "ml"]:
-        ok = check("relative change of the integral of %s" % n, abs(d1[n].sum() - d0[n].sum()) / d0[n].sum(), 1e-13) and ok
+        ok = check("relative change of the integral of %s" % n, abs(d1[n].sum() - d0[n].sum()) / d0[n].sum(),
+                   1e-13) and ok
     E0, E1 = (d0["mgEg"] + d0["mlEl"]).sum(), (d1["mgEg"] + d1["mlEl"]).sum()
     return check("relative change of the total energy", abs(E1 - E0) / E0, 1e-13) and ok
 

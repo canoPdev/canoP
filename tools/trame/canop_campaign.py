@@ -3,11 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 """Campagne tab of canoP studio: parameter campaigns stored as signac projects.
 
-A campaign is a signac project in <sources>/_campaigns/<name>/ (next to
-_build, so that emptying the build keeps it). Its document holds the base ini
-(the editor's when the campaign was made) and the swept parameters. Each job
-is one run: its state point is {section: {key: value}}, the parameters it
-changes in the base ini, and its workspace directory is the run directory
+A campaign is a signac project in <sources>/_campaigns/<name>/ (next to _build, so that emptying
+the build keeps it). Its document holds the base ini (that of the editor when the campaign was
+made) and the swept parameters. Each job is one run: its state point is {section: {key: value}},
+the parameters it changes in the base ini, and its workspace directory is the run directory
 (<name>-<id>.ini, outputs, its own view canoP_view.py / canoP_fields.py).
 
 State of a job, from its files and from Slurm:
@@ -18,41 +17,47 @@ State of a job, from its files and from Slurm:
     interrompu   outputs but no job and no complete main file
     échoué       submitted, no longer in Slurm, no output
 
-The campaign "hors-campagne" (cannot be deleted) holds the runs launched
-loaded in a campaign from the Run tab ("Charger dans la campagne"): state point
-{"name", "created"}, with its whole ini in the job document. Every run of the
-studio belongs to a campaign.
+The runs made from the Run tab ("Charger dans la campagne") go by default to the campaign
+"hors-campagne", which cannot be deleted. Their state point is {"name", "created", "uid"} and their
+whole ini is in the job document. Every run of the studio belongs to a campaign.
 
 Run tab: the editor is bound to the run whose ini it shows (its ini_path is in
-<campaign>/workspace/<id>/). Editing writes that run's ini; "Lancer" relaunches
-it in place (its previous outputs are removed first). Without a bound run
-(an example in the editor), it must first be loaded in a campaign.
+<campaign>/workspace/<id>/). Editing writes the ini of that run; "Lancer" relaunches it in place,
+after removing its previous outputs. Without a bound run (an example in the editor), the ini must
+first be loaded into a campaign.
 
-Each campaign is also a signac-flow project: <campaign>/project.py (operations
-"run" and "metrics") and templates/script.sh (the studio's sbatch script),
-copied from tools/trame/campaign_template/. The prepared runs are submitted with
-"python project.py submit -o run", with the launch settings of the studio
-written in the project document ("launch") at each submission; the metrics of
-the finished runs are computed with "python project.py run -o metrics". The
-same commands work without the studio. The Run tab still launches its run
-directly (studio launcher, also "direct").
-The project can also be used from Python (signac.get_project(path)) or with
-signac-flow, by scripts or by an agent.
+Each campaign is also a signac-flow project: <campaign>/project.py (operations "run" and "metrics")
+and templates/script.sh (the sbatch script of the studio), copied from
+tools/trame/campaign_template/. The prepared runs are submitted with
+"python project.py submit -o run", with the launch settings of the studio written in the project
+document ("launch") at each submission; the metrics of the finished runs are computed with
+"python project.py run -o metrics". The same commands work without the studio. The Run tab
+launches its run directly, with the launcher of the studio ("direct" included). The project can
+also be used from Python (signac.get_project(path)) or with signac-flow, by scripts or by an agent.
 
-This file is reloaded by the running studio as soon as it is saved
-(interface rebuilt through the open connection).
+Each campaign is a git repository with its own physics (physics/, copied from the canoP sources
+when the campaign is made). Each launch commits the physics if it changed, writes the commits of
+canoP and of the physics at the top of the ini of the run, copies the physics of that commit into
+the run (canoP_physics/, read by canoP through CANOP_PHYSICS_DIR) and commits the inis, views and
+signac files (section "versioning of a campaign", REPO_README).
+
+The running studio reloads this file as soon as it is saved (the interface is rebuilt through the
+open connection).
 """
 
 import asyncio
 import dataclasses
 import glob
+import io
 import itertools
 import os
 import re
 import secrets
+import shlex
 import sys
 import shutil
 import subprocess
+import tarfile
 import time
 
 import json
@@ -62,7 +67,7 @@ import signac
 
 app = None  # the canop_app module, set by bind()
 
-OUTSIDE = "hors-campagne"  # the runs launched from the Run tab
+OUTSIDE = "hors-campagne"  # default campaign of the runs made from the Run tab
 
 # execution settings that a sweep may vary per run ("launch.nprocs = 1, 2, 4"): in the state point of the
 # job, not in its ini; project.py submits each run with them (studio settings for the others)
@@ -72,7 +77,7 @@ DEFAULTS = {"camp_names": [], "camp_name": "", "camp_jobs": [], "camp_columns": 
             "camp_detail": None, "camp_info": None, "camp_new_dialog": False, "camp_new_name": "",
             "camp_new_sweep": "", "camp_new_preview": "", "camp_submit_dialog": False,
             "camp_delete_dialog": False, "camp_stop_dialog": False, "camp_job_delete_dialog": False,
-            "camp_outside": OUTSIDE, "camp_import_n": 0,
+            "camp_outside": OUTSIDE, "camp_import_n": 0, "camp_reset_dialog": False,
             "editor_run": None, "camp_target": OUTSIDE, "run_launch": {}, "run_launch_defaults": {},
             "run_launch_effective": None}
 
@@ -84,6 +89,7 @@ _slurm = {"time": 0.0, "states": {}}
 
 
 def bind(application):
+    """Attach this module to the studio (the canop_app module): controller, state, handlers, watchers."""
     global app
     app = application
     for key, value in DEFAULTS.items():
@@ -101,7 +107,10 @@ def bind(application):
     ctrl.camp_delete_job = delete_job
     ctrl.camp_journal = journal
     ctrl.camp_import = import_build_runs
+    ctrl.camp_reset = reset_prepared
     ctrl.run_editor = launch_editor_run
+    ctrl.run_ic = generate_initial_condition
+    ctrl.ic_back = ic_back
     ctrl.stop_editor = stop_editor_run
     ctrl.add_to_campaign = add_to_campaign
     ensure_outside()
@@ -112,9 +121,9 @@ def bind(application):
         if latest:
             app.state.view_run = latest
     _update_editor_run()
-    # each handler once (they call the current code of this module, even after a reload)
+    # register each handler once: they call the current code of this module, even after a reload
     done = app.__dict__.setdefault("_canop_campaign_registered", set())
-    if getattr(app, "_canop_campaign_handlers", False):  # registered by an earlier version
+    if getattr(app, "_canop_campaign_handlers", False):  # handlers registered by an earlier version of this module
         done.update({"camp_name", "new_sweep"})
     handlers = {
         "camp_name": lambda: app.state.change("camp_name")(lambda **kw: _on_camp_name(**kw)),
@@ -136,10 +145,12 @@ def bind(application):
 
 
 def root():
+    """Directory of the campaigns: _campaigns, next to the build directory."""
     return os.path.join(os.path.dirname(app.current_settings().build.rstrip("/")), "_campaigns")
 
 
 def campaign_names():
+    """Names of the campaigns: the directories of root() that hold a signac project."""
     folder = root()
     if not os.path.isdir(folder):
         return []
@@ -147,10 +158,12 @@ def campaign_names():
 
 
 def project(name):
+    """The signac project of campaign `name`."""
     return signac.get_project(os.path.join(root(), name))
 
 
 def ensure_outside():
+    """Create the campaign hors-campagne if missing (flow files, git repository); return its project."""
     path = os.path.join(root(), OUTSIDE)
     if not os.path.isdir(os.path.join(path, ".signac")):
         os.makedirs(path, exist_ok=True)
@@ -159,6 +172,7 @@ def ensure_outside():
         proj.doc["sweep"] = []
         proj.doc["created"] = time.strftime("%Y-%m-%d %H:%M")
     install_flow(path)
+    ensure_repo(path)  # an error is reported at the launch of a run
     return project(OUTSIDE)
 
 
@@ -175,7 +189,7 @@ def install_flow(path):
 
 
 def launch_doc():
-    """Launch settings of the studio, for project.py (written at each submission)."""
+    """Launch settings of the studio for project.py, written in the project document at each submission."""
     settings = app.current_settings()
     exe = settings.executable() or ""
     return {"command": app.driver.run_command(settings, exe, "{ini}"), "executable": exe,
@@ -187,7 +201,7 @@ def launch_doc():
 
 
 def _slurm_option(text, *names):
-    """Value of a #SBATCH option in the studio's Slurm lines, or None."""
+    """Value of a #SBATCH option in the Slurm lines of the studio, or None."""
     for line in (text or "").splitlines():
         m = re.match(r"\s*#SBATCH\s+(--[\w-]+|-\w)(?:[=\s]+(\S+))?", line)
         if m and m.group(1) in names:
@@ -218,7 +232,10 @@ def hours(value):
 
 
 def own_launch(job):
-    """Execution settings of a run: the Run tab's (job.doc["launch"]) over its sweep's (state point launch.*)."""
+    """Execution settings of a run: those of its job document over those of its state point.
+
+    The job document ("launch") is set in the Run tab, the state point (launch.*) by the sweep.
+    """
     sp = job.sp().get("launch")
     own = dict(sp) if isinstance(sp, dict) else {}
     doc = job.doc.get("launch")
@@ -228,7 +245,7 @@ def own_launch(job):
 
 
 def resources(job):
-    """Execution settings of a run: its own (own_launch), else the studio's."""
+    """Resources of a run, from its own execution settings (own_launch), else from those of the studio."""
     settings = app.current_settings()
     own = own_launch(job)
     nodes = own.get("nodes", _slurm_option(settings.slurm_options, "--nodes", "-N") or 1)
@@ -239,13 +256,13 @@ def resources(job):
     gpus = (nprocs * gpt if settings.gpu_request == "gpus-per-task" else gpt) if settings.gpu else 0
     return {"nprocs": nprocs, "omp_threads": threads, "cores": nprocs * max(threads, 1), "gpus": gpus,
             "gpus_per_task": gpt,
-            "nodes": int(str(nodes).split("-")[-1]) if str(nodes).strip() else 1, "time": time_,
+            "nodes": int(str(nodes).rsplit("-", maxsplit=1)[-1]) if str(nodes).strip() else 1, "time": time_,
             "hours": hours(time_), "partition": own.get("partition") or
             _slurm_option(settings.slurm_options, "--partition", "-p")}
 
 
 def check_limits(name, job_ids):
-    """Limits of the Execution panel exceeded by submitting these runs: list of messages."""
+    """Messages of the limits of the Execution panel exceeded by submitting these runs."""
     settings = app.current_settings()
     proj = project(name)
     problems, core_hours, gpu_hours, unknown = [], 0.0, 0.0, 0
@@ -274,45 +291,49 @@ def check_limits(name, job_ids):
 
 
 def flow(name, *args, wait=True):
-    """Run "python project.py <args>" in the campaign. wait: (returncode, output)."""
+    """Run "python project.py <args>" in the campaign.
+
+    Return (returncode, output), or the process when wait is False.
+    """
     cmd = [sys.executable, "project.py"] + list(args)
     if not wait:
         return subprocess.Popen(cmd, cwd=os.path.join(root(), name), env=core.clean_env(),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     q = subprocess.run(cmd, cwd=os.path.join(root(), name), env=core.clean_env(), capture_output=True, text=True,
-                       timeout=600)
+                       timeout=600, check=False)
     return q.returncode, (q.stdout + q.stderr)
 
 
 def latest_run():
     """Directory of the most recent run of all campaigns, or None."""
-    best = None
+    best_time, best_path = None, None
     for name in campaign_names():
         ws = os.path.join(root(), name, "workspace")
         if os.path.isdir(ws):
             for entry in os.listdir(ws):
                 path = os.path.join(ws, entry)
                 t = os.path.getmtime(path)
-                if best is None or t > best[0]:
-                    best = (t, path)
-    return best[1] if best else None
+                if best_time is None or t > best_time:
+                    best_time, best_path = t, path
+    return best_path
 
 
 def job_ini_text(proj, job):
-    """The ini of a job: its own (hors-campagne) or the base with its parameters."""
+    """Ini of a job: that of its job document if any, else the base ini with its parameters."""
     if "ini" in job.doc:
         return job.doc["ini"]
     return ini_for(proj.doc.get("base_ini", ""), job.sp())
 
 
 def columns_of(proj):
-    """Key paths shown as columns: the swept parameters, or name / date of launch."""
+    """Key paths shown as columns: the swept parameters, or name and creation date (hors-campagne)."""
     if proj.doc.get("kind") == "outside":
         return [("name",), ("created",)]
     return [tuple(n) for n, _ in proj.doc.get("sweep", [])]
 
 
 def sp_value(sp, keys):
+    """Value at the key path `keys` of a state point, or ""."""
     value = sp
     for k in keys:
         value = value.get(k, "") if isinstance(value, dict) else ""
@@ -320,6 +341,7 @@ def sp_value(sp, keys):
 
 
 def parse_value(text):
+    """Value of a sweep as an int, a float or a string."""
     text = text.strip()
     for kind in (int, float):
         try:
@@ -330,7 +352,7 @@ def parse_value(text):
 
 
 def parse_sweep(text):
-    """'section.key = v1, v2' lines -> [((section, key), [values])]."""
+    """Parse 'section.key = v1, v2' lines into [((section, key), [values])]."""
     sweep = []
     for n, line in enumerate(text.splitlines(), 1):
         line = line.split("#", 1)[0].strip()
@@ -364,6 +386,7 @@ def state_points(sweep):
 
 
 def ini_for(base, sp):
+    """Base ini with the parameters of a state point; its execution settings (launch.*) stay out."""
     text = base
     for section, keys in sp.items():
         if section == "launch" or not isinstance(keys, dict):  # execution settings, not in the ini
@@ -374,23 +397,25 @@ def ini_for(base, sp):
 
 
 def job_name(campaign, job):
+    """Name of a run: <campaign>-<id8>, or <name>-<id8> in hors-campagne."""
     base = job.sp().get("name") if campaign == OUTSIDE else campaign
     return "%s-%s" % (base or campaign, job.id[:8])
 
 
 def write_job_ini(campaign, proj, job):
+    """Write the ini of a run of a sweep in its directory; return its path."""
     path = os.path.join(job.path, job_name(campaign, job) + ".ini")
-    with open(path, "w") as fd:
+    with open(path, "w", encoding="utf-8") as fd:
         fd.write(ini_for(proj.doc["base_ini"], job.sp()))
     return path
 
 
 def _slurm_jobs():
-    """[(slurm id, state, name)] of the user's jobs (cached 10 s)."""
+    """Jobs of the user as [(Slurm id, state, name)], cached for 10 s."""
     if time.time() - _slurm["time"] > 10:
         try:
             q = subprocess.run(["squeue", "-h", "--me", "-o", "%i|%T|%j"], env=core.clean_env(),
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, text=True, timeout=20, check=False)
             if q.returncode == 0:
                 _slurm["jobs"] = [tuple(line.split("|", 2)) for line in q.stdout.splitlines() if line.count("|") >= 2]
         except (OSError, subprocess.TimeoutExpired):
@@ -400,7 +425,7 @@ def _slurm_jobs():
 
 
 def _slurm_of(job, job_id_file):
-    """(slurm id, state) of a run: by the id it wrote, or by flow's job name."""
+    """Return (Slurm id, state) of a run, found by the id it wrote or by its signac-flow job name."""
     for sid, st, name in _slurm_jobs():
         if (job_id_file and sid == job_id_file) or ("/%s/" % job.id) in name:
             return sid, st
@@ -411,6 +436,7 @@ _TIME_RE = re.compile(rb'<Time[^>]*Value="([^"]+)"')
 
 
 def _last_time(xmf):
+    """Time of an output xmf file, or None."""
     try:
         with open(xmf, "rb") as fd:
             m = _TIME_RE.search(fd.read(4096))
@@ -429,7 +455,7 @@ def job_files(campaign, proj, job):
     job_id = ""
     elapsed = None
     try:
-        with open(os.path.join(job.path, "canoP_job.id")) as fd:
+        with open(os.path.join(job.path, "canoP_job.id"), encoding="utf-8") as fd:
             job_id = fd.read().strip()
         # canoP_job.id is written when the run starts, canoP.log until it ends
         elapsed = os.path.getmtime(os.path.join(job.path, core.RUN_LOG)) - \
@@ -437,10 +463,12 @@ def job_files(campaign, proj, job):
     except OSError:
         pass
     return {"n_outputs": len(steps), "last_time": _last_time(steps[-1]) if steps else None, "elapsed": elapsed,
-            "complete": os.path.isfile(main) and core.xdmf_complete(main), "job_id": job_id}
+            "complete": os.path.isfile(main) and core.xdmf_complete(main), "job_id": job_id,
+            "traces": bool(job_id) or os.path.exists(os.path.join(job.path, core.RUN_LOG))}
 
 
 def jobs_table(name):
+    """Return (column titles, rows) of the runs of campaign `name`, with their states."""
     proj = project(name)
     cols = columns_of(proj)
     jobs = list(proj.find_jobs())
@@ -468,7 +496,7 @@ def jobs_table(name):
                      "elapsed_s": round(f["elapsed"]) if f["elapsed"] is not None and f["elapsed"] >= 0 else None,
                      "t": "%.4g" % f["last_time"] if f["last_time"] is not None else "",
                      "values": [str(sp_value(sp, c)) for c in cols],
-                     "running": job.path == _driver_run_dir()})
+                     "running": job.path == _driver_run_dir(), "traces": f["traces"]})
     if proj.doc.get("kind") == "outside":
         rows.sort(key=lambda r: r["values"][1], reverse=True)  # most recent first
     else:
@@ -483,6 +511,7 @@ def _plain(value):
 
 
 def _driver_run_dir():
+    """Directory of the run launched from the Run tab while it is active, else None."""
     job = app.driver.jobs.get("run")
     return getattr(job, "cwd", None) if job is not None and job.active else None
 
@@ -493,6 +522,7 @@ def _driver_run_dir():
 
 
 def refresh():
+    """Update the list of campaigns and the table of the campaign shown."""
     state = app.state
     state.camp_names = campaign_names()
     if state.camp_name and state.camp_name not in state.camp_names:
@@ -517,19 +547,27 @@ def refresh():
                        "counts": ", ".join("%d %s" % (n, s) for s, n in counts.items()),
                        "n_prepared": counts.get("préparé", 0),
                        "n_alive": counts.get("en file", 0) + counts.get("en cours", 0),
-                       "outside": proj.doc.get("kind") == "outside"}
+                       "outside": proj.doc.get("kind") == "outside", "n_reset": len(reset_names(rows)),
+                       "repo": repo_info(proj.path)}
     state.camp_import_n = len(old_build_runs()) if state.camp_name == OUTSIDE else 0
     if state.camp_selected:
         select_job(state.camp_selected)
 
 
 def _on_camp_name(**_):
+    """Show another campaign, giving it a git repository if it has none."""
     app.state.camp_selected = ""
     app.state.camp_detail = None
+    name = app.state.camp_name
+    if name and name in campaign_names():
+        err = ensure_repo(os.path.join(root(), name))  # campaigns made without a git repository get one
+        if err:
+            app.notify(err, "error")
     refresh()
 
 
 def select_job(job_id):
+    """Show the details of a run of the campaign shown: parameters, metrics, versions."""
     state = app.state
     state.camp_selected = job_id
     row = next((r for r in state.camp_jobs or [] if r["id"] == job_id), None)
@@ -547,12 +585,16 @@ def select_job(job_id):
     metrics = [{"name": k, "value": ", ".join("%.6g" % x for x in v) if isinstance(v, list) else
                 ("%.6g" % v if isinstance(v, float) else str(v))} for k, v in (doc.get("metrics") or {}).items()]
     state.camp_detail = dict(row, params=params, metrics=metrics, canop=_version_text(doc.get("canop")),
+                             physics=_physics_text(doc.get("physics")),
                              launched=doc.get("launched") or doc.get("submitted") or "")
 
 
 def show_job(campaign, job_id, tab="view"):
-    """Make this run the run of the studio: its ini in the Run tab (edits go to
-    it), its log in the Journal, its outputs in the Visualisation."""
+    """Make this run the run of the studio.
+
+    Its ini goes to the Run tab (edits go to it), its log to the Journal and its outputs to the
+    Visualisation.
+    """
     state = app.state
     proj = project(campaign)
     job = proj.open_job(id=job_id)
@@ -568,6 +610,7 @@ def show_job(campaign, job_id, tab="view"):
 
 
 def show(job_id):
+    """Make a run of the campaign shown the run of the studio (button of its details)."""
     show_job(app.state.camp_name, job_id)
 
 
@@ -578,7 +621,7 @@ def find_job(campaign, prefix):
 
 
 def summary(name, with_runs=True):
-    """Campaign as data (for the MCP tools)."""
+    """Campaign `name` as JSON data, for the MCP tools."""
     proj = project(name)
     columns, rows = jobs_table(name)
     counts = {}
@@ -587,16 +630,18 @@ def summary(name, with_runs=True):
     out = {"name": name, "path": proj.path, "created": proj.doc.get("created", ""),
            "kind": "outside" if proj.doc.get("kind") == "outside" else "sweep",
            "sweep": {".".join(n): list(v) for n, v in _plain(proj.doc.get("sweep", []))}, "n_runs": len(rows),
-           "states": counts}
+           "states": counts, "repository": repo_info(proj.path)}
     if with_runs:
         out["runs"] = [{"id": r["short"], "params": dict(zip(columns, r["values"])), "state": r["state"],
                         "n_outputs": r["n_outputs"], "t_last": r["t"], "slurm_job": r["slurm_id"],
                         "elapsed_s": r["elapsed_s"],
+                        "physics_commit": (_plain(proj.open_job(id=r["id"]).doc.get("physics")) or {}).get("short", ""),
                         "metrics": r["metrics"]} for r in rows]
     return out
 
 
 def load_in_editor(job_id):
+    """Load the ini of a run of the campaign shown into the editor."""
     state = app.state
     job = project(state.camp_name).open_job(id=job_id)  # replaces the editor (its ini is in each run launched)
     inis = sorted(glob.glob(os.path.join(glob.escape(job.path), "*.ini")))
@@ -606,6 +651,7 @@ def load_in_editor(job_id):
 
 
 def _on_new_sweep(**_):
+    """Preview the number of runs of the sweep typed in the dialog of a new campaign."""
     state = app.state
     if not state.camp_new_dialog:
         return
@@ -624,7 +670,10 @@ def _on_new_sweep(**_):
 
 
 def create_campaign(name, base_text, base_path, sweep_text):
-    """Make a campaign: base ini + sweep (cartesian product). Returns (ok, message, number of runs)."""
+    """Make a campaign from a base ini and a sweep (cartesian product).
+
+    Return (ok, message, number of runs).
+    """
     name = (name or "").strip()
     if not NAME_RE.match(name):
         return False, "nom de campagne : lettres, chiffres, - et _ uniquement", 0
@@ -647,12 +696,17 @@ def create_campaign(name, base_text, base_path, sweep_text):
     for sp in state_points(sweep):
         job = proj.open_job(sp).init()
         write_job_ini(name, proj, job)
-    return True, "campagne %s créée : %d run(s) préparé(s)" % (name, len(proj)), len(proj)
+    err = ensure_repo(path)
+    return True, "campagne %s créée : %d run(s) préparé(s)%s" % (
+        name, len(proj), " ; " + err if err else ", physique copiée de canoP dans %s" % os.path.join(path, PHYSICS)), \
+        len(proj)
 
 
 def add_runs(name, sweep_text):
-    """Add runs to an existing sweep campaign (cartesian product of the given
-    values; the runs that already exist are skipped). Returns (ok, message, [new ids])."""
+    """Add runs to an existing sweep campaign; return (ok, message, [new ids]).
+
+    The runs are the cartesian product of the given values; those that already exist are skipped.
+    """
     proj = project(name)
     if proj.doc.get("kind") == "outside":
         return False, "%s reçoit les runs de l'onglet Run : pas de balayage" % OUTSIDE, []
@@ -674,10 +728,12 @@ def add_runs(name, sweep_text):
         known.setdefault(tuple(n), [])
         known[tuple(n)] += [v for v in vals if v not in known[tuple(n)]]
     proj.doc["sweep"] = [[list(n), v] for n, v in known.items()]
-    return True, "%d run(s) ajouté(s) à %s (%d déjà là)" % (len(new), name, len(list(state_points(sweep))) - len(new)), new
+    already = len(list(state_points(sweep))) - len(new)
+    return True, "%d run(s) ajouté(s) à %s (%d déjà là)" % (len(new), name, already), new
 
 
 def create():
+    """Create the campaign of the dialog, with the ini of the editor as base."""
     state = app.state
     ok, msg, _ = create_campaign(state.camp_new_name, state.ini_text, state.ini_path, state.camp_new_sweep)
     if not ok:
@@ -691,9 +747,11 @@ def create():
 
 
 def submit_campaign(name, only=None):
-    """Submit the prepared runs of a campaign with signac-flow ("python project.py
-    submit -o run"), with the studio's launch settings (sbatch only).
-    only: list of job ids (default: all prepared). Returns (ok, message, number submitted)."""
+    """Submit the prepared runs of a campaign with signac-flow ("python project.py submit -o run").
+
+    The launch settings are those of the studio (sbatch only). `only` lists the job ids to submit
+    (default: all the prepared runs). Return (ok, message, number submitted).
+    """
     settings = app.current_settings()
     if settings.launcher != "sbatch":
         return False, "les campagnes se lancent avec le lanceur sbatch (panneau Exécution)", 0
@@ -701,28 +759,56 @@ def submit_campaign(name, only=None):
         return False, "pas d'exécutable %s : compilez d'abord" % settings.exe_name, 0
     proj = project(name)
     install_flow(proj.path)
-    proj.doc["launch"] = launch_doc()
     _slurm["time"] = 0.0
     _, rows = jobs_table(name)
     todo = [r["id"] for r in rows if r["state"] == "préparé" and (only is None or r["id"] in only)]
     if not todo:
         return False, "aucun run préparé à lancer dans %s" % name, 0
+    # the physics of the campaign: committed if changed, its commit copied in each run (canoP_physics/,
+    # relative: project.py starts canoP in the run directory); its versions at the top of each ini
+    try:
+        physics, version = prepare_launch(name, proj)
+        lines = version_lines(name, version, physics)
+        for job_id in todo:
+            job = proj.open_job(id=job_id)
+            path = os.path.join(job.path, job_name(name, job) + ".ini")
+            if not os.path.isfile(path):
+                inis = sorted(glob.glob(os.path.join(glob.escape(job.path), "*.ini")))
+                path = inis[0] if inis else write_job_ini(name, proj, job)
+            with open(path, encoding="utf-8", errors="replace") as fd:
+                text = fd.read()
+            with open(path, "w", encoding="utf-8") as fd:
+                fd.write(with_versions(text, lines))
+            copy_physics(proj.path, physics, job.path)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
+        return False, "refusé : %s" % err, 0
+    doc = launch_doc()
+    doc["env_setup"] = doc["env_setup"].rstrip("\n") + "\n" + physics_env()
+    doc["physics"] = physics
+    proj.doc["launch"] = doc
     code, out = flow(name, "submit", "-o", "run", "-j", *todo)
     submitted = out.count("Submitting cluster job")
     if code == 0 and submitted:
-        version = canop_version()
         for job_id in todo:
             job = proj.open_job(id=job_id)
             job.doc["submitted"] = time.strftime("%Y-%m-%d %H:%M:%S")
             job.doc["canop"] = version
+            job.doc["physics"] = physics_doc(name, physics)
     _slurm["time"] = 0.0
     if code != 0 or not submitted:
         last = [line for line in out.strip().splitlines() if line.strip()][-3:]
         return False, "signac-flow submit : %s" % (" | ".join(last) or "rien soumis (code %d)" % code), 0
-    return True, "%d run(s) soumis avec signac-flow (python project.py submit)" % submitted, submitted
+    try:
+        launch_commit(proj.path, "lancement : %d run(s) de %s\n\ncanoP %s, physique %s\nruns : %s" % (
+            submitted, name, version.get("commit", "?"), physics, ", ".join(j[:8] for j in todo)))
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
+        app.notify("Runs soumis, mais le commit du lancement a échoué : %s" % err, "warning")
+    return True, "%d run(s) soumis avec signac-flow (python project.py submit), physique %s" % (
+        submitted, physics[:9]), submitted
 
 
 def submit_prepared():
+    """Submit the prepared runs of the campaign shown (button of the dialog)."""
     state = app.state
     state.camp_submit_dialog = False
     ok, msg, _ = submit_campaign(state.camp_name)
@@ -734,7 +820,7 @@ _metrics = {"proc": None}
 
 
 def _compute_metrics(name, rows):
-    """Metrics of the finished runs without them, in the background (python project.py run -o metrics)."""
+    """Compute the missing metrics of finished runs in the background (project.py run -o metrics)."""
     proc = _metrics["proc"]
     if proc is not None and proc.poll() is None:
         return
@@ -743,9 +829,11 @@ def _compute_metrics(name, rows):
 
 
 def delete():
-    """Delete the campaign shown: its Slurm jobs still queued or running are
-    cancelled (scancel), then its signac project and all its runs (outputs
-    included) are deleted."""
+    """Delete the campaign shown: its signac project and all its runs, outputs included.
+
+    Its Slurm jobs still queued or running are cancelled (scancel) first. hors-campagne cannot be
+    deleted.
+    """
     state = app.state
     state.camp_delete_dialog = False
     name = state.camp_name
@@ -764,7 +852,7 @@ def delete():
     if alive:
         try:
             q = subprocess.run(["scancel"] + alive, env=core.clean_env(), capture_output=True, text=True,
-                               timeout=30)
+                               timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired) as err:
             app.notify("Refusé : scancel impossible (%s), rien n'a été supprimé." % err, "error")
             return
@@ -795,14 +883,14 @@ BUILD_INFO = "canoP_build_commit.json"
 
 
 def git_state(source):
-    """{commit, short, branch, modified: [files], submodules: [{path, commit, short}]} or {}."""
-    # read only: no optional lock (git status otherwise takes .git/index.lock to refresh the index,
-    # and a git killed by the timeout on a slow file system left it, blocking the user's commits)
+    """Git state of the sources: {commit, short, branch, modified, submodules, time}, or {}."""
+    # read only: no optional locks. git status otherwise takes .git/index.lock to refresh the index, and a
+    # git killed by the timeout on a slow file system would leave it behind, blocking the user's commits
     env = dict(core.clean_env(), GIT_OPTIONAL_LOCKS="0")
 
     def git(*args):
         q = subprocess.run(["git", "-C", source] + list(args), env=env, capture_output=True,
-                           text=True, timeout=20)
+                           text=True, timeout=20, check=False)
         # rstrip: the first line of status and submodule status starts with a column of state
         return q.stdout.rstrip() if q.returncode == 0 else None
     try:
@@ -829,8 +917,10 @@ _build_watch = {"job": None, "state": None}
 
 
 def _record_build_commit():
-    """Called every few seconds: note the sources when a build starts, keep the
-    note for the executable when it succeeds."""
+    """Record the state of the sources of the executable; called every few seconds.
+
+    The state is noted when a build starts, and kept for the executable when the build succeeds.
+    """
     job = app.driver.jobs.get("build")
     if job is None:
         return
@@ -841,7 +931,7 @@ def _record_build_commit():
         info = git_state(app.current_settings().source)
         if info:
             os.makedirs(build, exist_ok=True)
-            with open(pending, "w") as fd:
+            with open(pending, "w", encoding="utf-8") as fd:
                 json.dump(dict(info, dim=app.current_settings().dim, variant=app.current_settings().variant,
                            cmake=app.current_settings().cmake_args()), fd, indent=1)
     elif job is _build_watch["job"] and _build_watch["state"] in ("running", "pending") and \
@@ -857,11 +947,15 @@ def _record_build_commit():
 
 
 def canop_version():
-    """Version of canoP for a run launched now."""
+    """Version of canoP for a run launched now.
+
+    It is the state of the sources recorded when the studio built the executable, else their current
+    state.
+    """
     settings = app.current_settings()
     exe = settings.executable()
     try:
-        with open(os.path.join(settings.build, BUILD_INFO)) as fd:
+        with open(os.path.join(settings.build, BUILD_INFO), encoding="utf-8") as fd:
             info = json.load(fd)
         if info.get("dim") == settings.dim and exe and os.path.getmtime(exe) <= \
                 os.path.getmtime(os.path.join(settings.build, BUILD_INFO)) + 5:
@@ -874,6 +968,7 @@ def canop_version():
 
 
 def _version_text(v):
+    """Version of canoP of a run as shown in its details, or None."""
     if not v:
         return None
     text = {"commit": v.get("commit", ""), "short": v.get("short", ""), "branch": v.get("branch", ""),
@@ -885,23 +980,400 @@ def _version_text(v):
     return text
 
 
+# --------------------------------------------------------------------------
+# versioning of a campaign: its directory is a git repository with its own physics (physics/,
+# copied from the canoP sources when the campaign is made: the Python files compiled by the runs),
+# the inis and views of the runs, analysis.py, and the files of signac and signac-flow. At each
+# launch, the physics is committed if it changed (the physics commit of the run), the versions are
+# written at the top of the ini of the run, the physics of that commit is copied into the run
+# directory (canoP_physics/, CANOP_PHYSICS_DIR of the job), then the rest is committed (commit of
+# the launch). See REPO_README.
+# --------------------------------------------------------------------------
+
+PHYSICS = "physics"  # the physics of the campaign (edited by the user)
+RUN_PHYSICS = "canoP_physics"  # the physics of a run: that of its commit, copied at its launch
+VERSION_MARK = "# [canoP studio]"  # lines of the versions at the top of the ini of a run
+
+REPO_IGNORE = """\
+# canoP studio: the versioned files of the campaign (README.md). Not versioned: the outputs, the
+# logs, canoP_physics/ of the runs (copied from this repository at their launch), the caches
+*
+!/.gitignore
+!/README.md
+!/project.py
+!/analysis.py
+!/signac.rc
+!/signac_project_document.json
+!/.signac/
+!/.signac/config
+!/templates/
+!/templates/**
+!/physics/
+!/physics/**
+!/workspace/
+!/workspace/*/
+!/workspace/*/*.ini
+!/workspace/*/canoP_view.py
+!/workspace/*/canoP_fields.py
+!/workspace/*/signac_statepoint.json
+!/workspace/*/signac_job_document.json
+__pycache__/
+*.pyc
+"""
+
+REPO_README = """\
+# Campagne {name} (canoP studio)
+
+Dépôt git de la campagne, tenu par canoP studio : chaque lancement d'un run y fait un commit.
+
+Versionné :
+
+- `physics/` : la physique de la campagne, tous les fichiers Python compilés par pykokkos au
+  lancement des runs. Copiée des sources de canoP à la création de la campagne : la physique de la
+  campagne se modifie ici, pas dans les sources de canoP.
+- `workspace/<id>/` : l'ini de chaque run, sa vue (`canoP_view.py`, `canoP_fields.py`), son point
+  d'état et son document signac (`signac_statepoint.json`, `signac_job_document.json`).
+- `analysis.py` (onglet Analyse), le projet signac-flow (`project.py`, `templates/`),
+  `.signac/config` et `signac_project_document.json` (ini de base, balayage, réglages de la
+  dernière soumission).
+
+Non versionné : les sorties et les journaux des runs, `workspace/<id>/canoP_physics/`.
+
+## Un lancement
+
+1. Si `physics/` a changé depuis le lancement précédent, commit « physique : ... ».
+2. En tête de l'ini du run, des lignes `# [canoP studio]` : le commit de canoP (celui de la
+   compilation de l'exécutable) et le commit de la physique (dans ce dépôt).
+3. La physique de ce commit est copiée dans `workspace/<id>/canoP_physics/` ; le job la lit par la
+   variable `CANOP_PHYSICS_DIR`. Modifier `physics/` ensuite ne change pas un run déjà lancé.
+4. Commit « lancement : ... » : les ini, vues et documents.
+
+Le document signac de chaque run (`signac_job_document.json`) garde aussi les deux commits
+(`canop`, `physics`).
+
+## Reproduire
+
+1. canoP au commit noté dans l'ini du run, compilé par le studio :
+
+       git clone <dépôt de canoP> canoP
+       git -C canoP checkout <commit de canoP>
+       git -C canoP submodule update --init --recursive
+
+2. Ce dépôt dans les campagnes de ce canoP (le dossier `_campaigns` à côté du dossier de
+   compilation, `_build` par défaut) :
+
+       git clone <ce dépôt> canoP/_campaigns/{name}
+
+   Pour la physique d'un lancement plus ancien : `git checkout <commit>` puis une branche
+   (`git switch -c reproduction`). Le studio ne lance pas depuis un commit détaché.
+3. Dans le studio, campagne {name} : « Préparer à nouveau » remet les runs soumis sans aucun
+   fichier (ceux du clone) à l'état préparé, puis « Lancer les runs préparés ». Un run seul :
+   onglet Run, « Lancer ».
+"""
+
+_repo_cache = {}  # campaign path: (time, summary of its repository)
+_exe_cache = {}  # (executable, mtime): whether it reads CANOP_PHYSICS_DIR
+
+
+def _git(path, *args, check=True, binary=False, timeout=120):
+    """Output of git in the repository `path`: stripped text, or bytes if binary.
+
+    On failure, raise RuntimeError, or return None when check is False.
+    """
+    q = subprocess.run(["git", "-C", path] + list(args), env=core.clean_env(), capture_output=True,
+                       text=not binary, timeout=timeout, check=False)
+    if q.returncode != 0:
+        if check:
+            err = q.stderr if isinstance(q.stderr, str) else q.stderr.decode(errors="replace")
+            raise RuntimeError("git %s : %s" % (args[0], " | ".join(err.strip().splitlines()[-2:])
+                                                or "code %d" % q.returncode))
+        return None
+    return q.stdout if binary else q.stdout.rstrip()  # rstrip: status lines start with a column
+
+
+def _commit(path, message, *paths):
+    """Commit the staged changes (only those of `paths`, if given).
+
+    The author is the user (git config), else canoP studio.
+    """
+    ident = [] if _git(path, "config", "user.email", check=False) else \
+        ["-c", "user.name=canoP studio", "-c", "user.email=canop-studio@localhost"]
+    _git(path, *ident, "commit", "-q", "--no-verify", "-m", message, *(["--"] + list(paths) if paths else []))
+
+
+def _staged(path, *paths):
+    """Whether changes of `paths` (all by default) are staged."""
+    return _git(path, "diff", "--cached", "--quiet", *(["--"] + list(paths) if paths else []), check=False) is None
+
+
+def _files_text(files, prefix=""):
+    """Short list of file names for a commit message: at most 6, then (+n)."""
+    names = [f[len(prefix):] if prefix and f.startswith(prefix) else f for f in files]
+    return ", ".join(names[:6]) + (" (+%d)" % (len(names) - 6) if len(names) > 6 else "")
+
+
+def ensure_repo(path):
+    """Make the campaign directory a git repository with its own physics, unless it is one already.
+
+    physics/ is copied from the canoP sources, then a first commit is made. Return an error message,
+    or None.
+    """
+    if os.path.isdir(os.path.join(path, ".git")) and _git(path, "rev-parse", "-q", "--verify", "HEAD", check=False):
+        return None
+    name = os.path.basename(path.rstrip("/"))
+    source = app.current_settings().source
+    try:
+        if not os.path.isdir(os.path.join(path, PHYSICS)):
+            shutil.copytree(os.path.join(source, PHYSICS), os.path.join(path, PHYSICS),
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        for rel, text in ((".gitignore", REPO_IGNORE), ("README.md", REPO_README.format(name=name))):
+            if not os.path.exists(os.path.join(path, rel)):
+                with open(os.path.join(path, rel), "w", encoding="utf-8") as fd:
+                    fd.write(text)
+        if not os.path.isdir(os.path.join(path, ".git")):
+            _git(path, "init", "-q")
+        _git(path, "add", "-A")
+        v = git_state(source)
+        changed = [f for f in v.get("modified", []) if f.startswith(PHYSICS + "/")]
+        _commit(path, "campagne %s : création du dépôt\n\nphysique copiée des sources de canoP %s (%s)%s" % (
+            name, v.get("commit", "?"), v.get("branch", "?"),
+            "\nfichiers de la physique modifiés dans ces sources : " + ", ".join(changed) if changed else ""))
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
+        return "dépôt git de la campagne %s : %s" % (name, err)
+    _repo_cache.pop(path, None)
+    return None
+
+
+def physics_commit(path):
+    """Commit the physics of the campaign if it changed; return the last commit that changed it."""
+    if not _git(path, "symbolic-ref", "-q", "HEAD", check=False):
+        raise RuntimeError("le dépôt %s est sur un commit détaché : créez une branche avant de lancer "
+                           "(git -C %s switch -c <nom>)" % (path, path))
+    _git(path, "add", "-A", "--", PHYSICS)
+    if _staged(path, PHYSICS):
+        files = _git(path, "diff", "--cached", "--name-only", "--", PHYSICS).splitlines()
+        _commit(path, "physique : %s" % _files_text(files, PHYSICS + "/"), PHYSICS)
+    commit = _git(path, "log", "-1", "--format=%H", "--", PHYSICS)
+    if not commit:
+        raise RuntimeError("pas de physique (%s/) dans le dépôt %s" % (PHYSICS, path))
+    _repo_cache.pop(path, None)
+    return commit
+
+
+def launch_commit(path, message):
+    """Commit the versioned files of the campaign except the physics; return the commit.
+
+    The physics is committed by physics_commit only, so a change saved after a launch belongs to the
+    next launch.
+    """
+    _git(path, "add", "-A", "--", ".", ":(exclude)%s" % PHYSICS)
+    if _staged(path):
+        _commit(path, message)
+    _repo_cache.pop(path, None)
+    return _git(path, "rev-parse", "HEAD")
+
+
+def copy_physics(path, commit, run_dir):
+    """Copy the physics of a commit of the campaign into <run_dir>/canoP_physics, replacing it.
+
+    This is what the job runs, whatever happens to physics/ after its launch.
+    """
+    data = _git(path, "archive", "--format=tar", commit, PHYSICS, binary=True)
+    target = os.path.join(run_dir, RUN_PHYSICS)
+    tmp = target + ".tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        members = []
+        for m in tar.getmembers():
+            if m.name.startswith(PHYSICS + "/"):
+                m.name = m.name[len(PHYSICS) + 1:]
+                members.append(m)
+        if hasattr(tarfile, "data_filter"):
+            tar.extractall(tmp, members=members, filter="data")
+        else:
+            tar.extractall(tmp, members=members)  # nosec: an archive of the campaign's own repository
+    with open(os.path.join(tmp, ".commit"), "w", encoding="utf-8") as fd:
+        fd.write(commit + "\n")
+    shutil.rmtree(target, ignore_errors=True)
+    os.replace(tmp, target)
+
+
+def physics_env(run_dir=None):
+    """Environment lines of a job, so that canoP reads the physics copied into its run directory.
+
+    The path is relative to the directory where canoP starts when run_dir is None.
+    """
+    return ("# la physique de ce lancement, copiée du dépôt git de la campagne (canoP studio)\n"
+            "export CANOP_PHYSICS_DIR=%s" % shlex.quote(os.path.join(run_dir, RUN_PHYSICS) if run_dir else RUN_PHYSICS))
+
+
+def exe_reads_physics_dir(exe):
+    """Whether the canoP executable reads CANOP_PHYSICS_DIR.
+
+    An executable that does not would run the physics of the canoP sources, not that of the campaign.
+    """
+    try:
+        key = (exe, os.path.getmtime(exe))
+        if key not in _exe_cache:
+            with open(exe, "rb") as fd:
+                _exe_cache[key] = b"CANOP_PHYSICS_DIR" in fd.read()
+        return _exe_cache[key]
+    except (OSError, TypeError):
+        return False
+
+
+def version_lines(campaign, canop, physics):
+    """Comment lines at the top of the ini of a run: the versions of its launch, to reproduce it."""
+    canop = canop or {}
+    subs = ", ".join("%s %s" % (os.path.basename(s["path"]), s.get("commit", "")) for s in canop.get("submodules", []))
+    # changes to the physics of the canoP sources do not concern the run
+    mods = [f for f in canop.get("modified", []) if not f.startswith(PHYSICS + "/")]
+    lines = ["lancé le %s (lignes réécrites à chaque lancement)" % time.strftime("%Y-%m-%d %H:%M:%S"),
+             "canoP %s (%s, %s)" % (canop.get("commit") or "inconnu", canop.get("branch") or "?",
+                                    canop.get("source") or "")]
+    if subs:
+        lines.append("  sous-modules : %s" % subs)
+    if mods:
+        lines.append("  + %d fichier(s) modifié(s) non commité(s) : %s" % (len(mods), _files_text(mods)))
+    lines += ["physique %s du dépôt git de la campagne %s" % (physics, campaign),
+              "reproduire : canoP compilé à ce commit, la campagne à ce commit de la physique (README.md "
+              "de la campagne)"]
+    return ["%s %s" % (VERSION_MARK, line) for line in lines]
+
+
+def with_versions(text, lines):
+    """The ini with the version lines at its top, replacing the previous ones."""
+    body = [line for line in (text or "").splitlines() if not line.startswith(VERSION_MARK)]
+    return "\n".join(list(lines) + body) + "\n"
+
+
+def repo_info(path, max_age=30.0):
+    """Summary of the repository of a campaign, cached, or None when it is not a repository.
+
+    It gives HEAD, the commit of the physics and the files of the physics changed since.
+    """
+    cached = _repo_cache.get(path)
+    if cached and time.time() - cached[0] < max_age:
+        return cached[1]
+    info = None
+    if os.path.isdir(os.path.join(path, ".git")):
+        try:
+            head = _git(path, "rev-parse", "-q", "--verify", "HEAD", check=False) or ""
+            phys = _git(path, "log", "-1", "--format=%H", "--", PHYSICS, check=False) or ""
+            status = _git(path, "status", "--porcelain", "--", PHYSICS, check=False) or ""
+            changed = [line[3:] for line in status.splitlines() if line[3:]]
+            info = {"head": head, "head_short": head[:9], "physics": phys, "physics_short": phys[:9],
+                    "branch": _git(path, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "",
+                    "physics_changed": changed, "n_physics_changed": len(changed),
+                    "physics_dir": os.path.join(path, PHYSICS)}
+        except (OSError, subprocess.TimeoutExpired):
+            info = None
+    _repo_cache[path] = (time.time(), info)
+    return info
+
+
+def physics_root():
+    """Directory whose physics/ the run of the editor uses: its campaign, else the canoP sources.
+
+    Used to scan the parameters of the physics.
+    """
+    campaign, _ = editor_job()
+    if campaign:
+        path = os.path.join(root(), campaign)
+        if os.path.isfile(os.path.join(path, PHYSICS, "__init__.py")):
+            return path
+    return app.current_settings().source
+
+
+def prepare_launch(campaign, proj):
+    """Prepare a launch: repository of the campaign, commit of its physics, version of canoP.
+
+    Return (physics commit, canoP version); raise RuntimeError with the reason of a refusal.
+    """
+    settings = app.current_settings()
+    exe = settings.executable()
+    if exe and not exe_reads_physics_dir(exe):
+        raise RuntimeError("%s ne lit pas la physique de la campagne (CANOP_PHYSICS_DIR) : recompilez canoP"
+                           % settings.exe_name)
+    err = ensure_repo(proj.path)
+    if err:
+        raise RuntimeError(err)
+    try:
+        commit = physics_commit(proj.path)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError("git trop lent (%s)" % e) from None
+    return commit, canop_version()
+
+
+def physics_doc(campaign, commit):
+    """Physics version recorded in the job document of a run."""
+    return {"commit": commit, "short": commit[:9], "campaign": campaign, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+
+
+def _physics_text(p):
+    """Physics version of a run as shown in its details, or None."""
+    if not p:
+        return None
+    return {"commit": p.get("commit", ""), "short": p.get("short", ""), "campaign": p.get("campaign", "")}
+
+
+def reset_names(rows):
+    """Ids of the submitted runs that left no file at all, which can be prepared again.
+
+    Such runs come from a clone of the repository, or were cancelled before they started.
+    """
+    return [r["id"] for r in rows if r["state"] == "échoué" and not r.get("traces")]
+
+
+def reset_runs(name):
+    """Prepare again the runs submitted without any file; return (ok, message, number).
+
+    The record of their launch moves to doc["history"].
+    """
+    proj = project(name)
+    _, rows = jobs_table(name)
+    ids = reset_names(rows)
+    for job_id in ids:
+        job = proj.open_job(id=job_id)
+        doc = _plain(job.doc())
+        past = {k: doc[k] for k in ("submitted", "launched", "canop", "physics") if k in doc}
+        if past:
+            job.doc["history"] = list(_plain(doc.get("history")) or []) + [past]
+        for k in past:
+            del job.doc[k]
+    if not ids:
+        return False, "aucun run soumis sans fichier dans %s" % name, 0
+    return True, "%d run(s) de %s à nouveau préparé(s)" % (len(ids), name), len(ids)
+
+
+def reset_prepared():
+    """Prepare again the runs of the campaign shown that left no file (button of the dialog)."""
+    state = app.state
+    state.camp_reset_dialog = False
+    ok, msg, _ = reset_runs(state.camp_name)
+    refresh()
+    app.notify(msg[0].upper() + msg[1:] + ".", "success" if ok else "error")
+
+
 def _alive_ids(rows):
+    """Slurm ids of the rows queued or running."""
     return [r["slurm_id"] for r in rows if r["state"] in ("en file", "en cours") and r["slurm_id"]]
 
 
 def _scancel(ids):
-    """(ok, message)"""
+    """Cancel Slurm jobs; return (ok, error message)."""
     if not ids:
         return True, ""
     try:
-        q = subprocess.run(["scancel"] + ids, env=core.clean_env(), capture_output=True, text=True, timeout=30)
+        q = subprocess.run(["scancel"] + ids, env=core.clean_env(), capture_output=True, text=True, timeout=30,
+                           check=False)
     except (OSError, subprocess.TimeoutExpired) as err:
         return False, str(err)
     return q.returncode == 0, q.stderr.strip()
 
 
 def stop_named(name):
-    """Cancel the runs of a campaign still queued or running. Returns (ok, message, number)."""
+    """Cancel the runs of a campaign still queued or running; return (ok, message, number)."""
     _slurm["time"] = 0.0
     _, rows = jobs_table(name)
     ids = _alive_ids(rows)
@@ -965,12 +1437,13 @@ def delete_job(job_id):
 
 
 def journal(job_id):
+    """Show the log of a run of the campaign shown in the Journal."""
     job = project(app.state.camp_name).open_job(id=job_id)
     app.ctrl.journal_show(os.path.join(job.path, core.RUN_LOG), "%s / %s" % (app.state.camp_name, job_id[:8]))
 
 
 def editor_job():
-    """(campaign, job) of the run whose ini is in the editor, or (None, None)."""
+    """Return (campaign, job) of the run whose ini is in the editor, or (None, None)."""
     path = app.state.ini_path or ""
     if not path:
         return None, None
@@ -988,13 +1461,21 @@ def editor_job():
 
 
 def _update_editor_run(**_):
-    """The run of the editor is the run of the whole studio: the Journal shows
-    its log and the Visualisation its outputs (nothing when the editor has no run)."""
+    """Make the run of the editor the run of the whole studio.
+
+    The Journal shows its log and the Visualisation its outputs (nothing when the editor has no run).
+    """
     state = app.state
     campaign, job = editor_job()
+    doc = {} if job is None else _plain(job.doc())
     state.editor_run = None if job is None else {
-        "campaign": campaign, "id": job.id, "short": job.id[:8], "path": job.path, "ini": state.ini_path}
+        "campaign": campaign, "id": job.id, "short": job.id[:8], "path": job.path, "ini": state.ini_path,
+        "canop": (doc.get("canop") or {}).get("short", ""), "physics": (doc.get("physics") or {}).get("short", "")}
     _load_run_launch()
+    ic = _ic()
+    if ic.get("shown") and ic.get("dir") and (state.view_run or "") == ic["dir"] and \
+            (state.ini_path or "") == ic.get("ini_path"):
+        return  # the initial condition of this ini stays shown, until « Revenir au run »
     path = job.path if job is not None else ""
     if (state.view_run or "") != path:
         state.view_run = path
@@ -1008,9 +1489,11 @@ def _update_editor_run(**_):
 
 
 def clear_view():
-    """Remove what the 3D view shows (the previous run's mesh, edges and overlays):
-    a new run without outputs yet must show nothing. Its outputs, if any, are
-    loaded right after by the view_run handler of canop_app."""
+    """Remove what the 3D view shows: mesh, edges and overlays of the previous run.
+
+    A run without outputs yet must show nothing. Its outputs, if any, are loaded right after by the
+    view_run handler of canop_app.
+    """
     state = app.state
     state.mesh = None
     state.edges = None
@@ -1030,18 +1513,18 @@ def clear_view():
 
 
 def _on_editor_text(ini_text=None, **_):
-    """Edits of a bound run go to its ini (file and job document)."""
-    campaign, job = editor_job()
+    """Write the edits of a bound run to its ini (file and job document)."""
+    _, job = editor_job()
     if job is None or ini_text is None:
         return
     path = app.state.ini_path
     try:
-        with open(path, errors="replace") as fd:
+        with open(path, encoding="utf-8", errors="replace") as fd:
             if fd.read() == ini_text:
                 return
     except OSError:
         pass
-    with open(path, "w") as fd:
+    with open(path, "w", encoding="utf-8") as fd:
         fd.write(ini_text)
     job.doc["ini"] = ini_text
     app.state.ini_saved = ini_text  # it is saved, in the run
@@ -1068,8 +1551,11 @@ def _clear_outputs(campaign, job, texts):
 
 
 def run_settings(job):
-    """Studio settings for launching this run from the Run tab: its run directory and its own
-    execution settings (processes, threads, and the --nodes/--time/--partition #SBATCH lines)."""
+    """Settings of the studio to launch this run from the Run tab.
+
+    They use its run directory and its own execution settings (processes, threads, and the
+    --nodes/--time/--partition #SBATCH lines).
+    """
     settings = app.current_settings()
     own = own_launch(job)
     lines = settings.slurm_options.splitlines()
@@ -1087,9 +1573,9 @@ RUN_LAUNCH_KEYS = ("nprocs", "omp_threads", "nodes", "time", "partition", "gpus_
 
 
 def _load_run_launch():
-    """Fields of the Run tab's execution section, for the run of the editor."""
+    """Fill the execution section of the Run tab for the run of the editor."""
     state = app.state
-    campaign, job = editor_job()
+    _, job = editor_job()
     if job is None:
         state.run_launch, state.run_launch_defaults, state.run_launch_effective = {}, {}, None
         return
@@ -1111,8 +1597,8 @@ def _load_run_launch():
 
 
 def _on_run_launch(run_launch=None, **_):
-    """Save the Run tab's execution settings of the run of the editor (job.doc["launch"])."""
-    campaign, job = editor_job()
+    """Save the execution settings of the Run tab in the job document of the run of the editor."""
+    _, job = editor_job()
     if job is None or not isinstance(run_launch, dict):
         return
     clean = {}
@@ -1156,20 +1642,39 @@ def launch_editor_run():
     if not text.strip():
         app.notify("L'éditeur est vide.", "error")
         return
+    # the physics of the campaign: committed if changed, its commit copied in the run; the versions at
+    # the top of the ini (also in the editor)
+    try:
+        physics, version = prepare_launch(campaign, proj)
+        text = with_versions(text, version_lines(campaign, version, physics))
+        copy_physics(proj.path, physics, job.path)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
+        app.notify("Refusé : %s" % err, "error")
+        return
     _clear_outputs(campaign, job, [job_ini_text(proj, job), text])
     job.doc["ini"] = text
+    if state.ini_text != text:
+        state.ini_text = text
     if os.path.realpath(state.view_run or "") == os.path.realpath(job.path):
         app.results.forget()
         state.has_data = False
         state.time_values = []
-    ok, msg = app.driver.start_run(run_settings(job), text,
-                                   job_name(campaign, job))
+    settings = run_settings(job)
+    settings = dataclasses.replace(settings, env_setup=settings.env_setup.rstrip("\n") + "\n" + physics_env(job.path))
+    ok, msg = app.driver.start_run(settings, text, job_name(campaign, job))
     app.notify(msg, "info" if ok else "error")
     if not ok:
         return
     job.doc["launched"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    job.doc["canop"] = canop_version()
+    job.doc["canop"] = version
+    job.doc["physics"] = physics_doc(campaign, physics)
+    try:
+        launch_commit(proj.path, "lancement : %s (run %s)\n\ncanoP %s, physique %s" % (
+            job_name(campaign, job), job.id[:8], version.get("commit", "?"), physics))
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
+        app.notify("Run lancé, mais le commit du lancement a échoué : %s" % err, "warning")
     state.log_tab = "run"
+    _ic()["shown"] = False  # the Visualisation follows the run launched
     _update_editor_run()
     _resend_journal()
     state.main_tab = "params"
@@ -1179,13 +1684,14 @@ def launch_editor_run():
 
 
 def _resend_journal():
-    journal = getattr(app, "canop_journal", None)
-    if journal is not None:
-        journal._resend()  # new log of a relaunched run
+    """Make the Journal send the whole log again."""
+    module = getattr(app, "canop_journal", None)
+    if module is not None:
+        module._resend()  # new log of a relaunched run
 
 
 def add_to_campaign():
-    """Run tab: make a new run of the chosen campaign with the editor's ini, and bind the editor to it."""
+    """Run tab: make a new run of the chosen campaign with the editor's ini and bind the editor to it."""
     state = app.state
     text = state.ini_text or ""
     if not text.strip():
@@ -1204,7 +1710,7 @@ def add_to_campaign():
     job.doc["ini"] = text
     job.doc["from"] = state.ini_path or ""
     ini = os.path.join(job.path, job_name(target, job) + ".ini")
-    with open(ini, "w") as fd:
+    with open(ini, "w", encoding="utf-8") as fd:
         fd.write(text)
     app.load_ini(ini)  # the editor is now bound to the new run
     _update_editor_run()
@@ -1214,6 +1720,7 @@ def add_to_campaign():
 
 
 def stop_editor_run():
+    """Stop the run launched from the Run tab."""
     job = app.driver.jobs.get("run")
     if job is not None and job.active:
         job.stop()
@@ -1221,8 +1728,200 @@ def stop_editor_run():
     app.update_jobs()
 
 
+# --------------------------------------------------------------------------
+# Run tab: the refined initial condition alone (no time step, not versioned)
+# --------------------------------------------------------------------------
+
+IC_DIR = "condition_initiale"  # in the run directory, or in the campaign when the editor has no run
+IC_VIEW_FILES = ("canoP_view.py", "canoP_fields.py")  # links to those of the run: the same view
+IC_KEEP = IC_VIEW_FILES + ("canoP_view.json",)  # kept from one generation to the next
+
+
+def _ic():
+    """State of the last generation of an initial condition, kept through the reloads of this module.
+
+    It holds its directory, its driver job, the ini path of the editor, and whether it is shown.
+    """
+    return app.__dict__.setdefault("_canop_ic", {})
+
+
+def ic_place():
+    """Return (campaign, run or None, directory) of the initial condition of the ini of the editor.
+
+    The directory is in the run bound to the editor, else in the campaign chosen to load it into. It is
+    not versioned: the .gitignore of a campaign keeps only the files of REPO_IGNORE.
+    """
+    campaign, job = editor_job()
+    if job is not None:
+        return campaign, job, os.path.join(job.path, IC_DIR)
+    target = app.state.camp_target or OUTSIDE
+    proj = ensure_outside() if target == OUTSIDE else project(target)
+    return target, None, os.path.join(proj.path, IC_DIR)
+
+
+def ic_physics(campaign):
+    """Physics of the initial condition: that of the campaign as it is now, neither committed nor copied.
+
+    None means the physics of the sources, for a campaign without its own physics/.
+    """
+    path = os.path.join(root(), campaign, PHYSICS)
+    return path if os.path.isfile(os.path.join(path, "__init__.py")) else None
+
+
+def ic_text(text):
+    """Ini of the initial condition alone, without any time step.
+
+    canoP then writes one output at the end: the initial condition refined level by level up to
+    amr.max_refine, in the directory of the run.
+    """
+    text = with_versions(text, ["# condition initiale seule (canoP studio) : simulation.nstepmax = 0, physique "
+                                "actuelle de la campagne, non versionnée"])
+    text = core.ini_set(text, "simulation", "nstepmax", "0")
+    if core.ini_get(text, "run", "nstepmax") is not None:  # read instead of simulation.nstepmax
+        text = core.ini_set(text, "run", "nstepmax", "0")
+    if str(core.ini_get(text, "io", "save_count", "") or "").strip() == "0":  # no output at all
+        text = core.ini_set(text, "io", "save_count", "1")
+    if (core.ini_get(text, "output", "outputDir", "./") or "./").strip() not in ("./", "."):
+        text = core.ini_set(text, "output", "outputDir", "./")
+    return text
+
+
+def _prepare_ic_dir(ic_dir, job):
+    """Empty the directory of the initial condition, except its view.
+
+    Its view files are links to those of the run (made from the templates when the run has none yet),
+    and its view settings start from those of the run.
+    """
+    real_root = os.path.realpath(root()) + os.sep
+    if os.path.basename(ic_dir) != IC_DIR or not os.path.realpath(ic_dir).startswith(real_root):
+        raise OSError("dossier inattendu : %s" % ic_dir)
+    os.makedirs(ic_dir, exist_ok=True)
+    for name in os.listdir(ic_dir):
+        if name in IC_KEEP:
+            continue
+        path = os.path.join(ic_dir, name)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+    if job is None:
+        return  # the view files: made from the templates when shown
+    templates = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_view")
+    for name in IC_VIEW_FILES:
+        run_file, link = os.path.join(job.path, name), os.path.join(ic_dir, name)
+        if not os.path.exists(run_file):
+            shutil.copyfile(os.path.join(templates, name), run_file)
+        target = os.path.join("..", name)
+        if os.path.islink(link) and os.readlink(link) == target:
+            continue
+        if os.path.lexists(link):
+            os.remove(link)
+        os.symlink(target, link)
+    run_view, ic_view = os.path.join(job.path, "canoP_view.json"), os.path.join(ic_dir, "canoP_view.json")
+    if os.path.isfile(run_view) and not os.path.exists(ic_view):
+        shutil.copyfile(run_view, ic_view)
+
+
+def show_dir(path):
+    """Show the outputs of a directory in the Visualisation (nothing until it has some)."""
+    state = app.state
+    if (state.view_run or "") != path:
+        state.view_run = path
+    clear_view()
+    app.on_view_run(path)
+
+
+def generate_initial_condition():
+    """Run tab: compute the refined initial condition of the ini of the editor alone, and show it.
+
+    No time step is made. The run is not launched, its outputs are kept and nothing is committed: the
+    physics is that of the campaign as it is now, and the outputs go to <run>/condition_initiale (not
+    versioned).
+    """
+    state = app.state
+    text = state.ini_text or ""
+    if not text.strip():
+        app.notify("L'éditeur est vide.", "error")
+        return
+    if app.driver.busy("run"):
+        app.notify("Un run de l'onglet Run tourne déjà : arrêtez-le d'abord.", "error")
+        return
+    try:
+        campaign, job, ic_dir = ic_place()
+    except Exception as err:  # signac, git of a new hors-campagne
+        app.notify("Condition initiale impossible : %s" % err, "error")
+        return
+    settings = run_settings(job) if job is not None else app.current_settings()
+    physics = ic_physics(campaign)
+    exe = settings.executable()
+    if physics and exe and not exe_reads_physics_dir(exe):
+        app.notify("Refusé : %s ne lit pas la physique de la campagne (CANOP_PHYSICS_DIR) : recompilez canoP"
+                   % settings.exe_name, "error")
+        return
+    try:
+        _prepare_ic_dir(ic_dir, job)
+    except OSError as err:
+        app.notify("Condition initiale impossible : %s" % err, "error")
+        return
+    env = settings.env_setup.rstrip("\n")
+    if physics:
+        env += ("\n# condition initiale seule : la physique actuelle de la campagne %s (non versionnée)\n"
+                "export CANOP_PHYSICS_DIR=%s" % (campaign, shlex.quote(physics)))
+    settings = dataclasses.replace(settings, run_dir=ic_dir, env_setup=env)
+    base = job_name(campaign, job) if job is not None else app.run_name()
+    ok, msg = app.driver.start_run(settings, ic_text(text), "ci-" + base)
+    if not ok:
+        app.notify(msg, "error")
+        return
+    ic = _ic()
+    if not ic.get("shown") or (state.view_run or "") != ic.get("dir"):
+        ic["previous"] = state.view_run or ""
+    ic.update(dir=ic_dir, job=app.driver.jobs.get("run"), ini_path=state.ini_path or "", shown=True)
+    show_dir(ic_dir)
+    label = "%s / %s / condition initiale" % (campaign, job.id[:8]) if job is not None else \
+        "%s / condition initiale" % campaign
+    if getattr(app.ctrl, "journal_set_run", None):
+        app.ctrl.journal_set_run(os.path.join(ic_dir, core.RUN_LOG), label)
+    _resend_journal()
+    state.log_tab = "run"
+    app.notify("Condition initiale seule (0 pas de temps, rien de commité), physique %s : %s. Elle s'affiche "
+               "dans Visualisation à la fin." % (os.path.relpath(physics, root()) if physics else "des sources",
+                                                 msg), "info")
+    app.update_jobs()
+
+
+def _ic_check():
+    """At the end of a generation, show its initial condition or report its failure.
+
+    The initial condition is loaded even when the Visualisation does not follow the run.
+    """
+    ic = _ic()
+    job = ic.get("job")
+    if job is None or job.active:
+        return
+    ic["job"] = None
+    st = job.state
+    if st != "finished":
+        app.notify("Condition initiale : %s, voir le Journal (%s)" % (st, os.path.join(ic["dir"], core.RUN_LOG)),
+                   "error")
+        return
+    if (app.state.view_run or "") == ic["dir"] and not app.state.has_data:
+        app.load_results(go_last=True, reset_camera=True, quiet=True)
+    app.notify("Condition initiale prête : onglet Visualisation (%s)." % ic["dir"], "success")
+
+
+def ic_back():
+    """Leave the initial condition: the Visualisation shows the run of the editor again."""
+    ic = _ic()
+    ic["shown"] = False
+    _, job = editor_job()
+    if job is None:
+        show_dir(ic.get("previous", ""))
+    _update_editor_run()
+
+
 def old_build_runs():
-    """Run directories left in <build>/runs (before the campaigns)."""
+    """Run directories in <build>/runs, outside the campaigns, that can be imported into hors-campagne."""
     folder = os.path.join(app.current_settings().build, "runs")
     if not os.path.isdir(folder):
         return []
@@ -1232,7 +1931,7 @@ def old_build_runs():
 
 
 def import_build_runs():
-    """Move the runs of <build>/runs into hors-campagne (a rename: same disk)."""
+    """Move the runs of <build>/runs into hors-campagne (a rename on the same disk)."""
     proj = ensure_outside()
     moved, errors = 0, []
     for src in old_build_runs():
@@ -1241,7 +1940,7 @@ def import_build_runs():
             errors.append("%s : job Slurm %s encore actif" % (os.path.basename(src), ", ".join(alive)))
             continue
         ini = sorted(glob.glob(os.path.join(glob.escape(src), "*.ini")))[0]
-        with open(ini, errors="replace") as fd:
+        with open(ini, encoding="utf-8", errors="replace") as fd:
             text = fd.read()
         sp = {"name": os.path.basename(src),
               "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(ini))),
@@ -1271,6 +1970,7 @@ def import_build_runs():
 
 
 def run_header():
+    """Build the header of the Run tab: launch / stop, examples, target campaign, ini of the run."""
     v3, html, ctrl = app.v3, app.html, app.ctrl
     with html.Div(classes="d-flex align-center ga-3 flex-wrap"):
         run_buttons()
@@ -1289,10 +1989,17 @@ def run_header():
             html.Span("Run {{ editor_run.campaign }} / {{ editor_run.short }}", classes="font-weight-bold")
             html.Span(" — les modifications sont écrites dans {{ editor_run.ini }} ; « Lancer » relance ce run sur "
                       "place.")
+            html.Div("Dernier lancement : canoP {{ editor_run.canop || '?' }}, physique {{ editor_run.physics }} "
+                     "(dépôt git de la campagne)", v_if="editor_run.physics", classes="text-medium-emphasis")
         with html.Div(v_else=True):
             html.Span("Pas de run", classes="font-weight-bold")
             html.Span("{{ ini_path ? ' (base : ' + ini_path + ')' : '' }} — chargez cet ini dans une campagne pour "
                       "pouvoir le lancer.")
+    with html.Div(v_if="view_run && view_run.endsWith('/%s')" % IC_DIR, classes="d-flex align-center ga-2 mt-1"):
+        v3.VIcon("mdi-grid", size="small", color="primary")
+        html.Span("Visualisation : la condition initiale seule (0 pas de temps, non versionnée), dans "
+                  "{{ view_run }}", classes="text-caption mono", style="word-break: break-all")
+        v3.VBtn("Revenir au run", click=ctrl.ic_back, size="x-small", variant="tonal", prepend_icon="mdi-arrow-left")
     # execution of this run: the submission script, not the ini
     with html.Div(v_if="editor_run", classes="mt-3"):
         html.Div("Exécution de ce run (script de soumission, pas l'ini) — vide : valeur par défaut, en gris",
@@ -1311,11 +2018,17 @@ def run_header():
 
 
 def run_buttons():
+    """Build the buttons of the Run tab (launch, initial condition, stop) and the run state."""
     v3, html, ctrl = app.v3, app.html, app.ctrl
     with html.Div(classes="d-flex align-center ga-2"):
         v3.VBtn("Lancer", click=ctrl.run_editor, prepend_icon="mdi-play", color="primary", size="small",
                 disabled=("!executable || !editor_run || run_state === 'running' || run_state === 'pending'",),
                 title="Relance sur place le run dont l'ini est dans l'éditeur")
+        v3.VBtn("Condition initiale", click=ctrl.run_ic, prepend_icon="mdi-grid", color="primary", variant="tonal",
+                size="small", disabled=("!executable || !ini_text || run_state === 'running' || "
+                                        "run_state === 'pending'",),
+                title="Calcule seulement la condition initiale raffinée de l'ini de l'éditeur (0 pas de temps), "
+                      "sans lancer le run ni versionner, et l'affiche dans Visualisation")
         v3.VBtn("Arrêter", click=ctrl.stop_editor, prepend_icon="mdi-stop", color="error", variant="tonal",
                 size="small", disabled=("run_state !== 'running' && run_state !== 'pending'",))
         v3.VChip("run : {{ run_state }}", v_show="run_state", size="small",
@@ -1324,15 +2037,22 @@ def run_buttons():
 
 
 # --------------------------------------------------------------------------
-# keep the table up to date while the tab is shown
+# periodic updates: build commit, initial condition, table of the campaign
+# shown, and outputs of the run shown while it is in Slurm
 # --------------------------------------------------------------------------
 
 
 async def _watch(token):
+    """Every 5 s: record the build commit, check the initial condition, refresh the table if shown."""
     while _token["value"] == token:
         await asyncio.sleep(5.0)
         try:
             _record_build_commit()
+        except Exception:
+            pass
+        try:
+            with app.state:
+                _ic_check()
         except Exception:
             pass
         if app.state.main_tab == "campaign":
@@ -1344,8 +2064,10 @@ async def _watch(token):
 
 
 def _shown_run_in_slurm():
-    """True if the run shown is a campaign run still queued or running in Slurm
-    (submitted by signac-flow: the studio's own run follow does not see it)."""
+    """Whether the run shown is a campaign run still queued or running in Slurm.
+
+    Such a run is submitted by signac-flow, so the run follow of canop_app does not see it.
+    """
     path = app.state.view_run or ""
     rel = os.path.relpath(os.path.realpath(path), os.path.realpath(root())) if path else ".."
     parts = rel.split(os.sep)
@@ -1356,7 +2078,7 @@ def _shown_run_in_slurm():
     except Exception:
         return False
     try:
-        with open(os.path.join(job.path, "canoP_job.id")) as fd:
+        with open(os.path.join(job.path, "canoP_job.id"), encoding="utf-8") as fd:
             file_id = fd.read().strip()
     except OSError:
         file_id = ""
@@ -1381,6 +2103,7 @@ _token = {"value": 0}
 
 
 def start_watch():
+    """Start the watchers; a reload or a new bind of this module replaces them."""
     token = getattr(app, "_canop_campaign_watch", 0) + 1
     app._canop_campaign_watch = token
     _token["value"] = token
@@ -1399,6 +2122,7 @@ def start_watch():
 
 
 def campaign_tab():
+    """Build the Campagne tab: runs of the campaign, details of the selected run, dialogs."""
     v3, html, ctrl = app.v3, app.html, app.ctrl
     with v3.VContainer(fluid=True, classes="pa-3 d-flex flex-column", style="height: 100%"):
         with html.Div(classes="d-flex align-center ga-2 mb-2"):
@@ -1412,6 +2136,10 @@ def campaign_tab():
                     title="hors-campagne ne peut pas être supprimée")
             v3.VBtn("Importer les runs de _build/runs ({{ camp_import_n }})", v_if="camp_import_n",
                     click=ctrl.camp_import, size="small", variant="tonal", prepend_icon="mdi-import")
+            v3.VBtn("Préparer à nouveau ({{ camp_info.n_reset }})", v_if="camp_info && camp_info.n_reset",
+                    click="camp_reset_dialog = true", size="small", variant="tonal", prepend_icon="mdi-restore",
+                    title="Les runs soumis qui n'ont laissé aucun fichier (clone du dépôt, annulés avant de "
+                          "démarrer) redeviennent préparés")
             v3.VSpacer()
             v3.VBtn("Lancer les runs préparés ({{ camp_info ? camp_info.n_prepared : 0 }})",
                     v_if="!camp_info || !camp_info.outside",
@@ -1421,7 +2149,19 @@ def campaign_tab():
                     size="small", color="error", variant="tonal", prepend_icon="mdi-stop",
                     disabled=("!camp_info || !camp_info.n_alive",))
         html.Div("{{ camp_info.n }} run(s) : {{ camp_info.counts }} — {{ camp_info.path }}", v_if="camp_info",
-                 classes="text-caption mono mb-2", style="word-break: break-all")
+                 classes="text-caption mono", style="word-break: break-all")
+        with html.Div(v_if="camp_info && camp_info.repo", classes="text-caption mb-2"):
+            html.Span("Dépôt git ", classes="font-weight-bold")
+            html.Span("{{ camp_info.repo.branch }} {{ camp_info.repo.head_short }}", classes="mono",
+                      title=("camp_info.repo.head",))
+            html.Span(" — physique ")
+            html.Span("{{ camp_info.repo.physics_short }}", classes="mono", title=("camp_info.repo.physics",))
+            html.Span(" ({{ camp_info.repo.physics_dir }})", classes="mono text-medium-emphasis")
+            v3.VChip("{{ camp_info.repo.n_physics_changed }} fichier(s) de la physique modifié(s), commités au "
+                     "prochain lancement", v_if="camp_info.repo.n_physics_changed", size="x-small", color="warning",
+                     variant="tonal", classes="ml-1", title=("camp_info.repo.physics_changed.join('\\n')",))
+        html.Div("Pas de dépôt git pour cette campagne (créé au prochain lancement).",
+                 v_if="camp_info && !camp_info.repo", classes="text-caption text-medium-emphasis mb-2")
         html.Div("Créez une campagne : l'ini de l'éditeur sert de base, et vous indiquez les paramètres à faire "
                  "varier.", v_if="!camp_names.length", classes="text-caption text-medium-emphasis")
         with html.Div(classes="d-flex ga-3", style="flex: 1 1 auto; min-height: 0", v_if="camp_info"):
@@ -1461,7 +2201,8 @@ def campaign_tab():
                     html.Div("{{ camp_detail.path }}", classes="text-caption mono mb-2",
                              style="word-break: break-all")
                     html.Div("{{ camp_detail.n_outputs }} sortie(s){{ camp_detail.t ? ', dernière à t = ' + "
-                             "camp_detail.t : '' }}{{ camp_detail.launched ? ' — lancé le ' + camp_detail.launched : '' }}",
+                             "camp_detail.t : '' }}"
+                             "{{ camp_detail.launched ? ' — lancé le ' + camp_detail.launched : '' }}",
                              classes="text-caption mb-1")
                     with html.Div(v_if="camp_detail.canop", classes="text-caption mb-2"):
                         html.Span("canoP ", classes="font-weight-bold")
@@ -1475,6 +2216,12 @@ def campaign_tab():
                                  classes="mono")
                         html.Div("{{ camp_detail.canop.source }}{{ camp_detail.canop.time ? ', ' + "
                                  "camp_detail.canop.time : '' }}", classes="text-medium-emphasis")
+                    with html.Div(v_if="camp_detail.physics", classes="text-caption mb-2"):
+                        html.Span("physique ", classes="font-weight-bold")
+                        html.Span("{{ camp_detail.physics.short }}", classes="mono",
+                                  title=("camp_detail.physics.commit",))
+                        html.Span(" (dépôt git de la campagne {{ camp_detail.physics.campaign }}, copiée dans "
+                                  "canoP_physics/ du run)")
                     html.Div("Version de canoP : {{ camp_detail.state === 'préparé' ? 'pas encore lancé' : "
                              "'non enregistrée (lancé avant que le studio la note)' }}.", v_if="!camp_detail.canop",
                              classes="text-caption text-medium-emphasis mb-2")
@@ -1487,7 +2234,8 @@ def campaign_tab():
                             html.Span("Visualiser")
                         v3.VBtn("Supprimer", click="camp_job_delete_dialog = true", size="small",
                                 variant="tonal", color="error", prepend_icon="mdi-delete")
-                    html.Div("{{ camp_info.outside ? 'Ce run' : 'Paramètres de ce run (différences avec l\\'ini de base)' }}",
+                    html.Div("{{ camp_info.outside ? 'Ce run' : "
+                             "'Paramètres de ce run (différences avec l\\'ini de base)' }}",
                              classes="text-subtitle-2 mb-1")
                     with v3.VTable(density="compact"):
                         with html.Tbody():
@@ -1547,7 +2295,7 @@ def campaign_tab():
                 v3.VBtn("Annuler", click="camp_job_delete_dialog = false", variant="text")
                 v3.VBtn("Supprimer", click=(ctrl.camp_delete_job, "[camp_detail.id]"), color="error",
                         variant="flat")
-    # deletion
+    # delete the campaign
     with v3.VDialog(v_model=("camp_delete_dialog",), max_width=560):
         with v3.VCard():
             v3.VCardTitle("Supprimer la campagne {{ camp_name }} ?")
@@ -1561,6 +2309,18 @@ def campaign_tab():
                 v3.VSpacer()
                 v3.VBtn("Annuler", click="camp_delete_dialog = false", variant="text")
                 v3.VBtn("Supprimer", click=ctrl.camp_delete, color="error", variant="flat")
+    # prepare again the runs submitted without any file
+    with v3.VDialog(v_model=("camp_reset_dialog",), max_width=560):
+        with v3.VCard():
+            v3.VCardTitle("Préparer à nouveau {{ camp_info ? camp_info.n_reset : 0 }} run(s) ?")
+            with v3.VCardText():
+                html.Div("Les runs de {{ camp_name }} soumis qui n'ont laissé aucun fichier (ni journal, ni "
+                         "sortie : un clone du dépôt de la campagne, ou annulés avant de démarrer) redeviennent "
+                         "préparés. Leur lancement précédent reste dans leur document (history).")
+            with v3.VCardActions():
+                v3.VSpacer()
+                v3.VBtn("Annuler", click="camp_reset_dialog = false", variant="text")
+                v3.VBtn("Préparer", click=ctrl.camp_reset, color="primary", variant="flat")
     # submission
     with v3.VDialog(v_model=("camp_submit_dialog",), max_width=520):
         with v3.VCard():

@@ -4,6 +4,7 @@
 
 /**
  * \file Settings.cpp
+ * \brief Implementation of Settings.
  */
 #include <settings/Settings.h>
 
@@ -18,6 +19,7 @@ namespace canop
 namespace
 {
 
+//! Lower case copy of s.
 std::string
 lower(std::string s)
 {
@@ -32,6 +34,7 @@ full_key(std::string const & section, std::string const & key)
   return lower(section + "." + key);
 }
 
+//! v with 15 significant digits.
 std::string
 format(double v)
 {
@@ -40,7 +43,7 @@ format(double v)
   return buf;
 }
 
-//! sections of the parameters read by kalypsso-core directly
+//! The key is read by kalypsso-core itself: whole sections, and some keys of the section amr.
 bool
 is_kalypsso_key(std::string const & k)
 {

@@ -5,7 +5,7 @@ SPDX-PackageDownloadLocation = "https://github.com/canoP-dev/canoP"
 
 [[annotations]]
 path = [
-    ".github/**",  "Readme.md",  "doc/**"
+    ".github/**", "Readme.md", "docs/**", ".readthedocs.yaml", "tools/vscode/media/**"
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "canoP authors"
@@ -13,7 +13,7 @@ SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
 
 [[annotations]]
 path = [
-    ".clang-format", ".clangd", ".pre-commit-config.yaml", "REUSE.toml", ".git-blame-ignore-revs", ".editorconfig", ".cmake-format.py", "**/.gitignore", ".gitmodules", "_typos.toml", "CITATION.cff"
+    ".clang-format", ".clangd", ".pre-commit-config.yaml", ".pylintrc", "REUSE.toml", ".git-blame-ignore-revs", ".editorconfig", ".cmake-format.py", "**/.gitignore", ".gitmodules", "_typos.toml", "CITATION.cff"
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "canoP authors"
@@ -49,4 +49,10 @@ path = [
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "canoP authors"
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+[[annotations]]
+path = ["cmake/patches/kalypsso-core-*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "kalypsso-core authors"
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

@@ -1,18 +1,17 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Analyse tab of canoP studio: the metrics of the runs of a campaign
-(signac: job.doc["metrics"], computed by the "metrics" operation of the
-campaign's project.py), as a graph of a metric against a parameter.
+"""Analyse tab of canoP studio: a graph of a metric of the runs of a campaign against a parameter.
 
-What is computed and shown besides the graph is the campaign's own
-<campaign>/analysis.py (analyse, draw, panel), copied from
-tools/trame/campaign_template/analysis.py when the campaign is created. This
-module loads it (reloaded when it changes, the interface being rebuilt
-through the open connection); a file that raises is reported and the
-template used.
+The metrics are those of the signac job documents (job.doc["metrics"]), computed by the operation
+"metrics" of the campaign's project.py.
 
-This file is reloaded by the running studio as soon as it is saved.
+What is computed and shown beside the graph is defined by the campaign's own <campaign>/analysis.py
+(analyse, draw, panel), copied from tools/trame/campaign_template/analysis.py when the campaign is
+created. This module loads it and reloads it when it changes, rebuilding the interface through the
+open connection; a file that raises an error is reported and the template is used instead.
+
+The running studio reloads this file as soon as it is saved.
 """
 
 import asyncio
@@ -36,6 +35,7 @@ _ui = {"stamp": None}  # (path, mtime) of the analysis the interface was built w
 
 
 def bind(application):
+    """Attach this module to the studio (the canop_app module): state defaults, handlers, watcher."""
     global app
     app = application
     for key, value in DEFAULTS.items():
@@ -61,7 +61,7 @@ def bind(application):
 
 
 def source(name):
-    """The campaign's analysis.py (copied from the template if missing), or the template."""
+    """Path of the analysis.py of campaign `name` (copied from the template if missing), or the template."""
     if not name:
         return TEMPLATE
     path = os.path.join(app.canop_campaign.root(), name, ANALYSIS_FILE)
@@ -74,6 +74,7 @@ def source(name):
 
 
 def _stamp(name):
+    """Return (path, mtime) of the analysis.py of campaign `name`."""
     path = source(name)
     try:
         return path, os.path.getmtime(path)
@@ -82,6 +83,10 @@ def _stamp(name):
 
 
 def module(name):
+    """Return the loaded analysis module of campaign `name`, reloaded when its file changes.
+
+    On error, the previous module is kept, or the template if there is none.
+    """
     path, mtime = _stamp(name)
     entry = _loaded.setdefault(path, {})
     if entry.get("module") is None or entry.get("mtime") != mtime:
@@ -109,7 +114,7 @@ def module(name):
 
 
 def _number(value):
-    """A metric or parameter as a float (last value of a list), or None."""
+    """Return a metric or parameter as a finite float (the last value of a list), or None."""
     if isinstance(value, (list, tuple)):
         value = value[-1] if value else None
     try:
@@ -120,7 +125,7 @@ def _number(value):
 
 
 def collect(name):
-    """(parameter names, metric names, rows) of the campaign."""
+    """Return (parameter names, metric names, rows) of campaign `name`, one row per run."""
     info = app.canop_campaign.summary(name)
     params, metrics = [], []
     for r in info["runs"]:
@@ -142,6 +147,7 @@ def collect(name):
 
 
 def refresh():
+    """Reload the runs of the campaign shown, update the choices of x and y, and redraw."""
     state = app.state
     name = state.camp_name
     state.an_source = source(name)
@@ -166,11 +172,13 @@ def refresh():
 
 
 def _on_campaign():
+    """Refresh when the campaign shown changes, if the Analyse tab is shown."""
     if app.state.main_tab == "analysis":
         refresh()
 
 
 def _on_tab(main_tab, **_):
+    """Refresh when the Analyse tab is shown."""
     if main_tab == "analysis":
         refresh()
 
@@ -181,6 +189,7 @@ def _on_tab(main_tab, **_):
 
 
 def _points(rows):
+    """Points (x, y, run id) of the graph, sorted by x."""
     state = app.state
     pts = []
     for r in rows:
@@ -191,6 +200,7 @@ def _points(rows):
 
 
 def _redraw(rows=None):
+    """Run the campaign's analyse() on the points and redraw the graph."""
     state = app.state
     name = state.camp_name
     if rows is None:
@@ -209,6 +219,7 @@ def _redraw(rows=None):
 
 
 def _plot(pts, mod):
+    """Draw the graph with matplotlib, with the campaign's draw(); return it as a PNG data URL."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -240,12 +251,13 @@ def _plot(pts, mod):
 
 
 # --------------------------------------------------------------------------
-# keep it up to date: new metrics while the tab is shown, interface rebuilt
-# when the campaign shown or its analysis.py changes
+# updates: new metrics while the tab is shown, interface rebuilt when the
+# campaign shown or its analysis.py changes
 # --------------------------------------------------------------------------
 
 
 async def _watch(token):
+    """Rebuild the interface when the analysis.py shown changes; refresh every 10 s while the tab is shown."""
     n = 0
     while _token["value"] == token:
         await asyncio.sleep(1.0)
@@ -266,6 +278,7 @@ _token = {"value": 0}
 
 
 def start_watch():
+    """Start the watcher; a reload or a new bind of this module replaces it."""
     token = getattr(app, "_canop_analysis_watch", 0) + 1
     app._canop_analysis_watch = token
     _token["value"] = token
@@ -281,6 +294,7 @@ def start_watch():
 
 
 def analysis_tab():
+    """Build the Analyse tab, with the panel of the campaign's analysis.py."""
     v3, html, ctrl = app.v3, app.html, app.ctrl
     name = app.state.camp_name if "camp_name" in app.state else ""
     mod = module(name)

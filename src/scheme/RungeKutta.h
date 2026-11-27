@@ -4,8 +4,10 @@
 
 /**
  * \file RungeKutta.h
- * \brief Last step of the Runge-Kutta scheme of order 2 (SSP, Heun), after its two stages
- *        U1 = U^n + dt L(U^n) and U2 = U1 + dt L(U1): U^{n+1} = (U^n + U2) / 2.
+ * \brief Last step of the SSP Runge-Kutta scheme of order 2 (Heun).
+ *
+ * After the two stages \f$ U_1 = U^n + \Delta t\,L(U^n) \f$ and
+ * \f$ U_2 = U_1 + \Delta t\,L(U_1) \f$: \f$ U^{n+1} = (U^n + U_2) / 2 \f$.
  */
 #ifndef CANOP_SCHEME_RUNGE_KUTTA_H_
 #define CANOP_SCHEME_RUNGE_KUTTA_H_
@@ -15,14 +17,15 @@
 namespace canop
 {
 
-template <size_t dim, typename Model, typename device_t>
+//! \f$ U^{n+1} = (U^n + U_2) / 2 \f$, stored in U2.
+template <size_t dim, typename device_t>
 struct RungeKutta2Functor
 {
   using T = KernelTypes<dim, device_t>;
-  using Cons = typename Model::Cons;
 
   typename T::DataArrayBlock_t Un; //!< state at t^n
   typename T::DataArrayBlock_t U2; //!< state after the second stage, replaced by U^{n+1}
+  int                          nvar; //!< number of variables
 
   //! U2 = (Un + U2) / 2 on the owned cells
   static void
@@ -32,17 +35,17 @@ struct RungeKutta2Functor
     for (size_t d = 0; d < dim; ++d)
       zero[d] = 0;
     for_each_cell<dim, typename T::exec_space>(
-      "canop::RungeKutta2", 0, num_owned, to_icoord<dim>(Un.block_size()), zero, RungeKutta2Functor{ Un, U2 });
+      "canop::RungeKutta2", 0, num_owned, to_icoord<dim>(Un.block_size()), zero, RungeKutta2Functor{ Un, U2, static_cast<int>(Un.num_vars()) });
   }
 
   KOKKOS_INLINE_FUNCTION void
   operator()(int32_t iOct, ICoord<dim> const & c) const
   {
-    const Cons un = load<Cons>(Un, c, iOct);
-    Cons       u = load<Cons>(U2, c, iOct);
-    for (int ivar = 0; ivar < Model::NCONS; ++ivar)
-      u[ivar] = 0.5 * (un[ivar] + u[ivar]);
-    store(U2, c, iOct, u);
+    for (int ivar = 0; ivar < nvar; ++ivar)
+    {
+      real_t & u = at<dim>(U2, c, ivar, iOct);
+      u = 0.5 * (at<dim>(Un, c, ivar, iOct) + u);
+    }
   }
 };
 

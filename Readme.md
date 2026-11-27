@@ -21,6 +21,8 @@ and compiled for the CPU or the GPU at run time.
 **Documentation: <https://canop.readthedocs.io>**
 
 [![CI](https://github.com/canoPdev/canoP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/canoPdev/canoP/actions/workflows/ci.yml)
+[![Documentation](https://readthedocs.org/projects/canop/badge/?version=latest)](https://canop.readthedocs.io)
+[![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
 ## Models
 

@@ -12,7 +12,7 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
   cmake_policy(SET CMP0135 NEW)
 endif()
 
-set(CANOP_VERSION "0.0.0")
+set(CANOP_VERSION "0.1.0")
 
 # deduce CANOP_SHORT_VERSION using regex
 string(REGEX MATCH "^[0-9]+\.[0-9]+\.[0-9]+" CANOP_SHORT_VERSION ${CANOP_VERSION})

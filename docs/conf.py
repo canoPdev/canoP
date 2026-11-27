@@ -8,6 +8,7 @@ sources (_ext/canop_reference.py). The C++ API comes from Doxygen (XML) through 
 runs at the start of the build when it is installed.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,10 @@ sys.path.insert(0, os.path.join(DOCS, "_ext"))
 project = "canoP"
 author = "canoP authors"
 copyright = "2026, canoP authors"  # pylint: disable=redefined-builtin
+# the version of canoP, set in CMakeLists.txt (CANOP_VERSION)
+with open(os.path.join(DOCS, "..", "CMakeLists.txt"), encoding="utf-8") as fd_cmake:
+    release = re.search(r'set\(CANOP_VERSION "([^"]+)"\)', fd_cmake.read()).group(1)
+version = ".".join(release.split(".")[:2])
 
 extensions = [
     "myst_parser",

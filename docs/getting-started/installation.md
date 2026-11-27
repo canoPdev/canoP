@@ -50,7 +50,7 @@ module load python/3.14.0/gcc-15.1.0
 ## Getting the sources
 
 ```bash
-git clone --recurse-submodules https://github.com/canoP-dev/canoP.git
+git clone --recurse-submodules https://github.com/canoPdev/canoP.git
 ```
 
 ## Building

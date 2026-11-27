@@ -41,7 +41,7 @@ Dependencies: a C++17 compiler, CMake, MPI, HDF5 and Python 3.11 to 3.14 (numpy 
 are installed in a venv when missing); the CUDA toolkit for GPUs.
 
 ```bash
-git clone --recurse-submodules https://github.com/canoP-dev/canoP.git
+git clone --recurse-submodules https://github.com/canoPdev/canoP.git
 cd canoP
 cmake -B _build -S . \
   -DCANOP_KALYPSSO_CORE_BUILD=ON \

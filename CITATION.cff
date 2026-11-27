@@ -1,22 +1,9 @@
 cff-version: 1.2.0
 title: canoP
-message: >-
-  If you use this software, please cite the overview paper
+message: If you use this software, please cite it using these metadata.
 type: software
 authors:
   - name: The canoP authors
-identifiers:
-  - type: url
-    website: https://canop.readthedocs.io
-repository-code: 'https://github.com/canoP-dev/canoP'
-url: 'https://kokkos.org/'
+repository-code: 'https://github.com/canoPdev/canoP'
+url: 'https://canop.readthedocs.io'
 license: Apache-2.0
-preferred-citation:
-  type: article
-  authors:
-  - given-names:
-    family-names:
-  doi:
-  journal:
-  title:
-  year:

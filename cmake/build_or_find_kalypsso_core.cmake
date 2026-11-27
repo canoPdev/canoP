@@ -35,7 +35,7 @@ if(CANOP_KALYPSSO_CORE_BUILD)
     FetchContent_Declare(
       kalypsso_core_external
       SYSTEM
-      GIT_REPOSITORY https://github.com/pkestene/kalypsso-core-priv.git
+      GIT_REPOSITORY https://github.com/kalypsso-dev/kalypsso-core.git
       GIT_TAG main)
   else()
     # Cuda with the shared Kokkos of canoP (cmake/pykokkos.cmake): no relocatable device code, so the

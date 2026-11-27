@@ -1,6 +1,6 @@
 [submodule "kalypsso-core"]
 	path = external/kalypsso-core
-	url = git@github.com:kalypsso-dev/kalypsso-core.git
+	url = https://github.com/kalypsso-dev/kalypsso-core.git
 [submodule "external/pykokkos"]
 	path = external/pykokkos
 	url = https://github.com/kokkos/pykokkos.git

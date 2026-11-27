@@ -44,7 +44,7 @@ html_theme_options = {
     "light_logo": "canoP-logo.png",
     "dark_logo": "canoP-logo-dark.png",
     "sidebar_hide_name": True,
-    "source_repository": "https://github.com/canoP-dev/canoP/",
+    "source_repository": "https://github.com/canoPdev/canoP/",
     "source_branch": "main",
     "source_directory": "docs/",
     "light_css_variables": {"color-brand-primary": "#085264", "color-brand-content": "#085264"},

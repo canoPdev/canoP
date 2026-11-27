@@ -1,7 +1,7 @@
 version = 1
 SPDX-PackageName = "canoP"
 SPDX-PackageSupplier = "canoP authors"
-SPDX-PackageDownloadLocation = "https://github.com/canoP-dev/canoP"
+SPDX-PackageDownloadLocation = "https://github.com/canoPdev/canoP"
 
 [[annotations]]
 path = [

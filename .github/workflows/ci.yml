@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 canoP authors
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Build canoP for CPUs (OpenMP) and run all its tests (test/, see docs/developer-guide/tests.md):
+# unit, regression and physics tests. ccache keeps the compilations from one run to the next
+# (CMAKE_<LANG>_COMPILER_LAUNCHER of the environment, also read by the Kokkos, p4est and
+# pykokkos-base that canoP builds), and actions/cache the kernels of the physics compiled by pykokkos
+# (<build>/pykokkos_cache). A failed test is reported as an annotation of the run, and the logs and
+# input files of its runs of canoP are kept as an artifact of the run.
+name: CI
+
+on:
+  push:
+    paths-ignore: ["docs/**", "**.md", ".readthedocs.yaml"]
+  pull_request:
+    paths-ignore: ["docs/**", "**.md", ".readthedocs.yaml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUILD_DIR: _build
+  CMAKE_C_COMPILER_LAUNCHER: ccache
+  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 2G
+  CCACHE_COMPILERCHECK: content
+  # the threads of a run of canoP; ctest runs 2 tests at a time on the 4 cores of a runner
+  OMP_NUM_THREADS: 2
+  OMP_PROC_BIND: "false"
+
+jobs:
+  openmp:
+    name: Build and tests (OpenMP)
+    # a pull request from a branch of this repository is already tested by its push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # the kernels depend on the physics and on the versions of Kokkos and pykokkos (submodules)
+      - name: Cache keys
+        id: keys
+        run: echo "deps=$(git submodule status --recursive | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: ccache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-ubuntu-24.04-${{ github.sha }}
+          restore-keys: ccache-ubuntu-24.04-
+
+      - name: Kernels of the physics
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.BUILD_DIR }}/pykokkos_cache
+          key: kernels-${{ steps.keys.outputs.deps }}-${{ github.sha }}
+          restore-keys: kernels-${{ steps.keys.outputs.deps }}-
+
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            ccache libhwloc-dev mpi-default-dev mpi-default-bin libhdf5-openmpi-dev
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # with numpy and pybind11 3.1.0 in this Python, canoP makes no venv
+      - name: Python packages
+        run: python -m pip install --disable-pip-version-check numpy h5py pybind11==3.1.0
+
+      - name: Configure
+        id: configure
+        run: |
+          ccache --zero-stats
+          cmake -S . -B "$BUILD_DIR" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCANOP_ENABLE_TESTING=ON \
+            -DCANOP_KALYPSSO_CORE_BUILD=ON \
+            -DKALYPSSO_CORE_KOKKOS_BACKEND=OpenMP \
+            -DKALYPSSO_CORE_BUILD_P4EST=ON \
+            -DKALYPSSO_CORE_BUILD_SPDLOG=ON 2>&1 | tee configure.log
+
+      - name: Build
+        id: build
+        run: |
+          cmake --build "$BUILD_DIR" --parallel "$(nproc)" 2>&1 | tee build.log
+          ccache --show-stats
+
+      - name: Unit tests
+        run: ctest --test-dir "$BUILD_DIR" -L unit --no-tests=error --output-on-failure
+
+      - name: Regression and physics tests
+        run: |
+          ctest --test-dir "$BUILD_DIR" -L "regression|physics" -j 2 --timeout 3600 --no-tests=error \
+            --output-on-failure 2>&1 | tee ctest.log
+          # a skipped test (exit code 77: numpy or h5py missing) is a failure here
+          if grep -q '\*\*\*Skipped' ctest.log; then
+            echo "::error title=Skipped tests::$(grep -c '\*\*\*Skipped' ctest.log) tests skipped (numpy or h5py missing)"
+            exit 1
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f ctest.log ]; then
+            kernels=$(find "$BUILD_DIR/pykokkos_cache" -name '*.so' 2>/dev/null | wc -l)
+            slowest=$(awk '/Test +#/ {print $4, $(NF-1) " s,"}' ctest.log | sort -k2 -rn | head -3 | tr '\n' ' ')
+            echo "::notice title=Regression and physics tests::$(grep -E 'tests passed|Total Test time' ctest.log \
+              | tr -s ' ' | tr '\n' ' ') - $kernels kernels in the cache - slowest: $slowest"
+          fi
+
+      - name: Report the build errors
+        if: failure() && (steps.configure.outcome == 'failure' || steps.build.outcome == 'failure')
+        run: |
+          grep -h -m 20 -E "error|Error|ERROR" configure.log build.log 2>/dev/null \
+            | sed 's/%/%25/g; s/^/::error title=Build::/' || true
+
+      - name: Report the failed tests
+        if: failure()
+        run: |
+          f="$BUILD_DIR/Testing/Temporary/LastTestsFailed.log"
+          if [ -f "$f" ]; then sed 's/^[0-9]*:/::error title=Failed test::/' "$f"; fi
+
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs
+          path: |
+            configure.log
+            build.log
+            ${{ env.BUILD_DIR }}/_deps/kokkos/*.log
+            ${{ env.BUILD_DIR }}/_deps/pykokkos-base-ep/src/pykokkos_base-stamp/*.log
+            ${{ env.BUILD_DIR }}/CMakeFiles/CMakeConfigureLog.yaml
+            ${{ env.BUILD_DIR }}/Testing/Temporary/LastTest.log
+            ${{ env.BUILD_DIR }}/test/regression_runs/**/*.log
+            ${{ env.BUILD_DIR }}/test/regression_runs/**/*.ini
+            ${{ env.BUILD_DIR }}/test/physics_runs/**/*.log
+            ${{ env.BUILD_DIR }}/test/physics_runs/**/*.ini
+          retention-days: 7
+          if-no-files-found: ignore

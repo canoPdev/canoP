@@ -20,6 +20,8 @@ and compiled for the CPU or the GPU at run time.
 
 **Documentation: <https://canop.readthedocs.io>**
 
+[![CI](https://github.com/canoPdev/canoP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/canoPdev/canoP/actions/workflows/ci.yml)
+
 ## Models
 
 - **onephase**: single-phase Euler and Navier-Stokes equations, Noble-Abel stiffened gas;

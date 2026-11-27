@@ -30,6 +30,51 @@ environment, CMake options and Slurm lines.
 
 ## Starting
 
+### In VS Code in the browser (code-server)
+
+From a fresh clone, on a cluster login node or on a Linux or macOS computer:
+
+```bash
+tools/install-code-server.sh
+```
+
+installs [code-server](https://github.com/coder/code-server) (VS Code in the browser) with the Claude
+Code (Open VSX) and canoP studio extensions, prepares the Python environment of the studio (a few
+minutes, once) and starts code-server in the background. It needs `curl`, Python 3.10 or later and
+access to the internet. Everything goes into `.local/` of the clone, ignored by git: code-server and
+its `config.yaml` (with a random password, readable by you only) in `.local/code-server/`, the
+environment, settings and secrets of the studio in `.local/canop-studio/`. Deleting `.local/`
+uninstalls it. Running the script again is safe: what is there is kept.
+
+| Option | Effect |
+|---|---|
+| `--user` | Install once for your account, shared by all the clones: code-server in `$WORKDIR/.code-server` (or `~/.local/share/code-server-install`), `~/.config/code-server/config.yaml`. |
+| `--port <port>` | Port of code-server (default: the first free one from 8080). |
+| `--no-studio-env` | Do not prepare the Python environment of the studio now: run `tools/trame/canop-studio` once in a terminal before using the canoP icon, which needs it. |
+| `--no-start` | Do not start code-server. |
+
+The script prints the address of code-server, `http://localhost:<port>/`, and the file that holds its
+password. On a remote machine, open first a tunnel from your computer, as printed:
+
+```bash
+ssh -L <port>:localhost:<port> <host>
+```
+
+In VS Code, the canoP icon of the activity bar starts canoP studio and opens it in the Simple Browser;
+the Claude panel asks you to log in once, and Claude Code then drives the studio with its MCP tools
+(see below).
+
+code-server keeps running after the terminal or the ssh connection is closed. To start it again, for
+example after a reboot of the machine (`--user` for an installation of the account):
+
+```bash
+tools/start-code-server.sh
+```
+
+It starts code-server in the background unless it already runs, and prints its address again.
+
+### From a terminal
+
 ```bash
 tools/trame/canop-studio              # first free port from 8090
 tools/trame/canop-studio --port 8095  # fixed port
@@ -49,18 +94,9 @@ From code-server on the same node, open the first one. Otherwise open an ssh tun
 (`ssh -L 8090:localhost:8090 <login node>`) and the second one. The server keeps running without a
 browser; Ctrl-C stops it.
 
-### From a fresh clone
-
-```bash
-tools/install-code-server.sh          # later: tools/start-code-server.sh
-```
-
-installs code-server (VS Code in the browser) with the Claude Code and canoP studio extensions,
-prepares the Python environment of the studio and starts code-server, on a cluster login node or on a
-Linux or macOS computer. Everything goes into `.local/` of the clone (ignored by git); `--user` installs
-once for the account instead.
-
 ### VS Code button
+
+`tools/install-code-server.sh` installs it; in another code-server or VS Code:
 
 ```bash
 tools/trame/canop-studio --install-vscode

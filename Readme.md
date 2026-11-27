@@ -39,7 +39,40 @@ driven by the jumps of any variable, MPI.
 A new initial condition, boundary condition, flux or model is a Python file or directory of
 `physics/`: no need to compile canoP again.
 
-## Quick start
+## Quick start with canoP studio
+
+canoP studio is a web application to edit the input files, build canoP, run simulations and parameter
+studies (each with its versioned physics) and look at the results. It runs in VS Code in the browser
+([code-server](https://github.com/coder/code-server)), on a cluster login node or on a Linux or macOS
+computer, and serves its tools over MCP to AI agents such as Claude Code (`.mcp.json`, `AGENTS.md`).
+
+```bash
+git clone --recurse-submodules https://github.com/canoPdev/canoP.git
+cd canoP
+tools/install-code-server.sh
+```
+
+`tools/install-code-server.sh` installs code-server with the Claude Code and canoP studio extensions,
+prepares the Python environment of the studio (a few minutes, once) and starts code-server in the
+background. Everything goes into `.local/` of the clone, ignored by git (`--user` installs once for
+your account instead). It needs `curl`, Python 3.10 or later and access to the internet.
+
+It prints the address to open, `http://localhost:<port>/`, and the file that holds its password; on
+a remote machine, open first the ssh tunnel that it prints (`ssh -L <port>:localhost:<port> <host>`).
+In VS Code, the canoP icon of the left bar starts canoP studio, and the Claude panel asks you to log
+in once.
+
+code-server keeps running after the terminal or the ssh connection is closed. To start it again, for
+example after a reboot of the machine:
+
+```bash
+tools/start-code-server.sh
+```
+
+The studio builds canoP with the dependencies below; on a cluster, set the environment modules in
+its build settings.
+
+## Quick start from the command line
 
 Dependencies: a C++17 compiler, CMake, MPI, HDF5 and Python 3.11 to 3.14 (numpy and pybind11 3.1.0
 are installed in a venv when missing); the CUDA toolkit for GPUs.
@@ -59,12 +92,6 @@ mpirun -np 4 _build/src/canoP_2d settings/settings_onephase_blast.ini
 The first run of a model compiles its kernels (about 10 s each, kept in `_build/pykokkos_cache`).
 See the documentation for GPUs, the input file and the physics.
 
-## canoP studio
-
-`tools/trame/canop-studio` starts a web application to edit the input files, build canoP, run
-simulations and parameter studies (each with its versioned physics), and look at the results. It also
-serves its tools over MCP for AI agents (`.mcp.json`, `AGENTS.md`).
-
 ## Tests
 
 ```bash
@@ -75,4 +102,4 @@ cd _build && ctest -L unit && ctest -L regression && ctest -L physics
 ## Citing and licence
 
 See `CITATION.cff`. canoP is distributed under the Apache License 2.0 with LLVM exception
-(`LICENSES/`).
+(`LICENSE`).

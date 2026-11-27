@@ -53,7 +53,21 @@ module load python/3.14.0/gcc-15.1.0
 git clone --recurse-submodules https://github.com/canoPdev/canoP.git
 ```
 
-## Building
+## With canoP studio (code-server)
+
+The quickest start is canoP studio in VS Code in the browser (code-server), on a cluster login node or
+on a Linux or macOS computer. In the clone:
+
+```bash
+tools/install-code-server.sh
+```
+
+installs code-server with the Claude Code and canoP studio extensions in `.local/` of the clone,
+prepares the Python environment of the studio and starts code-server; later,
+`tools/start-code-server.sh` starts it again. The studio then builds and runs canoP from its settings
+(environment modules, CMake options, Slurm lines). See {doc}`../user-guide/studio`.
+
+## Building from the command line
 
 canoP and pykokkos share one Kokkos runtime: a shared Kokkos library used by canoP, kalypsso-core,
 pykokkos-base (the Python bindings of Kokkos) and the kernels that pykokkos compiles during the runs.

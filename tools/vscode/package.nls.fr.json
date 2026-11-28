@@ -1,0 +1,7 @@
+{
+  "command.open": "Ouvrir canoP studio",
+  "command.stop": "Arrêter canoP studio",
+  "command.log": "Journal de canoP studio",
+  "command.refresh": "Rafraîchir",
+  "config.script": "Chemin de tools/trame/canop-studio. Vide : cherché dans les dossiers de l'espace de travail, puis le chemin donné à l'installation."
+}

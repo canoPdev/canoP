@@ -21,10 +21,10 @@
       ]
     },
     "commands": [
-      { "command": "canopStudio.open", "title": "Ouvrir canoP studio", "category": "canoP", "icon": "$(play)" },
-      { "command": "canopStudio.stop", "title": "Arrêter canoP studio", "category": "canoP", "icon": "$(debug-stop)" },
-      { "command": "canopStudio.log", "title": "Journal de canoP studio", "category": "canoP", "icon": "$(output)" },
-      { "command": "canopStudio.refresh", "title": "Rafraîchir", "category": "canoP", "icon": "$(refresh)" }
+      { "command": "canopStudio.open", "title": "%command.open%", "category": "canoP", "icon": "$(play)" },
+      { "command": "canopStudio.stop", "title": "%command.stop%", "category": "canoP", "icon": "$(debug-stop)" },
+      { "command": "canopStudio.log", "title": "%command.log%", "category": "canoP", "icon": "$(output)" },
+      { "command": "canopStudio.refresh", "title": "%command.refresh%", "category": "canoP", "icon": "$(refresh)" }
     ],
     "menus": {
       "view/title": [
@@ -39,7 +39,7 @@
         "canopStudio.script": {
           "type": "string",
           "default": "",
-          "description": "Path of tools/trame/canop-studio. Empty: looked for in the workspace folders, then the path given at installation."
+          "description": "%config.script%"
         }
       }
     }

@@ -1,0 +1,7 @@
+{
+  "command.open": "Open canoP studio",
+  "command.stop": "Stop canoP studio",
+  "command.log": "canoP studio log",
+  "command.refresh": "Refresh",
+  "config.script": "Path of tools/trame/canop-studio. Empty: looked for in the workspace folders, then the path given at installation."
+}

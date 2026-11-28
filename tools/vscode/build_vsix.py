@@ -16,7 +16,9 @@ import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FILES = ["package.json", "extension.js", "media/canop.svg", "media/canop.png"]
+# package.nls*.json: the texts of package.json ("%key%"), in English and in French (VS Code chooses by its language)
+FILES = ["package.json", "package.nls.json", "package.nls.fr.json", "extension.js", "media/canop.svg",
+         "media/canop.png"]
 
 CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">

@@ -36,6 +36,15 @@ repos:
       - id: pylint
         files: ^(physics|tools|test)/
         additional_dependencies: [numpy]
+  # translations of canoP studio: every text of the studio has its English translation
+  - repo: local
+    hooks:
+      - id: check-i18n
+        name: translations of canoP studio
+        entry: python tools/trame/check_i18n.py
+        language: python
+        files: ^tools/
+        pass_filenames: false
   # Fix typos
   - repo: https://github.com/crate-ci/typos
     rev: v1.23.1

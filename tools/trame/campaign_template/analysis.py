@@ -17,8 +17,12 @@ point per run with metrics, sorted by x: [(x, y, run id), ...].
     panel(app)                     -> the right panel (trame / Vuetify widgets), showing
                                       state.an_result
 
-`app` is the canop_app module (state, v3, html widgets...).
+`app` is the canop_app module (state, v3, html widgets...). tr(text) shows a
+French text in the language of the studio (translations in
+tools/canop_i18n_en.py; a text without one is shown as written).
 """
+
+from canop_i18n import tr
 
 
 def analyse(points, x, y):
@@ -33,10 +37,10 @@ def draw(ax, points, result, x, y):
 def panel(app):
     """Build the right panel: a table of the points in state.an_result."""
     v3, html = app.v3, app.html
-    html.Div("Aucune valeur.", v_if="!an_result || !an_result.lines.length",
+    html.Div(tr("Aucune valeur."), v_if="!an_result || !an_result.lines.length",
              classes="text-caption text-medium-emphasis pa-2")
     with html.Div(v_if="an_result && an_result.lines.length"):
-        html.Div("{{ an_y }} en fonction de {{ an_x }}", classes="text-subtitle-2 mb-1")
+        html.Div(tr("{{ an_y }} en fonction de {{ an_x }}"), classes="text-subtitle-2 mb-1")
         with v3.VTable(density="compact"):
             with html.Thead():
                 with html.Tr():

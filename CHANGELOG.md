@@ -4,6 +4,9 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
 
 ## Unreleased
 
+- canoP studio in English or in French: a FR/EN switch in the top bar, saved in the settings. New
+  installations start in English; studios set up before keep French.
+
 ## 0.1.0 - 2026-11-27
 
 First release of canoP with its physics written in Python. The numbering restarts at 0.1.0.

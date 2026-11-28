@@ -1,6 +1,7 @@
 # Tests of canoP (ctest):
 #
-# * unit tests of the limiters and the settings (label "unit"), see unit/;
+# * unit tests of the limiters and the settings (label "unit"), see unit/, and the check of the
+#   translations of canoP studio (label "unit"), tools/trame/check_i18n.py;
 # * regression tests: short runs compared with stored reference outputs (label "regression", and
 #   "3d" for the 3D cases), see regression/regression.py and regression/cases.py;
 # * physical properties without reference outputs (label "physics"), see physics/physics.py.
@@ -14,6 +15,10 @@ if(NOT Python3_Interpreter_FOUND)
   message(WARNING "canoP regression tests disabled: python3 not found")
   return()
 endif()
+
+# translations of canoP studio: every text of the studio has its English translation
+add_test(NAME studio_i18n COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/trame/check_i18n.py)
+set_tests_properties(studio_i18n PROPERTIES LABELS unit)
 
 # physical properties without reference outputs (label "physics"), with canoP_2d
 foreach(CHECK outflow mirror energy)

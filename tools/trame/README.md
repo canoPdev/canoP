@@ -10,14 +10,14 @@ canoP studio is a web application, built with [trame](https://kitware.github.io/
 to prepare, build, run and look at canoP simulations from a browser (user documentation:
 `docs/user-guide/studio.md` and `campaigns.md`, <https://canop.readthedocs.io>):
 
-- **Paramètres**: load one of the ini files shipped with the code
+- **Run**: load one of the ini files shipped with the code
   (`settings/`), edit it section by section or as text, and save it. Each key
   shows its type and its default value found in the C++ sources and in the
   physics written in Python (`physics/`), and, for the options of the model
   (`physics.initial_condition`, ...), their valid values. Keys that the code
   never reads are flagged, which usually means a typo.
-- **Journal**: follow the build and run logs while they are written.
-- **Visualisation**: show the results of the current run and follow them
+- **Log**: follow the build and run logs while they are written.
+- **View**: show the results of the current run and follow them
   while it runs. The view offers fields and color maps, the AMR mesh,
   streamlines of the velocity, a time slider, and slices or the outer surface
   in 3D.
@@ -101,13 +101,13 @@ pykokkos-base and pykokkos itself (see the Compilation section of the main
   of the run) and commits the inis, views, `analysis.py` and signac files.
   The studio refuses to launch with an executable that does not read
   `CANOP_PHYSICS_DIR`. The `README.md` of each campaign tells how to
-  reproduce it from a clone of its repository (button "Préparer à nouveau"
-  of the Campagne tab).
-- **Initial condition alone**: the button "Condition initiale" of the Run
+  reproduce it from a clone of its repository (button "Prepare again"
+  of the Campaign tab).
+- **Initial condition alone**: the button "Initial condition" of the Run
   tab runs the ini of the editor without any time step
   (`simulation.nstepmax = 0`: canoP writes one output, the initial
   condition refined level by level up to `amr.max_refine`) and shows it in
-  the Visualisation. The run is not launched and nothing is committed: the
+  the View tab. The run is not launched and nothing is committed: the
   outputs go to `<run>/condition_initiale/` (or
   `_campaigns/<campaign>/condition_initiale/` when the editor has no run),
   ignored by the repository of the campaign, with the current physics of
@@ -144,8 +144,8 @@ it elsewhere, and run `tools/trame/canop-studio --setup` to reinstall it.
 The script prints the addresses to open, with a key:
 
 ```
-via code-server : http://127.0.0.1:8080/proxy/8090/index.html?secret=...
-en direct       : http://localhost:8090/index.html?secret=...
+via code-server: http://127.0.0.1:8080/proxy/8090/index.html?secret=...
+direct:          http://localhost:8090/index.html?secret=...
 ```
 
 - With code-server, open the first address, on the same host and port as

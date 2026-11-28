@@ -45,7 +45,7 @@ SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
 
 [[annotations]]
 path = [
-    ".mcp.json", "tools/vscode/package.json"
+    ".mcp.json", "tools/vscode/package*.json"
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "canoP authors"

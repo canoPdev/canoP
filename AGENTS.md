@@ -102,6 +102,12 @@ only when the user asks for a change of the studio.
 
 ## Git
 
+The rules of the repository are in `CONTRIBUTING.md`; for agents:
+
 - Commit or push only when the user asks.
+- Never push to `main` (protected): work on a branch from `main` (`feature/...`, `fix/...`,
+  `docs/...`), push that branch to GitHub (`origin`) and let the user open and merge the pull request.
+- Never create, move or delete a release tag (`v*`) unless the user asks for that release.
+- Add a line to the `Unreleased` section of `CHANGELOG.md` for a user-visible change.
 - Do not commit the user's local ini changes or the `external/kalypsso-core` submodule pointer unless
   asked.

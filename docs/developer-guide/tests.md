@@ -27,13 +27,15 @@ to add a case and produce its reference.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on GitHub Actions at each push and pull request (not for a change of
-the documentation alone): a build of canoP for CPUs (OpenMP) on Ubuntu 24.04 with gcc, OpenMPI and
-HDF5, then all the tests (unit, regression, physics), a skipped test counting as a failure. ccache
-keeps the compilations from one run to the next, and the kernels of the physics compiled by pykokkos
-are kept too (49 kernels, about 4 minutes to compile): a run takes a few minutes, about 15 without
-these caches. A failed test is reported as an annotation of the run, and the logs and input files
-of its runs of canoP are kept for 7 days as an artifact of the run (`logs`).
+`.github/workflows/ci.yml` runs on GitHub Actions for each pull request and each push to `main` (not
+for a push that changes the documentation alone); its check, `Build and tests (OpenMP)`, is required
+to merge into `main` (see `CONTRIBUTING.md`). It is a build of canoP for CPUs (OpenMP) on Ubuntu
+24.04 with gcc, OpenMPI and HDF5, then all the tests (unit, regression, physics), a skipped test
+counting as a failure. ccache keeps the compilations from one run to the next, and the kernels of
+the physics compiled by pykokkos are kept too (49 kernels, about 4 minutes to compile): a run takes a
+few minutes, about 15 without these caches. A failed test is reported as an annotation of the run,
+and the logs and input files of its runs of canoP are kept for 7 days as an artifact of the run
+(`logs`).
 The GitHub runners have no GPU: the Cuda build and the GPU runs are not tested there.
 
 ## Code quality

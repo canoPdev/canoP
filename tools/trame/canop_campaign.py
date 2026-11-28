@@ -64,6 +64,7 @@ import json
 
 import canop_core as core
 import signac
+from canop_i18n import tr
 
 app = None  # the canop_app module, set by bind()
 
@@ -83,6 +84,14 @@ DEFAULTS = {"camp_names": [], "camp_name": "", "camp_jobs": [], "camp_columns": 
 
 STATES = {"préparé": "grey", "en file": "orange", "en cours": "primary", "terminé": "success",
           "interrompu": "error", "échoué": "error"}
+
+
+def state_label(state):
+    """A run state as shown in the page: the states themselves stay in French (signac data, MCP tools)."""
+    return {"préparé": tr("préparé"), "en file": tr("en file"), "en cours": tr("en cours"),
+            "terminé": tr("terminé"), "interrompu": tr("interrompu"), "échoué": tr("échoué")}.get(state, state)
+
+
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 _slurm = {"time": 0.0, "states": {}}
@@ -137,6 +146,25 @@ def bind(application):
             register()
             done.add(key)
     start_watch()
+
+
+def refresh_language():
+    """Texts of the state in the language just chosen (canop_app.refresh_language).
+
+    They are the table and details of the campaign shown (state labels, column titles, counts, origin of
+    the version of canoP), the preview of the sweep of a new campaign and the resources of the run of the
+    editor.
+    """
+    if app is None:
+        return
+    try:
+        refresh()
+    except Exception:  # signac or Slurm unavailable: the next refresh translates them
+        pass
+    _on_new_sweep()
+    _, job = editor_job()
+    if job is not None:
+        app.state.run_launch_effective = _effective_text(job)
 
 
 # --------------------------------------------------------------------------
@@ -269,24 +297,24 @@ def check_limits(name, job_ids):
     for job_id in job_ids:
         r = resources(proj.open_job(id=job_id))
         if r["nodes"] > settings.camp_max_nodes:
-            problems.append("run %s : %d nœuds (limite %d)" % (job_id[:8], r["nodes"], settings.camp_max_nodes))
+            problems.append(tr("run %s : %d nœuds (limite %d)") % (job_id[:8], r["nodes"], settings.camp_max_nodes))
         if r["cores"] > settings.camp_max_cores:
-            problems.append("run %s : %d cœurs (limite %d)" % (job_id[:8], r["cores"], settings.camp_max_cores))
+            problems.append(tr("run %s : %d cœurs (limite %d)") % (job_id[:8], r["cores"], settings.camp_max_cores))
         if r["gpus"] > settings.camp_max_gpus:
-            problems.append("run %s : %d GPU (limite %d)" % (job_id[:8], r["gpus"], settings.camp_max_gpus))
+            problems.append(tr("run %s : %d GPU (limite %d)") % (job_id[:8], r["gpus"], settings.camp_max_gpus))
         if r["hours"] is None:
             unknown += 1
         else:
             core_hours += r["cores"] * r["hours"]
             gpu_hours += r["gpus"] * r["hours"]
     if len(job_ids) > settings.camp_max_submit:
-        problems.append("%d runs à soumettre (limite %d)" % (len(job_ids), settings.camp_max_submit))
+        problems.append(tr("%d runs à soumettre (limite %d)") % (len(job_ids), settings.camp_max_submit))
     if gpu_hours > settings.camp_max_gpu_hours:
-        problems.append("%.0f heures-GPU demandées (limite %d)" % (gpu_hours, settings.camp_max_gpu_hours))
+        problems.append(tr("%.0f heures-GPU demandées (limite %d)") % (gpu_hours, settings.camp_max_gpu_hours))
     if core_hours > settings.camp_max_core_hours:
-        problems.append("%.0f heures-cœur demandées (limite %d)" % (core_hours, settings.camp_max_core_hours))
+        problems.append(tr("%.0f heures-cœur demandées (limite %d)") % (core_hours, settings.camp_max_core_hours))
     if unknown:
-        problems.append("%d run(s) sans durée Slurm (--time) : heures-cœur inconnues" % unknown)
+        problems.append(tr("%d run(s) sans durée Slurm (--time) : heures-cœur inconnues") % unknown)
     return problems
 
 
@@ -359,19 +387,19 @@ def parse_sweep(text):
         if not line:
             continue
         if "=" not in line or "." not in line.split("=", 1)[0]:
-            raise ValueError("ligne %d : « section.clé = v1, v2, … » attendu" % n)
+            raise ValueError(tr("ligne %d : « section.clé = v1, v2, … » attendu") % n)
         name, values = line.split("=", 1)
         section, key = (s.strip() for s in name.split(".", 1))  # case kept (written as given)
         if section.lower() == "launch":
             section, key = "launch", key.lower()
             if key not in LAUNCH_KEYS:
-                raise ValueError("ligne %d : launch.%s inconnu (%s)" % (n, key, ", ".join(LAUNCH_KEYS)))
+                raise ValueError(tr("ligne %d : launch.%s inconnu (%s)") % (n, key, ", ".join(LAUNCH_KEYS)))
         vals = [parse_value(v) for v in values.split(",") if v.strip()]
         if not section or not key or not vals:
-            raise ValueError("ligne %d : section, clé ou valeurs manquantes" % n)
+            raise ValueError(tr("ligne %d : section, clé ou valeurs manquantes") % n)
         sweep.append(((section, key), vals))
     if not sweep:
-        raise ValueError("aucun paramètre à faire varier")
+        raise ValueError(tr("aucun paramètre à faire varier"))
     return sweep
 
 
@@ -491,7 +519,8 @@ def jobs_table(name):
             state = "préparé"
         sp = job.sp()
         rows.append({"id": job.id, "short": job.id[:8], "path": job.path, "state": state, "color": STATES[state],
-                     "n_outputs": f["n_outputs"], "job_id": sid or f["job_id"], "slurm_id": sid,
+                     "state_label": state_label(state), "n_outputs": f["n_outputs"], "job_id": sid or f["job_id"],
+                     "slurm_id": sid,
                      "metrics": _plain(job.doc.get("metrics")),
                      "elapsed_s": round(f["elapsed"]) if f["elapsed"] is not None and f["elapsed"] >= 0 else None,
                      "t": "%.4g" % f["last_time"] if f["last_time"] is not None else "",
@@ -533,7 +562,7 @@ def refresh():
     try:
         columns, rows = jobs_table(state.camp_name)
     except Exception as err:
-        app.notify("Campagne %s : %s: %s" % (state.camp_name, type(err).__name__, err), "error")
+        app.notify(tr("Campagne %s : %s: %s") % (state.camp_name, type(err).__name__, err), "error")
         return
     proj = project(state.camp_name)
     install_flow(proj.path)
@@ -541,10 +570,12 @@ def refresh():
     counts = {}
     for r in rows:
         counts[r["state"]] = counts.get(r["state"], 0) + 1
-    state.camp_columns, state.camp_jobs = columns, rows
+    # the column titles of hors-campagne are keys of the parameters of its runs (summary): translated here only
+    titles = {"nom": tr("nom"), "créé le": tr("créé le")}
+    state.camp_columns, state.camp_jobs = [titles.get(c, c) for c in columns], rows
     state.camp_info = {"path": proj.path, "base": proj.doc.get("base_ini_path", ""),
                        "created": proj.doc.get("created", ""), "n": len(rows),
-                       "counts": ", ".join("%d %s" % (n, s) for s, n in counts.items()),
+                       "counts": ", ".join("%d %s" % (n, state_label(s)) for s, n in counts.items()),
                        "n_prepared": counts.get("préparé", 0),
                        "n_alive": counts.get("en file", 0) + counts.get("en cours", 0),
                        "outside": proj.doc.get("kind") == "outside", "n_reset": len(reset_names(rows)),
@@ -665,8 +696,11 @@ def _on_new_sweep(**_):
         n *= len(vals)
     unknown = [("%s.%s" % name) for name, _ in sweep
                if core.ini_get(state.ini_text or "", name[0].lower(), name[1].lower()) is None]
-    state.camp_new_preview = "%d run(s)" % n + (
-        " — absents de l'ini de l'éditeur (seront ajoutés) : %s" % ", ".join(unknown) if unknown else "")
+    if unknown:
+        state.camp_new_preview = tr("%d run(s) — absents de l'ini de l'éditeur (seront ajoutés) : %s") % (
+            n, ", ".join(unknown))
+    else:
+        state.camp_new_preview = tr("%d run(s)") % n
 
 
 def create_campaign(name, base_text, base_path, sweep_text):
@@ -676,16 +710,16 @@ def create_campaign(name, base_text, base_path, sweep_text):
     """
     name = (name or "").strip()
     if not NAME_RE.match(name):
-        return False, "nom de campagne : lettres, chiffres, - et _ uniquement", 0
+        return False, tr("nom de campagne : lettres, chiffres, - et _ uniquement"), 0
     path = os.path.join(root(), name)
     if os.path.exists(path):
-        return False, "la campagne %s existe déjà" % name, 0
+        return False, tr("la campagne %s existe déjà") % name, 0
     if not (base_text or "").strip():
-        return False, "ini de base vide", 0
+        return False, tr("ini de base vide"), 0
     try:
         sweep = parse_sweep(sweep_text or "")
     except ValueError as err:
-        return False, "paramètres : %s" % err, 0
+        return False, tr("paramètres : %s") % err, 0
     os.makedirs(path)
     proj = signac.init_project(path)
     install_flow(path)
@@ -697,9 +731,10 @@ def create_campaign(name, base_text, base_path, sweep_text):
         job = proj.open_job(sp).init()
         write_job_ini(name, proj, job)
     err = ensure_repo(path)
-    return True, "campagne %s créée : %d run(s) préparé(s)%s" % (
-        name, len(proj), " ; " + err if err else ", physique copiée de canoP dans %s" % os.path.join(path, PHYSICS)), \
-        len(proj)
+    if err:
+        return True, tr("campagne %s créée : %d run(s) préparé(s) ; %s") % (name, len(proj), err), len(proj)
+    return True, tr("campagne %s créée : %d run(s) préparé(s), physique copiée de canoP dans %s") % (
+        name, len(proj), os.path.join(path, PHYSICS)), len(proj)
 
 
 def add_runs(name, sweep_text):
@@ -709,11 +744,11 @@ def add_runs(name, sweep_text):
     """
     proj = project(name)
     if proj.doc.get("kind") == "outside":
-        return False, "%s reçoit les runs de l'onglet Run : pas de balayage" % OUTSIDE, []
+        return False, tr("%s reçoit les runs de l'onglet Run : pas de balayage") % OUTSIDE, []
     try:
         sweep = parse_sweep(sweep_text or "")
     except ValueError as err:
-        return False, "paramètres : %s" % err, []
+        return False, tr("paramètres : %s") % err, []
     new = []
     for sp in state_points(sweep):
         job = proj.open_job(sp)
@@ -729,7 +764,7 @@ def add_runs(name, sweep_text):
         known[tuple(n)] += [v for v in vals if v not in known[tuple(n)]]
     proj.doc["sweep"] = [[list(n), v] for n, v in known.items()]
     already = len(list(state_points(sweep))) - len(new)
-    return True, "%d run(s) ajouté(s) à %s (%d déjà là)" % (len(new), name, already), new
+    return True, tr("%d run(s) ajouté(s) à %s (%d déjà là)") % (len(new), name, already), new
 
 
 def create():
@@ -754,16 +789,16 @@ def submit_campaign(name, only=None):
     """
     settings = app.current_settings()
     if settings.launcher != "sbatch":
-        return False, "les campagnes se lancent avec le lanceur sbatch (panneau Exécution)", 0
+        return False, tr("les campagnes se lancent avec le lanceur sbatch (panneau Exécution)"), 0
     if not settings.executable():
-        return False, "pas d'exécutable %s : compilez d'abord" % settings.exe_name, 0
+        return False, tr("pas d'exécutable %s : compilez d'abord") % settings.exe_name, 0
     proj = project(name)
     install_flow(proj.path)
     _slurm["time"] = 0.0
     _, rows = jobs_table(name)
     todo = [r["id"] for r in rows if r["state"] == "préparé" and (only is None or r["id"] in only)]
     if not todo:
-        return False, "aucun run préparé à lancer dans %s" % name, 0
+        return False, tr("aucun run préparé à lancer dans %s") % name, 0
     # the physics of the campaign: committed if changed, its commit copied in each run (canoP_physics/,
     # relative: project.py starts canoP in the run directory); its versions at the top of each ini
     try:
@@ -781,7 +816,7 @@ def submit_campaign(name, only=None):
                 fd.write(with_versions(text, lines))
             copy_physics(proj.path, physics, job.path)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
-        return False, "refusé : %s" % err, 0
+        return False, tr("refusé : %s") % err, 0
     doc = launch_doc()
     doc["env_setup"] = doc["env_setup"].rstrip("\n") + "\n" + physics_env()
     doc["physics"] = physics
@@ -797,13 +832,13 @@ def submit_campaign(name, only=None):
     _slurm["time"] = 0.0
     if code != 0 or not submitted:
         last = [line for line in out.strip().splitlines() if line.strip()][-3:]
-        return False, "signac-flow submit : %s" % (" | ".join(last) or "rien soumis (code %d)" % code), 0
+        return False, tr("signac-flow submit : %s") % (" | ".join(last) or tr("rien soumis (code %d)") % code), 0
     try:
         launch_commit(proj.path, "lancement : %d run(s) de %s\n\ncanoP %s, physique %s\nruns : %s" % (
             submitted, name, version.get("commit", "?"), physics, ", ".join(j[:8] for j in todo)))
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
-        app.notify("Runs soumis, mais le commit du lancement a échoué : %s" % err, "warning")
-    return True, "%d run(s) soumis avec signac-flow (python project.py submit), physique %s" % (
+        app.notify(tr("Runs soumis, mais le commit du lancement a échoué : %s") % err, "warning")
+    return True, tr("%d run(s) soumis avec signac-flow (python project.py submit), physique %s") % (
         submitted, physics[:9]), submitted
 
 
@@ -840,11 +875,11 @@ def delete():
     if not name:
         return
     if name == OUTSIDE:
-        app.notify("La campagne %s ne peut pas être supprimée (supprimez ses runs un par un)." % OUTSIDE, "error")
+        app.notify(tr("La campagne %s ne peut pas être supprimée (supprimez ses runs un par un).") % OUTSIDE, "error")
         return
     path = os.path.realpath(os.path.join(root(), name))
     if os.path.dirname(path) != os.path.realpath(root()) or not os.path.isdir(os.path.join(path, ".signac")):
-        app.notify("Refusé : %s n'est pas une campagne." % path, "error")
+        app.notify(tr("Refusé : %s n'est pas une campagne.") % path, "error")
         return
     _slurm["time"] = 0.0  # fresh Slurm states
     _, rows = jobs_table(name)
@@ -854,11 +889,11 @@ def delete():
             q = subprocess.run(["scancel"] + alive, env=core.clean_env(), capture_output=True, text=True,
                                timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired) as err:
-            app.notify("Refusé : scancel impossible (%s), rien n'a été supprimé." % err, "error")
+            app.notify(tr("Refusé : scancel impossible (%s), rien n'a été supprimé.") % err, "error")
             return
         if q.returncode != 0:
-            app.notify("Refusé : scancel a échoué (%s), rien n'a été supprimé." % (q.stderr.strip() or q.returncode),
-                       "error")
+            app.notify(tr("Refusé : scancel a échoué (%s), rien n'a été supprimé.")
+                       % (q.stderr.strip() or q.returncode), "error")
             return
         time.sleep(1.0)  # let the cancelled jobs stop writing in their directories
     if state.view_run and os.path.realpath(state.view_run).startswith(path + os.sep):
@@ -866,10 +901,14 @@ def delete():
     try:
         shutil.rmtree(path)
     except OSError as err:
-        app.notify("Suppression incomplète de %s : %s" % (path, err), "error")
+        app.notify(tr("Suppression incomplète de %s : %s") % (path, err), "error")
     else:
-        app.notify("Campagne %s supprimée (%d run(s)%s)." % (name, len(rows), ", %d job(s) Slurm annulé(s)"
-                                                              % len(alive) if alive else ""), "success")
+        if alive:
+            msg = tr("Campagne %s supprimée (%d run(s), %d job(s) Slurm annulé(s)).") % (name, len(rows),
+                                                                                        len(alive))
+        else:
+            msg = tr("Campagne %s supprimée (%d run(s)).") % (name, len(rows))
+        app.notify(msg, "success")
     state.camp_name = ""
     refresh()
 
@@ -967,13 +1006,20 @@ def canop_version():
                 variant=settings.variant) if info else {}
 
 
+def _source_label(source):
+    """Origin of the version of canoP (canop_version) as shown: it stays in French in the job documents."""
+    return {"compilation du studio": tr("compilation du studio"),
+            "sources au lancement (compilation hors du studio)":
+                tr("sources au lancement (compilation hors du studio)")}.get(source, source)
+
+
 def _version_text(v):
     """Version of canoP of a run as shown in its details, or None."""
     if not v:
         return None
     text = {"commit": v.get("commit", ""), "short": v.get("short", ""), "branch": v.get("branch", ""),
             "modified": v.get("modified", []), "n_modified": len(v.get("modified", [])),
-            "source": v.get("source", "") + (" — build %s" % v["variant"] if v.get("variant") else ""),
+            "source": _source_label(v.get("source", "")) + (" — build %s" % v["variant"] if v.get("variant") else ""),
             "time": v.get("time", ""),
             "submodules": ", ".join("%s %s" % (os.path.basename(x["path"]), x.get("describe") or x["short"])
                                     for x in v.get("submodules", []))}
@@ -1085,8 +1131,8 @@ def _git(path, *args, check=True, binary=False, timeout=120):
     if q.returncode != 0:
         if check:
             err = q.stderr if isinstance(q.stderr, str) else q.stderr.decode(errors="replace")
-            raise RuntimeError("git %s : %s" % (args[0], " | ".join(err.strip().splitlines()[-2:])
-                                                or "code %d" % q.returncode))
+            raise RuntimeError(tr("git %s : %s") % (args[0], " | ".join(err.strip().splitlines()[-2:])
+                                                    or "code %d" % q.returncode))
         return None
     return q.stdout if binary else q.stdout.rstrip()  # rstrip: status lines start with a column
 
@@ -1139,7 +1185,7 @@ def ensure_repo(path):
             name, v.get("commit", "?"), v.get("branch", "?"),
             "\nfichiers de la physique modifiés dans ces sources : " + ", ".join(changed) if changed else ""))
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
-        return "dépôt git de la campagne %s : %s" % (name, err)
+        return tr("dépôt git de la campagne %s : %s") % (name, err)
     _repo_cache.pop(path, None)
     return None
 
@@ -1147,15 +1193,15 @@ def ensure_repo(path):
 def physics_commit(path):
     """Commit the physics of the campaign if it changed; return the last commit that changed it."""
     if not _git(path, "symbolic-ref", "-q", "HEAD", check=False):
-        raise RuntimeError("le dépôt %s est sur un commit détaché : créez une branche avant de lancer "
-                           "(git -C %s switch -c <nom>)" % (path, path))
+        raise RuntimeError(tr("le dépôt %s est sur un commit détaché : créez une branche avant de lancer "
+                              "(git -C %s switch -c <nom>)") % (path, path))
     _git(path, "add", "-A", "--", PHYSICS)
     if _staged(path, PHYSICS):
         files = _git(path, "diff", "--cached", "--name-only", "--", PHYSICS).splitlines()
         _commit(path, "physique : %s" % _files_text(files, PHYSICS + "/"), PHYSICS)
     commit = _git(path, "log", "-1", "--format=%H", "--", PHYSICS)
     if not commit:
-        raise RuntimeError("pas de physique (%s/) dans le dépôt %s" % (PHYSICS, path))
+        raise RuntimeError(tr("pas de physique (%s/) dans le dépôt %s") % (PHYSICS, path))
     _repo_cache.pop(path, None)
     return commit
 
@@ -1293,7 +1339,7 @@ def prepare_launch(campaign, proj):
     settings = app.current_settings()
     exe = settings.executable()
     if exe and not exe_reads_physics_dir(exe):
-        raise RuntimeError("%s ne lit pas la physique de la campagne (CANOP_PHYSICS_DIR) : recompilez canoP"
+        raise RuntimeError(tr("%s ne lit pas la physique de la campagne (CANOP_PHYSICS_DIR) : recompilez canoP")
                            % settings.exe_name)
     err = ensure_repo(proj.path)
     if err:
@@ -1301,7 +1347,7 @@ def prepare_launch(campaign, proj):
     try:
         commit = physics_commit(proj.path)
     except subprocess.TimeoutExpired as e:
-        raise RuntimeError("git trop lent (%s)" % e) from None
+        raise RuntimeError(tr("git trop lent (%s)") % e) from None
     return commit, canop_version()
 
 
@@ -1342,8 +1388,8 @@ def reset_runs(name):
         for k in past:
             del job.doc[k]
     if not ids:
-        return False, "aucun run soumis sans fichier dans %s" % name, 0
-    return True, "%d run(s) de %s à nouveau préparé(s)" % (len(ids), name), len(ids)
+        return False, tr("aucun run soumis sans fichier dans %s") % name, 0
+    return True, tr("%d run(s) de %s à nouveau préparé(s)") % (len(ids), name), len(ids)
 
 
 def reset_prepared():
@@ -1383,8 +1429,8 @@ def stop_named(name):
         app.driver.jobs["run"].stop()
     _slurm["time"] = 0.0
     if not ok:
-        return False, "scancel a échoué : %s" % err, 0
-    return True, "%d run(s) arrêté(s)" % (len(ids) + len(direct)), len(ids) + len(direct)
+        return False, tr("scancel a échoué : %s") % err, 0
+    return True, tr("%d run(s) arrêté(s)") % (len(ids) + len(direct)), len(ids) + len(direct)
 
 
 def stop_campaign():
@@ -1409,7 +1455,7 @@ def delete_job(job_id):
         return
     ok, err = _scancel(_alive_ids([row]))
     if not ok:
-        app.notify("Refusé : scancel a échoué (%s), rien n'a été supprimé." % err, "error")
+        app.notify(tr("Refusé : scancel a échoué (%s), rien n'a été supprimé.") % err, "error")
         return
     if row["running"] and not row["job_id"]:
         app.driver.jobs["run"].stop()
@@ -1428,9 +1474,9 @@ def delete_job(job_id):
     try:
         job.remove()
     except OSError as err:
-        app.notify("Suppression incomplète : %s" % err, "error")
+        app.notify(tr("Suppression incomplète : %s") % err, "error")
     else:
-        app.notify("Run %s supprimé." % job_id[:8], "success")
+        app.notify(tr("Run %s supprimé.") % job_id[:8], "success")
     state.camp_selected, state.camp_detail = "", None
     _update_editor_run()
     refresh()
@@ -1590,10 +1636,15 @@ def _load_run_launch():
               "partition": _slurm_option(settings.slurm_options, "--partition", "-p") or "",
               "gpus_per_task": settings.gpus_per_task}
     state.run_launch_defaults = {k: str(sp.get(k, studio[k])) for k in RUN_LAUNCH_KEYS}
+    state.run_launch_effective = _effective_text(job)
+
+
+def _effective_text(job):
+    """Resources requested from Slurm for a run, as shown in the Run tab."""
     r = resources(job)
-    state.run_launch_effective = "%d processus x %d threads = %d cœurs%s, %s nœud(s), %s, %s" % (
+    return tr("%d processus x %d threads = %d cœurs%s, %s nœud(s), %s, %s") % (
         r["nprocs"], max(r["omp_threads"], 1), r["cores"], ", %d GPU" % r["gpus"] if r["gpus"] else "", r["nodes"],
-        r["time"] or "durée non fixée", r["partition"] or "partition par défaut")
+        r["time"] or tr("durée non fixée"), r["partition"] or tr("partition par défaut"))
 
 
 def _on_run_launch(run_launch=None, **_):
@@ -1610,15 +1661,12 @@ def _on_run_launch(run_launch=None, **_):
             try:
                 v = int(v)
             except ValueError:
-                app.notify("%s : un entier est attendu (%r)" % (k, v), "error")
+                app.notify(tr("%s : un entier est attendu (%r)") % (k, v), "error")
                 continue
         clean[k] = v
     if clean != (_plain(job.doc.get("launch")) or {}):
         job.doc["launch"] = clean
-        r = resources(job)
-        app.state.run_launch_effective = "%d processus x %d threads = %d cœurs%s, %s nœud(s), %s, %s" % (
-            r["nprocs"], max(r["omp_threads"], 1), r["cores"], ", %d GPU" % r["gpus"] if r["gpus"] else "",
-            r["nodes"], r["time"] or "durée non fixée", r["partition"] or "partition par défaut")
+        app.state.run_launch_effective = _effective_text(job)
 
 
 def launch_editor_run():
@@ -1626,21 +1674,21 @@ def launch_editor_run():
     state = app.state
     campaign, job = editor_job()
     if job is None:
-        app.notify("Chargez d'abord cet ini dans une campagne (« Charger dans la campagne »).", "error")
+        app.notify(tr("Chargez d'abord cet ini dans une campagne (« Charger dans la campagne »)."), "error")
         return
     if app.driver.busy("run"):
-        app.notify("Un run de l'onglet Run tourne déjà : arrêtez-le d'abord.", "error")
+        app.notify(tr("Un run de l'onglet Run tourne déjà : arrêtez-le d'abord."), "error")
         return
     proj = project(campaign)
     _slurm["time"] = 0.0
     _, rows = jobs_table(campaign)
     row = next((r for r in rows if r["id"] == job.id), None)
     if row and row["state"] in ("en file", "en cours"):
-        app.notify("Ce run est encore %s dans Slurm : arrêtez-le d'abord." % row["state"], "error")
+        app.notify(tr("Ce run est encore %s dans Slurm : arrêtez-le d'abord.") % state_label(row["state"]), "error")
         return
     text = state.ini_text or ""
     if not text.strip():
-        app.notify("L'éditeur est vide.", "error")
+        app.notify(tr("L'éditeur est vide."), "error")
         return
     # the physics of the campaign: committed if changed, its commit copied in the run; the versions at
     # the top of the ini (also in the editor)
@@ -1649,7 +1697,7 @@ def launch_editor_run():
         text = with_versions(text, version_lines(campaign, version, physics))
         copy_physics(proj.path, physics, job.path)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
-        app.notify("Refusé : %s" % err, "error")
+        app.notify(tr("Refusé : %s") % err, "error")
         return
     _clear_outputs(campaign, job, [job_ini_text(proj, job), text])
     job.doc["ini"] = text
@@ -1672,7 +1720,7 @@ def launch_editor_run():
         launch_commit(proj.path, "lancement : %s (run %s)\n\ncanoP %s, physique %s" % (
             job_name(campaign, job), job.id[:8], version.get("commit", "?"), physics))
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
-        app.notify("Run lancé, mais le commit du lancement a échoué : %s" % err, "warning")
+        app.notify(tr("Run lancé, mais le commit du lancement a échoué : %s") % err, "warning")
     state.log_tab = "run"
     _ic()["shown"] = False  # the Visualisation follows the run launched
     _update_editor_run()
@@ -1695,7 +1743,7 @@ def add_to_campaign():
     state = app.state
     text = state.ini_text or ""
     if not text.strip():
-        app.notify("L'éditeur est vide.", "error")
+        app.notify(tr("L'éditeur est vide."), "error")
         return
     target = state.camp_target or OUTSIDE
     proj = ensure_outside() if target == OUTSIDE else project(target)
@@ -1716,7 +1764,7 @@ def add_to_campaign():
     _update_editor_run()
     state.camp_name = target
     refresh()
-    app.notify("Run %s créé dans %s : vous pouvez le lancer." % (job.id[:8], target), "success")
+    app.notify(tr("Run %s créé dans %s : vous pouvez le lancer.") % (job.id[:8], target), "success")
 
 
 def stop_editor_run():
@@ -1724,7 +1772,7 @@ def stop_editor_run():
     job = app.driver.jobs.get("run")
     if job is not None and job.active:
         job.stop()
-        app.notify("Run arrêté.", "warning")
+        app.notify(tr("Run arrêté."), "warning")
     app.update_jobs()
 
 
@@ -1794,7 +1842,7 @@ def _prepare_ic_dir(ic_dir, job):
     """
     real_root = os.path.realpath(root()) + os.sep
     if os.path.basename(ic_dir) != IC_DIR or not os.path.realpath(ic_dir).startswith(real_root):
-        raise OSError("dossier inattendu : %s" % ic_dir)
+        raise OSError(tr("dossier inattendu : %s") % ic_dir)
     os.makedirs(ic_dir, exist_ok=True)
     for name in os.listdir(ic_dir):
         if name in IC_KEEP:
@@ -1841,27 +1889,27 @@ def generate_initial_condition():
     state = app.state
     text = state.ini_text or ""
     if not text.strip():
-        app.notify("L'éditeur est vide.", "error")
+        app.notify(tr("L'éditeur est vide."), "error")
         return
     if app.driver.busy("run"):
-        app.notify("Un run de l'onglet Run tourne déjà : arrêtez-le d'abord.", "error")
+        app.notify(tr("Un run de l'onglet Run tourne déjà : arrêtez-le d'abord."), "error")
         return
     try:
         campaign, job, ic_dir = ic_place()
     except Exception as err:  # signac, git of a new hors-campagne
-        app.notify("Condition initiale impossible : %s" % err, "error")
+        app.notify(tr("Condition initiale impossible : %s") % err, "error")
         return
     settings = run_settings(job) if job is not None else app.current_settings()
     physics = ic_physics(campaign)
     exe = settings.executable()
     if physics and exe and not exe_reads_physics_dir(exe):
-        app.notify("Refusé : %s ne lit pas la physique de la campagne (CANOP_PHYSICS_DIR) : recompilez canoP"
+        app.notify(tr("Refusé : %s ne lit pas la physique de la campagne (CANOP_PHYSICS_DIR) : recompilez canoP")
                    % settings.exe_name, "error")
         return
     try:
         _prepare_ic_dir(ic_dir, job)
     except OSError as err:
-        app.notify("Condition initiale impossible : %s" % err, "error")
+        app.notify(tr("Condition initiale impossible : %s") % err, "error")
         return
     env = settings.env_setup.rstrip("\n")
     if physics:
@@ -1878,15 +1926,18 @@ def generate_initial_condition():
         ic["previous"] = state.view_run or ""
     ic.update(dir=ic_dir, job=app.driver.jobs.get("run"), ini_path=state.ini_path or "", shown=True)
     show_dir(ic_dir)
-    label = "%s / %s / condition initiale" % (campaign, job.id[:8]) if job is not None else \
-        "%s / condition initiale" % campaign
+    label = tr("%s / %s / condition initiale") % (campaign, job.id[:8]) if job is not None else \
+        tr("%s / condition initiale") % campaign
     if getattr(app.ctrl, "journal_set_run", None):
         app.ctrl.journal_set_run(os.path.join(ic_dir, core.RUN_LOG), label)
     _resend_journal()
     state.log_tab = "run"
-    app.notify("Condition initiale seule (0 pas de temps, rien de commité), physique %s : %s. Elle s'affiche "
-               "dans Visualisation à la fin." % (os.path.relpath(physics, root()) if physics else "des sources",
-                                                 msg), "info")
+    if physics:
+        app.notify(tr("Condition initiale seule (0 pas de temps, rien de commité), physique %s : %s. Elle "
+                      "s'affiche dans Visualisation à la fin.") % (os.path.relpath(physics, root()), msg), "info")
+    else:
+        app.notify(tr("Condition initiale seule (0 pas de temps, rien de commité), physique des sources : %s. "
+                      "Elle s'affiche dans Visualisation à la fin.") % msg, "info")
     app.update_jobs()
 
 
@@ -1902,12 +1953,12 @@ def _ic_check():
     ic["job"] = None
     st = job.state
     if st != "finished":
-        app.notify("Condition initiale : %s, voir le Journal (%s)" % (st, os.path.join(ic["dir"], core.RUN_LOG)),
+        app.notify(tr("Condition initiale : %s, voir le Journal (%s)") % (st, os.path.join(ic["dir"], core.RUN_LOG)),
                    "error")
         return
     if (app.state.view_run or "") == ic["dir"] and not app.state.has_data:
         app.load_results(go_last=True, reset_camera=True, quiet=True)
-    app.notify("Condition initiale prête : onglet Visualisation (%s)." % ic["dir"], "success")
+    app.notify(tr("Condition initiale prête : onglet Visualisation (%s).") % ic["dir"], "success")
 
 
 def ic_back():
@@ -1937,7 +1988,7 @@ def import_build_runs():
     for src in old_build_runs():
         alive = core.slurm_jobs_alive(src)
         if alive:
-            errors.append("%s : job Slurm %s encore actif" % (os.path.basename(src), ", ".join(alive)))
+            errors.append(tr("%s : job Slurm %s encore actif") % (os.path.basename(src), ", ".join(alive)))
             continue
         ini = sorted(glob.glob(os.path.join(glob.escape(src), "*.ini")))[0]
         with open(ini, encoding="utf-8", errors="replace") as fd:
@@ -1950,7 +2001,7 @@ def import_build_runs():
             os.makedirs(os.path.dirname(job.path), exist_ok=True)
             os.rename(src, job.path)
         except OSError as err:
-            errors.append("%s : %s" % (os.path.basename(src), err))
+            errors.append(tr("%s : %s") % (os.path.basename(src), err))
             continue
         job.init()
         job.doc["ini"] = text
@@ -1959,8 +2010,10 @@ def import_build_runs():
             app.state.view_run = job.path
         moved += 1
     refresh()
-    app.notify("%d run(s) importé(s) dans %s%s" % (moved, OUTSIDE, (" ; " + " | ".join(errors)) if errors else ""),
-               "error" if errors else "success")
+    if errors:
+        app.notify(tr("%d run(s) importé(s) dans %s ; %s") % (moved, OUTSIDE, " | ".join(errors)), "error")
+    else:
+        app.notify(tr("%d run(s) importé(s) dans %s") % (moved, OUTSIDE), "success")
 
 
 # --------------------------------------------------------------------------
@@ -1974,46 +2027,48 @@ def run_header():
     v3, html, ctrl = app.v3, app.html, app.ctrl
     with html.Div(classes="d-flex align-center ga-3 flex-wrap"):
         run_buttons()
-        v3.VAutocomplete(label="Exemples fournis avec le code", v_model=("example_choice",), items=("examples",),
+        v3.VAutocomplete(label=tr("Exemples fournis avec le code"), v_model=("example_choice",), items=("examples",),
                          density="compact", hide_details=True, style="max-width: 380px; min-width: 260px",
                          update_modelValue=(ctrl.load_example, "[$event]"))
-        v3.VSelect(v_if="ini_text", v_model=("camp_target",), items=("camp_names",), label="Campagne",
+        v3.VSelect(v_if="ini_text", v_model=("camp_target",), items=("camp_names",), label=tr("Campagne"),
                    density="compact", hide_details=True, style="max-width: 220px; min-width: 160px")
-        v3.VBtn("Charger dans la campagne", v_if="ini_text", click=ctrl.add_to_campaign, size="small",
+        v3.VBtn(tr("Charger dans la campagne"), v_if="ini_text", click=ctrl.add_to_campaign, size="small",
                 variant="tonal", prepend_icon="mdi-plus-box-multiple",
-                title="Crée un nouveau run de cette campagne avec l'ini de l'éditeur")
+                title=tr("Crée un nouveau run de cette campagne avec l'ini de l'éditeur"))
     with html.Div(classes="text-caption mono mt-2", style="word-break: break-all"):
-        html.Div("Éditeur vide : choisissez un exemple, ou « Charger dans l'éditeur » un run d'une campagne.",
+        html.Div(tr("Éditeur vide : choisissez un exemple, ou « Charger dans l'éditeur » un run d'une campagne."),
                  v_if="!ini_text", classes="text-medium-emphasis")
         with html.Div(v_else_if="editor_run"):
             html.Span("Run {{ editor_run.campaign }} / {{ editor_run.short }}", classes="font-weight-bold")
-            html.Span(" — les modifications sont écrites dans {{ editor_run.ini }} ; « Lancer » relance ce run sur "
-                      "place.")
-            html.Div("Dernier lancement : canoP {{ editor_run.canop || '?' }}, physique {{ editor_run.physics }} "
-                     "(dépôt git de la campagne)", v_if="editor_run.physics", classes="text-medium-emphasis")
+            html.Span(tr(" — les modifications sont écrites dans {{ editor_run.ini }} ; « Lancer » relance ce run "
+                         "sur place."))
+            html.Div(tr("Dernier lancement : canoP {{ editor_run.canop || '?' }}, physique {{ editor_run.physics }} "
+                        "(dépôt git de la campagne)"), v_if="editor_run.physics", classes="text-medium-emphasis")
         with html.Div(v_else=True):
-            html.Span("Pas de run", classes="font-weight-bold")
-            html.Span("{{ ini_path ? ' (base : ' + ini_path + ')' : '' }} — chargez cet ini dans une campagne pour "
-                      "pouvoir le lancer.")
+            html.Span(tr("Pas de run"), classes="font-weight-bold")
+            html.Span(tr("{{ ini_path ? ' (base : ' + ini_path + ')' : '' }} — chargez cet ini dans une campagne "
+                         "pour pouvoir le lancer."))
     with html.Div(v_if="view_run && view_run.endsWith('/%s')" % IC_DIR, classes="d-flex align-center ga-2 mt-1"):
         v3.VIcon("mdi-grid", size="small", color="primary")
-        html.Span("Visualisation : la condition initiale seule (0 pas de temps, non versionnée), dans "
-                  "{{ view_run }}", classes="text-caption mono", style="word-break: break-all")
-        v3.VBtn("Revenir au run", click=ctrl.ic_back, size="x-small", variant="tonal", prepend_icon="mdi-arrow-left")
+        html.Span(tr("Visualisation : la condition initiale seule (0 pas de temps, non versionnée), dans "
+                     "{{ view_run }}"), classes="text-caption mono", style="word-break: break-all")
+        v3.VBtn(tr("Revenir au run"), click=ctrl.ic_back, size="x-small", variant="tonal",
+                prepend_icon="mdi-arrow-left")
     # execution of this run: the submission script, not the ini
     with html.Div(v_if="editor_run", classes="mt-3"):
-        html.Div("Exécution de ce run (script de soumission, pas l'ini) — vide : valeur par défaut, en gris",
+        html.Div(tr("Exécution de ce run (script de soumission, pas l'ini) — vide : valeur par défaut, en gris"),
                  classes="text-subtitle-2 mb-1")
         with html.Div(classes="d-flex ga-2 flex-wrap align-center"):
-            for key, label, width in (("nprocs", "Processus MPI", 130), ("omp_threads", "Threads OpenMP", 140),
-                                      ("nodes", "Nœuds", 100), ("time", "Durée (--time)", 150),
-                                      ("partition", "Partition", 160), ("gpus_per_task", "GPU / processus", 130)):
+            for key, label, width in (("nprocs", tr("Processus MPI"), 130), ("omp_threads", tr("Threads OpenMP"), 140),
+                                      ("nodes", tr("Nœuds"), 100), ("time", tr("Durée (--time)"), 150),
+                                      ("partition", "Partition", 160),
+                                      ("gpus_per_task", tr("GPU / processus"), 130)):
                 v3.VTextField(label=label, model_value=("run_launch.%s" % key,),
                               v_if="kokkos_is_gpu" if key == "gpus_per_task" else None,
                               update_modelValue="run_launch = Object.assign({}, run_launch, {%s: $event})" % key,
                               placeholder=("run_launch_defaults.%s" % key,), persistent_placeholder=True,
                               density="compact", hide_details=True, style="max-width: %dpx" % width)
-        html.Div("Demandé à Slurm : {{ run_launch_effective }}", v_if="run_launch_effective",
+        html.Div(tr("Demandé à Slurm : {{ run_launch_effective }}"), v_if="run_launch_effective",
                  classes="text-caption mt-1")
 
 
@@ -2021,17 +2076,17 @@ def run_buttons():
     """Build the buttons of the Run tab (launch, initial condition, stop) and the run state."""
     v3, html, ctrl = app.v3, app.html, app.ctrl
     with html.Div(classes="d-flex align-center ga-2"):
-        v3.VBtn("Lancer", click=ctrl.run_editor, prepend_icon="mdi-play", color="primary", size="small",
+        v3.VBtn(tr("Lancer"), click=ctrl.run_editor, prepend_icon="mdi-play", color="primary", size="small",
                 disabled=("!executable || !editor_run || run_state === 'running' || run_state === 'pending'",),
-                title="Relance sur place le run dont l'ini est dans l'éditeur")
-        v3.VBtn("Condition initiale", click=ctrl.run_ic, prepend_icon="mdi-grid", color="primary", variant="tonal",
-                size="small", disabled=("!executable || !ini_text || run_state === 'running' || "
-                                        "run_state === 'pending'",),
-                title="Calcule seulement la condition initiale raffinée de l'ini de l'éditeur (0 pas de temps), "
-                      "sans lancer le run ni versionner, et l'affiche dans Visualisation")
-        v3.VBtn("Arrêter", click=ctrl.stop_editor, prepend_icon="mdi-stop", color="error", variant="tonal",
+                title=tr("Relance sur place le run dont l'ini est dans l'éditeur"))
+        v3.VBtn(tr("Condition initiale"), click=ctrl.run_ic, prepend_icon="mdi-grid", color="primary",
+                variant="tonal", size="small", disabled=("!executable || !ini_text || run_state === 'running' || "
+                                                         "run_state === 'pending'",),
+                title=tr("Calcule seulement la condition initiale raffinée de l'ini de l'éditeur (0 pas de temps), "
+                         "sans lancer le run ni versionner, et l'affiche dans Visualisation"))
+        v3.VBtn(tr("Arrêter"), click=ctrl.stop_editor, prepend_icon="mdi-stop", color="error", variant="tonal",
                 size="small", disabled=("run_state !== 'running' && run_state !== 'pending'",))
-        v3.VChip("run : {{ run_state }}", v_show="run_state", size="small",
+        v3.VChip(tr("run : {{ run_state }}"), v_show="run_state", size="small",
                  color=("{finished: 'success', running: 'primary', pending: 'warning', failed: 'error', "
                         "cancelled: 'grey'}[run_state] || 'grey'",), variant="flat")
 
@@ -2126,44 +2181,45 @@ def campaign_tab():
     v3, html, ctrl = app.v3, app.html, app.ctrl
     with v3.VContainer(fluid=True, classes="pa-3 d-flex flex-column", style="height: 100%"):
         with html.Div(classes="d-flex align-center ga-2 mb-2"):
-            v3.VSelect(v_model=("camp_name",), items=("camp_names",), label="Campagne", density="compact",
-                       hide_details=True, style="max-width: 320px", no_data_text="aucune campagne")
-            v3.VBtn(icon="mdi-refresh", click=ctrl.camp_refresh, size="small", variant="text", title="Rafraîchir")
-            v3.VBtn("Nouvelle campagne", click="camp_new_dialog = true", size="small", variant="tonal",
+            v3.VSelect(v_model=("camp_name",), items=("camp_names",), label=tr("Campagne"), density="compact",
+                       hide_details=True, style="max-width: 320px", no_data_text=tr("aucune campagne"))
+            v3.VBtn(icon="mdi-refresh", click=ctrl.camp_refresh, size="small", variant="text", title=tr("Rafraîchir"))
+            v3.VBtn(tr("Nouvelle campagne"), click="camp_new_dialog = true", size="small", variant="tonal",
                     prepend_icon="mdi-plus")
-            v3.VBtn("Supprimer", click="camp_delete_dialog = true", size="small", variant="tonal", color="error",
+            v3.VBtn(tr("Supprimer"), click="camp_delete_dialog = true", size="small", variant="tonal", color="error",
                     prepend_icon="mdi-delete", disabled=("!camp_name || camp_name === camp_outside",),
-                    title="hors-campagne ne peut pas être supprimée")
-            v3.VBtn("Importer les runs de _build/runs ({{ camp_import_n }})", v_if="camp_import_n",
+                    title=tr("hors-campagne ne peut pas être supprimée"))
+            v3.VBtn(tr("Importer les runs de _build/runs ({{ camp_import_n }})"), v_if="camp_import_n",
                     click=ctrl.camp_import, size="small", variant="tonal", prepend_icon="mdi-import")
-            v3.VBtn("Préparer à nouveau ({{ camp_info.n_reset }})", v_if="camp_info && camp_info.n_reset",
+            v3.VBtn(tr("Préparer à nouveau ({{ camp_info.n_reset }})"), v_if="camp_info && camp_info.n_reset",
                     click="camp_reset_dialog = true", size="small", variant="tonal", prepend_icon="mdi-restore",
-                    title="Les runs soumis qui n'ont laissé aucun fichier (clone du dépôt, annulés avant de "
-                          "démarrer) redeviennent préparés")
+                    title=tr("Les runs soumis qui n'ont laissé aucun fichier (clone du dépôt, annulés avant de "
+                             "démarrer) redeviennent préparés"))
             v3.VSpacer()
-            v3.VBtn("Lancer les runs préparés ({{ camp_info ? camp_info.n_prepared : 0 }})",
+            v3.VBtn(tr("Lancer les runs préparés ({{ camp_info ? camp_info.n_prepared : 0 }})"),
                     v_if="!camp_info || !camp_info.outside",
                     click="camp_submit_dialog = true", size="small", color="primary",
                     prepend_icon="mdi-rocket-launch", disabled=("!camp_info || !camp_info.n_prepared",))
-            v3.VBtn("Arrêter ({{ camp_info ? camp_info.n_alive : 0 }})", click="camp_stop_dialog = true",
+            v3.VBtn(tr("Arrêter ({{ camp_info ? camp_info.n_alive : 0 }})"), click="camp_stop_dialog = true",
                     size="small", color="error", variant="tonal", prepend_icon="mdi-stop",
                     disabled=("!camp_info || !camp_info.n_alive",))
-        html.Div("{{ camp_info.n }} run(s) : {{ camp_info.counts }} — {{ camp_info.path }}", v_if="camp_info",
+        html.Div(tr("{{ camp_info.n }} run(s) : {{ camp_info.counts }} — {{ camp_info.path }}"), v_if="camp_info",
                  classes="text-caption mono", style="word-break: break-all")
         with html.Div(v_if="camp_info && camp_info.repo", classes="text-caption mb-2"):
-            html.Span("Dépôt git ", classes="font-weight-bold")
+            html.Span(tr("Dépôt git "), classes="font-weight-bold")
             html.Span("{{ camp_info.repo.branch }} {{ camp_info.repo.head_short }}", classes="mono",
                       title=("camp_info.repo.head",))
-            html.Span(" — physique ")
+            html.Span(tr(" — physique "))
             html.Span("{{ camp_info.repo.physics_short }}", classes="mono", title=("camp_info.repo.physics",))
             html.Span(" ({{ camp_info.repo.physics_dir }})", classes="mono text-medium-emphasis")
-            v3.VChip("{{ camp_info.repo.n_physics_changed }} fichier(s) de la physique modifié(s), commités au "
-                     "prochain lancement", v_if="camp_info.repo.n_physics_changed", size="x-small", color="warning",
-                     variant="tonal", classes="ml-1", title=("camp_info.repo.physics_changed.join('\\n')",))
-        html.Div("Pas de dépôt git pour cette campagne (créé au prochain lancement).",
+            v3.VChip(tr("{{ camp_info.repo.n_physics_changed }} fichier(s) de la physique modifié(s), commités au "
+                        "prochain lancement"), v_if="camp_info.repo.n_physics_changed", size="x-small",
+                     color="warning", variant="tonal", classes="ml-1",
+                     title=("camp_info.repo.physics_changed.join('\\n')",))
+        html.Div(tr("Pas de dépôt git pour cette campagne (créé au prochain lancement)."),
                  v_if="camp_info && !camp_info.repo", classes="text-caption text-medium-emphasis mb-2")
-        html.Div("Créez une campagne : l'ini de l'éditeur sert de base, et vous indiquez les paramètres à faire "
-                 "varier.", v_if="!camp_names.length", classes="text-caption text-medium-emphasis")
+        html.Div(tr("Créez une campagne : l'ini de l'éditeur sert de base, et vous indiquez les paramètres à faire "
+                    "varier."), v_if="!camp_names.length", classes="text-caption text-medium-emphasis")
         with html.Div(classes="d-flex ga-3", style="flex: 1 1 auto; min-height: 0", v_if="camp_info"):
             # jobs
             with v3.VCard(variant="outlined", classes="scroll-pane", style="flex: 1 1 60%; min-width: 0"):
@@ -2172,7 +2228,7 @@ def campaign_tab():
                         with html.Tr():
                             html.Th("Run")
                             html.Th("{{ c }}", v_for="c in camp_columns", key="c", classes="mono")
-                            for title in ("État", "Sorties", "t"):
+                            for title in (tr("État"), tr("Sorties"), "t"):
                                 html.Th(title)
                     with html.Tbody():
                         with html.Tr(v_for="r in camp_jobs", key="r.id", click=(ctrl.camp_select_job, "[r.id]"),
@@ -2181,34 +2237,34 @@ def campaign_tab():
                             with html.Td(classes="mono text-caption"):
                                 html.Span("{{ r.short }}")
                                 v3.VIcon("mdi-eye", v_if="r.path === view_run", size="x-small", color="primary",
-                                         classes="ml-1", title="affiché dans la visualisation")
+                                         classes="ml-1", title=tr("affiché dans la visualisation"))
                             html.Td("{{ v }}", v_for="(v, i) in r.values", key="i", classes="mono")
                             with html.Td():
-                                v3.VChip("{{ r.state }}", color=("r.color",), size="x-small", variant="flat")
+                                v3.VChip("{{ r.state_label }}", color=("r.color",), size="x-small", variant="flat")
                             html.Td("{{ r.n_outputs }}", classes="text-right")
                             html.Td("{{ r.t }}", classes="mono text-right")
             # selected job
             with v3.VCard(variant="outlined", classes="pa-3 scroll-pane", style="flex: 1 1 40%; min-width: 0"):
-                html.Div("Sélectionnez un run de la campagne.", v_if="!camp_detail",
+                html.Div(tr("Sélectionnez un run de la campagne."), v_if="!camp_detail",
                          classes="text-caption text-medium-emphasis")
                 with html.Div(v_if="camp_detail"):
                     with html.Div(classes="d-flex align-center ga-2 mb-1"):
                         html.Span("{{ camp_detail.short }}", classes="text-subtitle-1 font-weight-bold mono")
-                        v3.VChip("{{ camp_detail.state }}", color=("camp_detail.color",), size="small",
+                        v3.VChip("{{ camp_detail.state_label }}", color=("camp_detail.color",), size="small",
                                  variant="flat")
                         v3.VChip("job {{ camp_detail.job_id }}", v_if="camp_detail.job_id", size="small",
                                  variant="outlined")
                     html.Div("{{ camp_detail.path }}", classes="text-caption mono mb-2",
                              style="word-break: break-all")
-                    html.Div("{{ camp_detail.n_outputs }} sortie(s){{ camp_detail.t ? ', dernière à t = ' + "
-                             "camp_detail.t : '' }}"
-                             "{{ camp_detail.launched ? ' — lancé le ' + camp_detail.launched : '' }}",
+                    html.Div(tr("{{ camp_detail.n_outputs }} sortie(s){{ camp_detail.t ? ', dernière à t = ' + "
+                                "camp_detail.t : '' }}"
+                                "{{ camp_detail.launched ? ' — lancé le ' + camp_detail.launched : '' }}"),
                              classes="text-caption mb-1")
                     with html.Div(v_if="camp_detail.canop", classes="text-caption mb-2"):
                         html.Span("canoP ", classes="font-weight-bold")
                         html.Span("{{ camp_detail.canop.short }}", classes="mono", title=("camp_detail.canop.commit",))
                         html.Span(" ({{ camp_detail.canop.branch }})", v_if="camp_detail.canop.branch")
-                        v3.VChip("{{ camp_detail.canop.n_modified }} fichier(s) modifié(s)",
+                        v3.VChip(tr("{{ camp_detail.canop.n_modified }} fichier(s) modifié(s)"),
                                  v_if="camp_detail.canop.n_modified", size="x-small", color="warning",
                                  variant="tonal", classes="ml-1",
                                  title=("camp_detail.canop.modified.join('\\n')",))
@@ -2217,25 +2273,28 @@ def campaign_tab():
                         html.Div("{{ camp_detail.canop.source }}{{ camp_detail.canop.time ? ', ' + "
                                  "camp_detail.canop.time : '' }}", classes="text-medium-emphasis")
                     with html.Div(v_if="camp_detail.physics", classes="text-caption mb-2"):
-                        html.Span("physique ", classes="font-weight-bold")
+                        html.Span(tr("physique "), classes="font-weight-bold")
                         html.Span("{{ camp_detail.physics.short }}", classes="mono",
                                   title=("camp_detail.physics.commit",))
-                        html.Span(" (dépôt git de la campagne {{ camp_detail.physics.campaign }}, copiée dans "
-                                  "canoP_physics/ du run)")
-                    html.Div("Version de canoP : {{ camp_detail.state === 'préparé' ? 'pas encore lancé' : "
-                             "'non enregistrée (lancé avant que le studio la note)' }}.", v_if="!camp_detail.canop",
+                        html.Span(tr(" (dépôt git de la campagne {{ camp_detail.physics.campaign }}, copiée dans "
+                                     "canoP_physics/ du run)"))
+                    # state: the French run state, not its label
+                    html.Div(tr("Version de canoP : pas encore lancé."),
+                             v_if="!camp_detail.canop && camp_detail.state === 'préparé'",
                              classes="text-caption text-medium-emphasis mb-2")
+                    html.Div(tr("Version de canoP : non enregistrée (lancé avant que le studio la note)."),
+                             v_else_if="!camp_detail.canop", classes="text-caption text-medium-emphasis mb-2")
                     with html.Div(classes="d-flex ga-2 mb-3"):
                         with v3.VBtn(click=(ctrl.camp_show, "[camp_detail.id]"), color="primary", size="small",
-                                     title="Ce run dans les onglets Run (son ini), Journal et Visualisation"):
+                                     title=tr("Ce run dans les onglets Run (son ini), Journal et Visualisation")):
                             v3.VIcon("mdi-file-cog", size="small", classes="mr-1")
                             v3.VIcon("mdi-text-box-outline", size="small", classes="mr-1")
                             v3.VIcon("mdi-cube-outline", size="small", classes="mr-2")
-                            html.Span("Visualiser")
-                        v3.VBtn("Supprimer", click="camp_job_delete_dialog = true", size="small",
+                            html.Span(tr("Visualiser"))
+                        v3.VBtn(tr("Supprimer"), click="camp_job_delete_dialog = true", size="small",
                                 variant="tonal", color="error", prepend_icon="mdi-delete")
-                    html.Div("{{ camp_info.outside ? 'Ce run' : "
-                             "'Paramètres de ce run (différences avec l\\'ini de base)' }}",
+                    html.Div(tr("Ce run"), v_if="camp_info.outside", classes="text-subtitle-2 mb-1")
+                    html.Div(tr("Paramètres de ce run (différences avec l'ini de base)"), v_else=True,
                              classes="text-subtitle-2 mb-1")
                     with v3.VTable(density="compact"):
                         with html.Tbody():
@@ -2243,92 +2302,92 @@ def campaign_tab():
                                 html.Td("{{ p.name }}", classes="mono")
                                 html.Td("{{ p.value }}", classes="mono font-weight-bold")
                     with html.Div(v_if="camp_detail.metrics && camp_detail.metrics.length", classes="mt-3"):
-                        html.Div("Métriques (python project.py run -o metrics)", classes="text-subtitle-2 mb-1")
+                        html.Div(tr("Métriques (python project.py run -o metrics)"), classes="text-subtitle-2 mb-1")
                         with v3.VTable(density="compact"):
                             with html.Tbody():
                                 with html.Tr(v_for="m in camp_detail.metrics", key="m.name"):
                                     html.Td("{{ m.name }}", classes="mono")
                                     html.Td("{{ m.value }}", classes="mono")
-                    html.Div("Base : {{ camp_info.base }}", v_if="camp_info.base",
+                    html.Div(tr("Base : {{ camp_info.base }}"), v_if="camp_info.base",
                              classes="text-caption mono mt-2", style="word-break: break-all")
     # new campaign
     with v3.VDialog(v_model=("camp_new_dialog",), max_width=640):
         with v3.VCard():
-            v3.VCardTitle("Nouvelle campagne")
+            v3.VCardTitle(tr("Nouvelle campagne"))
             with v3.VCardText():
-                html.Div("Base : l'ini de l'éditeur ({{ ini_path || 'sans fichier' }}).", classes="text-caption mb-3",
-                         style="word-break: break-all")
-                v3.VTextField(v_model=("camp_new_name",), label="Nom (lettres, chiffres, - et _)",
+                html.Div(tr("Base : l'ini de l'éditeur ({{ ini_path || 'sans fichier' }})."),
+                         classes="text-caption mb-3", style="word-break: break-all")
+                v3.VTextField(v_model=("camp_new_name",), label=tr("Nom (lettres, chiffres, - et _)"),
                               density="compact", classes="mb-3")
-                v3.VTextarea(v_model=("camp_new_sweep",), label="Paramètres à faire varier", rows=5,
+                v3.VTextarea(v_model=("camp_new_sweep",), label=tr("Paramètres à faire varier"), rows=5,
                              classes="mono", placeholder="hydro.cfl = 0.4, 0.6, 0.8\namr.level_max = 4, 5",
                              persistent_placeholder=True,
-                             hint="une ligne par paramètre : section.clé = v1, v2, … (produit cartésien)",
+                             hint=tr("une ligne par paramètre : section.clé = v1, v2, … (produit cartésien)"),
                              persistent_hint=True)
                 html.Div("{{ camp_new_preview }}", classes="text-caption mt-3")
             with v3.VCardActions():
                 v3.VSpacer()
-                v3.VBtn("Annuler", click="camp_new_dialog = false", variant="text")
-                v3.VBtn("Créer", click=ctrl.camp_create, color="primary", variant="flat")
+                v3.VBtn(tr("Annuler"), click="camp_new_dialog = false", variant="text")
+                v3.VBtn(tr("Créer"), click=ctrl.camp_create, color="primary", variant="flat")
     # stop the campaign
     with v3.VDialog(v_model=("camp_stop_dialog",), max_width=520):
         with v3.VCard():
-            v3.VCardTitle("Arrêter {{ camp_info ? camp_info.n_alive : 0 }} run(s) ?")
+            v3.VCardTitle(tr("Arrêter {{ camp_info ? camp_info.n_alive : 0 }} run(s) ?"))
             with v3.VCardText():
-                html.Div("Les runs de {{ camp_name }} en file ou en cours sont annulés (scancel). Leurs fichiers "
-                         "restent.")
+                html.Div(tr("Les runs de {{ camp_name }} en file ou en cours sont annulés (scancel). Leurs fichiers "
+                            "restent."))
             with v3.VCardActions():
                 v3.VSpacer()
-                v3.VBtn("Annuler", click="camp_stop_dialog = false", variant="text")
-                v3.VBtn("Arrêter", click=ctrl.camp_stop, color="error", variant="flat")
+                v3.VBtn(tr("Annuler"), click="camp_stop_dialog = false", variant="text")
+                v3.VBtn(tr("Arrêter"), click=ctrl.camp_stop, color="error", variant="flat")
     # delete one run
     with v3.VDialog(v_model=("camp_job_delete_dialog",), max_width=560):
         with v3.VCard():
-            v3.VCardTitle("Supprimer le run {{ camp_detail ? camp_detail.short : '' }} ?")
+            v3.VCardTitle(tr("Supprimer le run {{ camp_detail ? camp_detail.short : '' }} ?"))
             with v3.VCardText():
-                html.Div("Le run et ses sorties seront supprimés définitivement (annulé d'abord s'il est encore "
-                         "dans Slurm) :")
+                html.Div(tr("Le run et ses sorties seront supprimés définitivement (annulé d'abord s'il est encore "
+                            "dans Slurm) :"))
                 html.Div("{{ camp_detail ? camp_detail.path : '' }}", classes="mono my-2",
                          style="word-break: break-all")
             with v3.VCardActions():
                 v3.VSpacer()
-                v3.VBtn("Annuler", click="camp_job_delete_dialog = false", variant="text")
-                v3.VBtn("Supprimer", click=(ctrl.camp_delete_job, "[camp_detail.id]"), color="error",
+                v3.VBtn(tr("Annuler"), click="camp_job_delete_dialog = false", variant="text")
+                v3.VBtn(tr("Supprimer"), click=(ctrl.camp_delete_job, "[camp_detail.id]"), color="error",
                         variant="flat")
     # delete the campaign
     with v3.VDialog(v_model=("camp_delete_dialog",), max_width=560):
         with v3.VCard():
-            v3.VCardTitle("Supprimer la campagne {{ camp_name }} ?")
+            v3.VCardTitle(tr("Supprimer la campagne {{ camp_name }} ?"))
             with v3.VCardText():
-                html.Div("La campagne et ses {{ camp_info ? camp_info.n : 0 }} run(s), sorties comprises, seront "
-                         "supprimés définitivement :")
+                html.Div(tr("La campagne et ses {{ camp_info ? camp_info.n : 0 }} run(s), sorties comprises, seront "
+                            "supprimés définitivement :"))
                 html.Div("{{ camp_info ? camp_info.path : '' }}", classes="mono my-2", style="word-break: break-all")
-                html.Div("Les runs encore en file ou en cours dans Slurm sont d'abord annulés (scancel).",
+                html.Div(tr("Les runs encore en file ou en cours dans Slurm sont d'abord annulés (scancel)."),
                          classes="text-caption")
             with v3.VCardActions():
                 v3.VSpacer()
-                v3.VBtn("Annuler", click="camp_delete_dialog = false", variant="text")
-                v3.VBtn("Supprimer", click=ctrl.camp_delete, color="error", variant="flat")
+                v3.VBtn(tr("Annuler"), click="camp_delete_dialog = false", variant="text")
+                v3.VBtn(tr("Supprimer"), click=ctrl.camp_delete, color="error", variant="flat")
     # prepare again the runs submitted without any file
     with v3.VDialog(v_model=("camp_reset_dialog",), max_width=560):
         with v3.VCard():
-            v3.VCardTitle("Préparer à nouveau {{ camp_info ? camp_info.n_reset : 0 }} run(s) ?")
+            v3.VCardTitle(tr("Préparer à nouveau {{ camp_info ? camp_info.n_reset : 0 }} run(s) ?"))
             with v3.VCardText():
-                html.Div("Les runs de {{ camp_name }} soumis qui n'ont laissé aucun fichier (ni journal, ni "
-                         "sortie : un clone du dépôt de la campagne, ou annulés avant de démarrer) redeviennent "
-                         "préparés. Leur lancement précédent reste dans leur document (history).")
+                html.Div(tr("Les runs de {{ camp_name }} soumis qui n'ont laissé aucun fichier (ni journal, ni "
+                            "sortie : un clone du dépôt de la campagne, ou annulés avant de démarrer) redeviennent "
+                            "préparés. Leur lancement précédent reste dans leur document (history)."))
             with v3.VCardActions():
                 v3.VSpacer()
-                v3.VBtn("Annuler", click="camp_reset_dialog = false", variant="text")
-                v3.VBtn("Préparer", click=ctrl.camp_reset, color="primary", variant="flat")
+                v3.VBtn(tr("Annuler"), click="camp_reset_dialog = false", variant="text")
+                v3.VBtn(tr("Préparer"), click=ctrl.camp_reset, color="primary", variant="flat")
     # submission
     with v3.VDialog(v_model=("camp_submit_dialog",), max_width=520):
         with v3.VCard():
-            v3.VCardTitle("Lancer {{ camp_info ? camp_info.n_prepared : 0 }} run(s) ?")
+            v3.VCardTitle(tr("Lancer {{ camp_info ? camp_info.n_prepared : 0 }} run(s) ?"))
             with v3.VCardText():
-                html.Div("Chaque run préparé de la campagne {{ camp_name }} est soumis à Slurm avec les réglages "
-                         "du panneau Exécution (processus, options #SBATCH).")
+                html.Div(tr("Chaque run préparé de la campagne {{ camp_name }} est soumis à Slurm avec les réglages "
+                            "du panneau Exécution (processus, options #SBATCH)."))
             with v3.VCardActions():
                 v3.VSpacer()
-                v3.VBtn("Annuler", click="camp_submit_dialog = false", variant="text")
-                v3.VBtn("Lancer", click=ctrl.camp_submit, color="primary", variant="flat")
+                v3.VBtn(tr("Annuler"), click="camp_submit_dialog = false", variant="text")
+                v3.VBtn(tr("Lancer"), click=ctrl.camp_submit, color="primary", variant="flat")

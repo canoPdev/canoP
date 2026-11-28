@@ -8,20 +8,21 @@ SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 canoP studio is a web application, built with [trame](https://kitware.github.io/trame/), to prepare,
 build, run and look at canoP simulations from a browser. It runs on a login node: the meshes are drawn
-by the browser (vtk.js), the server needs neither a GPU nor OpenGL. Its interface is in French.
+by the browser (vtk.js), the server needs neither a GPU nor OpenGL. Its interface is in English or
+French: the FR/EN switch of the top bar, saved in its settings (new installations start in English).
 
 - **Run**: load an example of `settings/` or the input file of a run, edit it key by key or as
   text. Each key shows, under the mouse, its role, its type, its default value and, for the options
   of the model, the valid values and the summary of the chosen file; keys that canoP never reads are
   flagged. Launch the run, or compute only its refined initial
-  condition (**Condition initiale**).
-- **Campagne**: parameter studies, see {doc}`campaigns`.
-- **Visualisation**: fields and colour maps, the AMR mesh, velocity arrows, streamlines, time
+  condition (**Initial condition**).
+- **Campaign**: parameter studies, see {doc}`campaigns`.
+- **View**: fields and colour maps, the AMR mesh, velocity arrows, streamlines, time
   slider, slices or outer surface in 3D, updated while the run writes its outputs. The view and the
   derived fields of each run are Python files of the run (`canoP_view.py`, `canoP_fields.py`),
   reloaded when they are saved.
-- **Journal**: the logs of the build and of the run, while they are written.
-- **Analyse**: the analysis of a campaign (`analysis.py` of the campaign).
+- **Log**: the logs of the build and of the run, while they are written.
+- **Analysis**: the analysis of a campaign (`analysis.py` of the campaign).
 
 The settings panel holds the build settings (sources, build directory, dimension, Kokkos backend and
 architectures, environment, CMake options, build on this node or as a Slurm job) and the run settings
@@ -86,8 +87,8 @@ in `<canoP>/.local/canop-studio/venv` when `.local/canop-studio` exists, else in
 The script prints the addresses to open, with a key:
 
 ```text
-via code-server : http://127.0.0.1:8080/proxy/8090/index.html?secret=...
-direct          : http://localhost:8090/index.html?secret=...
+via code-server: http://127.0.0.1:8080/proxy/8090/index.html?secret=...
+direct:          http://localhost:8090/index.html?secret=...
 ```
 
 From code-server on the same node, open the first one. Otherwise open an ssh tunnel

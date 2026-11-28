@@ -23,6 +23,7 @@ update_overlays, its representation in view_tab, and its matplotlib drawing in d
 """
 
 import numpy as np
+from canop_i18n import tr, tr_js  # texts of the studio in its language (French or English)
 
 app = None
 
@@ -201,19 +202,20 @@ def view_tab():
     with html.Div(classes="d-flex flex-column", style="height: 100%"):
         with v3.VToolbar(density="compact", color="surface", classes="px-2 border-b"):
             v3.VSelect(v_model=("field",), items=("fields",), density="compact", hide_details=True,
-                       label="Champ", style="max-width: 200px", classes="mr-2")
+                       label=tr("Champ"), style="max-width: 200px", classes="mr-2")
             v3.VSelect(v_model=("preset",), items=("presets",), density="compact", hide_details=True,
-                       label="Palette", style="max-width: 210px", classes="mr-2")
-            v3.VCheckbox(v_model=("show_edges",), label="Maillage", density="compact", hide_details=True)
-            v3.VCheckbox(v_model=("auto_range",),label="Échelle auto", density="compact", hide_details=True)
-            v3.VCheckbox(v_model=("show_arrows",), label="Vitesse", density="compact", hide_details=True,
-                         title="Flèches de la vitesse dans le plan (domaine 2D ou coupe 3D)")
+                       label=tr("Palette"), style="max-width: 210px", classes="mr-2")
+            v3.VCheckbox(v_model=("show_edges",), label=tr("Maillage"), density="compact", hide_details=True)
+            v3.VCheckbox(v_model=("auto_range",), label=tr("Échelle auto"), density="compact", hide_details=True)
+            v3.VCheckbox(v_model=("show_arrows",), label=tr("Vitesse"), density="compact", hide_details=True,
+                         title=tr("Flèches de la vitesse dans le plan (domaine 2D ou coupe 3D)"))
             v3.VTextField(v_if="show_arrows", model_value=("arrow_density",),
                           update_modelValue="arrow_density = Math.max(2, Math.min(200, parseInt($event) || 25))",
-                          type="number", label="Flèches", density="compact", hide_details=True,
-                          style="max-width: 90px", classes="mr-2", title="Nombre de flèches sur le grand côté")
+                          type="number", label=tr("Flèches"), density="compact", hide_details=True,
+                          style="max-width: 90px", classes="mr-2", title=tr("Nombre de flèches sur le grand côté"))
             v3.VSelect(v_if="dim === 3", v_model=("view_mode",),
-                       items=("[{title: 'Coupe', value: 'slice'}, {title: 'Surface', value: 'surface'}]",),
+                       items=("[{title: %s, value: 'slice'}, {title: %s, value: 'surface'}]"
+                              % (tr_js("Coupe"), tr_js("Surface")),),
                        density="compact", hide_details=True, style="max-width: 130px", classes="mr-2")
             with v3.VBtnToggle(v_if="dim === 3 && view_mode === 'slice'", v_model=("slice_axis",),
                                mandatory=True, density="compact", variant="outlined", divided=True):
@@ -261,19 +263,19 @@ def view_tab():
                                   blur=(ctrl.set_range, "[color_range[0], $event.target.value]"),
                                   keyup_enter="$event.target.blur()", **BLUR)
             v3.VAlert(
-                "Aucun résultat pour ce run : lancez-le depuis l'onglet Run ou la campagne.",
+                tr("Aucun résultat pour ce run : lancez-le depuis l'onglet Run ou la campagne."),
                 v_if="!has_data", type="info", variant="tonal", classes="ma-4",
                 style="position: absolute; top: 0; left: 0; right: 0",
             )
         with v3.VToolbar(density="compact", color="surface", classes="px-2 border-t"):
             v3.VBtn(icon=("anim_playing ? 'mdi-pause' : 'mdi-play'",), click="anim_playing = !anim_playing",
                     size="small", variant="text", disabled=("time_values.length < 2",),
-                    title="Lire les pas de temps")
+                    title=tr("Lire les pas de temps"))
             v3.VSlider(v_model=("time_index",), min=0, max=("Math.max(time_values.length - 1, 0)",), step=1,
                        density="compact", hide_details=True, classes="mx-2",
                        disabled=("time_values.length < 2",))
             html.Span("{{ time_label }}", classes="text-caption mono mr-3", style="min-width: 170px")
-            v3.VSelect(v_model=("anim_fps",), items=("[2, 4, 8, 12, 20]",), label="images/s", density="compact",
+            v3.VSelect(v_model=("anim_fps",), items=("[2, 4, 8, 12, 20]",), label=tr("images/s"), density="compact",
                        hide_details=True, style="max-width: 100px", classes="mr-2")
-            v3.VCheckbox(v_model=("follow",), label="Suivre le run", density="compact", hide_details=True)
-            html.Span("{{ n_cells }} cellules", v_if="has_data", classes="text-caption ml-2")
+            v3.VCheckbox(v_model=("follow",), label=tr("Suivre le run"), density="compact", hide_details=True)
+            html.Span(tr("{{ n_cells }} cellules"), v_if="has_data", classes="text-caption ml-2")

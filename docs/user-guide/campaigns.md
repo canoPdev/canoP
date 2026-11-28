@@ -13,7 +13,7 @@ The runs of the **Run** tab belong to the campaign `hors-campagne`.
 
 ## Making and launching a campaign
 
-In the **Campagne** tab, give a name, a base input file and one line per varied parameter:
+In the **Campaign** tab, give a name, a base input file and one line per varied parameter:
 
 ```text
 simulation.cfl = 0.4, 0.6, 0.8
@@ -23,14 +23,14 @@ launch.nprocs = 4, 8
 
 The campaign holds one run per combination (here 18). `launch.*` keys vary the execution of the run
 (`nprocs`, `omp_threads`, `nodes`, `time`, `partition`, `gpus_per_task`) instead of its input file.
-Runs can be added later. **Lancer les runs préparés** submits the prepared runs as Slurm jobs
+Runs can be added later. **Launch the prepared runs** submits the prepared runs as Slurm jobs
 (signac-flow, `project.py` of the campaign). Before submitting, the studio checks the limits set in
 its settings: runs per submission, runs per campaign, nodes, cores and GPUs per run, core-hours and
 GPU-hours per submission.
 
-The table of the campaign shows the state of each run (préparé, en file, en cours, terminé,
-interrompu, échoué), its parameters and its metrics; a run can be shown in the Visualisation or loaded
-in the editor of the Run tab. `analysis.py` of the campaign defines the plots of the **Analyse** tab.
+The table of the campaign shows the state of each run (prepared, queued, running, finished,
+interrupted, failed), its parameters and its metrics; a run can be shown in the View tab or loaded in
+the editor of the Run tab. `analysis.py` of the campaign defines the plots of the **Analysis** tab.
 
 ## Physics and versioning
 
@@ -53,13 +53,13 @@ studio.
 
 The `README.md` of each campaign explains it: build canoP at the commit written in the input files,
 clone the repository of the campaign into `_campaigns/<campaign>` of that canoP (switch to a branch
-to start from an older commit), then **Préparer à nouveau** puts back the runs submitted in the
-original campaign in the prepared state, and **Lancer les runs préparés** runs them again.
+to start from an older commit), then **Prepare again** puts back the runs submitted in the
+original campaign in the prepared state, and **Launch the prepared runs** runs them again.
 
 ## Initial condition only
 
-The **Condition initiale** button of the Run tab runs the input file of the editor without any time
-step (`simulation.nstepmax = 0`) and shows the refined initial condition in the Visualisation. The run
+The **Initial condition** button of the Run tab runs the input file of the editor without any time
+step (`simulation.nstepmax = 0`) and shows the refined initial condition in the View tab. The run
 is not launched and nothing is committed: the output goes to `<run>/condition_initiale/` (ignored by
 the repository of the campaign), with the current physics of the campaign. **Revenir au run** shows the
 outputs of the run again.

@@ -22,6 +22,8 @@ import importlib.util
 import os
 import shutil
 
+from canop_i18n import tr
+
 app = None  # the canop_app module, set by bind()
 
 TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_view")
@@ -162,7 +164,7 @@ def module(name):
             mod.app = app
             entry["module"] = mod
         except Exception as err:
-            _report(name, "Erreur dans %s : %s: %s" % (path, type(err).__name__, err))
+            _report(name, tr("Erreur dans %s : %s: %s") % (path, type(err).__name__, err))
             if previous is None:  # nothing to keep: the template
                 spec = importlib.util.spec_from_file_location("canop_run_template",
                                                               os.path.join(TEMPLATE_DIR, name))
@@ -200,7 +202,8 @@ def update_overlays(data):
     try:
         module(VIEW_FILE).update_overlays(data)
     except Exception as err:
-        _report(VIEW_FILE, "Erreur dans %s : %s: %s" % (_loaded[VIEW_FILE].get("path"), type(err).__name__, err))
+        _report(VIEW_FILE, tr("Erreur dans %s : %s: %s") % (_loaded[VIEW_FILE].get("path"),
+                                                            type(err).__name__, err))
 
 
 def draw_overlays_mpl(ax, dims):
@@ -213,7 +216,8 @@ def derived_fields(f):
     try:
         return module(FIELDS_FILE).derived_fields(f) or {}
     except Exception as err:
-        _report(FIELDS_FILE, "Erreur dans %s : %s: %s" % (_loaded[FIELDS_FILE].get("path"), type(err).__name__, err))
+        _report(FIELDS_FILE, tr("Erreur dans %s : %s: %s") % (_loaded[FIELDS_FILE].get("path"),
+                                                              type(err).__name__, err))
         return {}
 
 
@@ -269,9 +273,9 @@ async def _watch(token):
                 if app.results.reader is not None and app.state.has_data:
                     app.update_view()
                 if not new_run:
-                    app.notify("Visualisation du run rechargée", "success")
+                    app.notify(tr("Visualisation du run rechargée"), "success")
         except Exception as err:  # keep watching
-            app.notify("Rechargement de la visualisation impossible : %s: %s" % (type(err).__name__, err),
+            app.notify(tr("Rechargement de la visualisation impossible : %s: %s") % (type(err).__name__, err),
                        "error")
 
 

@@ -23,6 +23,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import canop_core as core  # noqa: E402
+import canop_i18n as i18n  # noqa: E402
+from canop_i18n import tr, tr_js  # noqa: E402
 import canop_fields  # noqa: E402
 import canop_analysis  # noqa: E402
 import canop_campaign  # noqa: E402
@@ -190,16 +192,22 @@ def on_main_tab(main_tab, **_):
         canop_campaign.refresh()
 
 
-@state.change("view_run")
-def on_view_run(view_run, **_):
-    """Show another run: update its name and path, and load its results."""
-    state.view_run_path = viewed_run_dir()
+def view_run_label(view_run):
+    """Name of the run shown in the top bar: <campaign> / <id> for a run of a campaign, else its directory."""
     parts = view_run.rstrip("/").split(os.sep) if view_run else []
     ic = parts[-1:] == ["condition_initiale"]  # the initial condition alone of a run (Run tab)
     if ic:
         parts = parts[:-1]
-    state.view_run_name = ("%s / %s" % (parts[-3], parts[-1][:8]) if len(parts) > 3 and parts[-2] == "workspace"
-                           else (parts[-1] if parts else "")) + (" / condition initiale" if ic else "")
+    name = ("%s / %s" % (parts[-3], parts[-1][:8]) if len(parts) > 3 and parts[-2] == "workspace"
+            else (parts[-1] if parts else ""))
+    return tr("%s / condition initiale") % name if ic else name
+
+
+@state.change("view_run")
+def on_view_run(view_run, **_):
+    """Show another run: update its name and path, and load its results."""
+    state.view_run_path = viewed_run_dir()
+    state.view_run_name = view_run_label(view_run)
     results.forget()
     state.has_data = False
     state.time_values = []
@@ -258,7 +266,7 @@ def load_ini(path=None):
     if path and not os.path.isabs(path):
         path = os.path.join(current_settings().source, path)
     if not os.path.isfile(path):
-        notify("Fichier introuvable : %s" % path, "error")
+        notify(tr("Fichier introuvable : %s") % path, "error")
         return
     with open(path, encoding="utf-8", errors="replace") as fd:
         text = fd.read()
@@ -268,7 +276,7 @@ def load_ini(path=None):
     state.ini_dirty = False
     state.view_run = ""
     save_settings()
-    notify("Chargé : %s" % path, "success")
+    notify(tr("Chargé : %s") % path, "success")
 
 
 @ctrl.add("load_example")
@@ -283,7 +291,7 @@ def save_ini():
     """Write the ini of the editor to its path."""
     path = os.path.expanduser(state.ini_path or "")
     if not path:
-        notify("Indiquez un chemin pour le fichier ini", "warning")
+        notify(tr("Indiquez un chemin pour le fichier ini"), "warning")
         return
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -291,12 +299,12 @@ def save_ini():
             text = state.ini_text or ""
             fd.write(text if text.endswith("\n") else text + "\n")
     except OSError as err:
-        notify("Écriture impossible : %s" % err, "error")
+        notify(tr("Écriture impossible : %s") % err, "error")
         return
     state.ini_saved = state.ini_text
     state.ini_dirty = False
     save_settings()
-    notify("Enregistré : %s" % path, "success")
+    notify(tr("Enregistré : %s") % path, "success")
 
 
 @ctrl.add("set_param")
@@ -323,7 +331,7 @@ def add_param():
     section = (state.new_section or "").strip().lower()
     key = (state.new_key or "").strip()
     if not section or not key:
-        notify("Section et clé requises", "warning")
+        notify(tr("Section et clé requises"), "warning")
         return
     value = state.new_value or ""
     if value == "":
@@ -373,18 +381,34 @@ def on_backend(s_kokkos_backend, **_):
     select_backend(s_kokkos_backend)
 
 
+_kokkos = {"options": None}  # core.kokkos_options of the sources, read by kokkos_choices
+
+
+def kokkos_texts():
+    """Menus of the Kokkos architectures and lines of the Slurm partitions, in the current language.
+
+    {} until kokkos_choices has read the Kokkos sources (language_texts).
+    """
+    o = _kokkos["options"]
+    if o is None:
+        return {}
+    none = [{"title": tr("aucune (défaut du compilateur)"), "value": ""}]
+    return {
+        "kokkos_arch_host_items": none + [{"title": "%s — %s" % (n, l), "value": n} for n, l in o["host"]],
+        "kokkos_arch_gpu_items": {b: none + [{"title": "%s — %s" % (n, l), "value": n} for n, l in o.get(b, [])]
+                                  for b in core.GPU_BACKENDS},
+        "slurm_partitions": core.slurm_partitions_text(),  # sinfo is read once
+    }
+
+
 def kokkos_choices(source):
     """Fill the menus of the Kokkos backend and architectures, and the list of Slurm partitions.
 
     The architectures are read in the Kokkos sources.
     """
-    o = core.kokkos_options(source)
-    none = [{"title": "aucune (défaut du compilateur)", "value": ""}]
-    state.kokkos_backends = o["backends"]
-    state.kokkos_arch_host_items = none + [{"title": "%s — %s" % (n, l), "value": n} for n, l in o["host"]]
-    state.kokkos_arch_gpu_items = {b: none + [{"title": "%s — %s" % (n, l), "value": n} for n, l in o.get(b, [])]
-                                   for b in core.GPU_BACKENDS}
-    state.slurm_partitions = core.slurm_partitions_text()
+    _kokkos["options"] = core.kokkos_options(source)
+    state.kokkos_backends = _kokkos["options"]["backends"]
+    state.update(kokkos_texts())
 
 
 @ctrl.add("rescan_code")
@@ -392,7 +416,7 @@ def rescan_code():
     """Scan the C++ sources and the physics again."""
     _code_cache.update(dir=None, cpp={}, physics={})
     refresh_sections()
-    notify("%d paramètres trouvés dans le code" % len(code_parameters()), "success")
+    notify(tr("%d paramètres trouvés dans le code") % len(code_parameters()), "success")
 
 
 # --------------------------------------------------------------------------
@@ -459,13 +483,13 @@ def confirm_delete():
     state.delete_dialog = False
     kind = state.delete_kind
     if driver.busy("build") or driver.busy("run"):
-        notify("Une compilation ou un run est en cours : arrêtez-le d'abord.", "error")
+        notify(tr("Une compilation ou un run est en cours : arrêtez-le d'abord."), "error")
         return
     settings = current_settings()
     path = delete_target(kind)
     if kind == "build" and os.path.isdir(path) and os.listdir(path) and not any(
             os.path.exists(os.path.join(path, f)) for f in ("CMakeCache.txt", core.BUILD_LOG, "runs")):
-        notify("Refusé : %s ne ressemble pas à un répertoire de build canoP." % path, "error")
+        notify(tr("Refusé : %s ne ressemble pas à un répertoire de build canoP.") % path, "error")
         return
     ok, msg = core.clear_directory(path, settings.source)
     notify(msg, "success" if ok else "error")
@@ -488,7 +512,7 @@ def restart_studio():
 
     The page reloads itself when the server is back. Builds and runs already started keep going.
     """
-    notify("Mise à jour du studio, la page va se recharger…", "info")
+    notify(tr("Mise à jour du studio, la page va se recharger…"), "info")
 
     def _exec():
         sys.stdout.flush()
@@ -533,9 +557,9 @@ def update_jobs():
         state[kind + "_log_path"] = job.log
         before = _previous_states.get(kind)
         if before in ("running", "pending") and st not in ("running", "pending"):
-            label = "Compilation" if kind == "build" else "Simulation"
+            text = tr("Compilation : %s") if kind == "build" else tr("Simulation : %s")
             colors = {"finished": "success", "cancelled": "warning"}
-            notify("%s : %s" % (label, st), colors.get(st, "error"))
+            notify(text % st, colors.get(st, "error"))  # st: state of the job, not translated
             if kind == "build":
                 state.executable = current_settings().executable() or ""
             elif state.follow:
@@ -727,36 +751,36 @@ def reload_fields():
     try:
         if fields_changed:
             importlib.reload(canop_fields)
-            names.append("champs dérivés")
+            names.append(tr("champs dérivés"))
         if campaign_changed:
             importlib.reload(canop_campaign)
             canop_campaign.bind(sys.modules[__name__])
-            names.append("campagne")
+            names.append(tr("campagne"))
         if view_changed:
             importlib.reload(canop_view)
             setup_view_module()
-            names.append("visualisation")
+            names.append(tr("visualisation"))
         if journal_changed:
             importlib.reload(canop_journal)
             canop_journal.bind(sys.modules[__name__])
-            names.append("journal")
+            names.append(tr("journal"))
         if analysis_changed:
             importlib.reload(canop_analysis)
             canop_analysis.bind(sys.modules[__name__])
-            names.append("analyse")
+            names.append(tr("analyse"))
         if campaign_changed or view_changed or journal_changed or analysis_changed:
             build_ui()
     except Exception as err:
-        notify("Rechargement impossible : %s: %s" % (type(err).__name__, err), "error")
+        notify(tr("Rechargement impossible : %s: %s") % (type(err).__name__, err), "error")
         return
     _fields_module["error"] = None
     results.data_key = None  # recompute the derived fields
     if results.reader is not None and state.has_data:
         update_view()
     if _fields_module["error"]:
-        notify("Erreur dans canop_fields.py : %s" % _fields_module["error"], "error")
+        notify(tr("Erreur dans canop_fields.py : %s") % _fields_module["error"], "error")
     else:
-        notify("Rechargé : %s" % ", ".join(names), "success")
+        notify(tr("Rechargé : %s") % ", ".join(names), "success")
 
 
 def surface(data):
@@ -907,11 +931,11 @@ def load_results(go_last=True, reset_camera=False, quiet=False):
         changed = results.refresh()
     except Exception as err:  # partially written file
         if not quiet:
-            notify("Lecture impossible : %s" % err, "error")
+            notify(tr("Lecture impossible : %s") % err, "error")
         return
     if results.reader is None:
         if not quiet:
-            notify("Pas encore de sortie dans %s" % viewed_run_dir(), "warning")
+            notify(tr("Pas encore de sortie dans %s") % viewed_run_dir(), "warning")
         return
     first = not state.has_data
     if first:
@@ -1005,10 +1029,51 @@ def start_ticker(**_):
 # --------------------------------------------------------------------------
 
 
+def language_texts():
+    """State values that hold texts of the current language (recomputed when it changes)."""
+    return {
+        "build_launchers": [{"title": tr("ce nœud (direct)"), "value": "direct"},
+                            {"title": tr("un nœud de calcul (job Slurm, sbatch)"), "value": "sbatch"}],
+        **kokkos_texts(),  # menus of the Kokkos architectures, Slurm partitions
+    }
+
+
+def refresh_language():
+    """Texts of the state in the language just chosen, in the studio and its modules."""
+    state.update(language_texts())
+    state.view_run_name = view_run_label(state.view_run)
+    for module in (canop_campaign, canop_journal, canop_analysis, canop_view):
+        refresh = getattr(module, "refresh_language", None)
+        if refresh:
+            refresh()
+
+
+@state.change("s_language")
+def on_language(s_language, **_):
+    """Another language chosen: the texts of the state and the interface are rebuilt in it."""
+    if s_language == i18n.language():
+        return
+    i18n.set_language(s_language)
+    refresh_language()
+    save_settings()
+    # rebuilt once this update of the page is handled, as the reloads of the view are (canop_view): a
+    # rebuild inside the handling of the update did not reach the page that asked for it the first time
+    asyncio.get_running_loop().call_soon(_rebuild_ui)
+
+
+def _rebuild_ui():
+    """Rebuild the interface and push it to the open pages."""
+    with state:
+        build_ui()
+
+
 def initial_state(source_override=None):
     """Initial state of the page, from the saved settings (source_override: other sources)."""
     saved = load_settings()
     settings = core.Settings.from_dict(saved.get("settings"))
+    if saved.get("settings") and "language" not in saved["settings"]:
+        settings.language = "fr"  # saved before the choice of the language: the studio was in French
+    i18n.set_language(settings.language)
     if source_override:
         settings.source_dir = source_override
     for k, v in settings.to_dict().items():
@@ -1018,12 +1083,11 @@ def initial_state(source_override=None):
         {
             "dims": [{"title": "%dD (canoP_%dd)" % (d, d), "value": d} for d in core.DIMS],
             "launchers": core.LAUNCHERS,
-            "build_launchers": [{"title": "ce nœud (direct)", "value": "direct"},
-                                {"title": "un nœud de calcul (job Slurm, sbatch)", "value": "sbatch"}],
             "gpu_requests": list(core.GPU_REQUESTS),
             "kokkos_backends": ["OpenMP"], "kokkos_arch_host_items": [], "kokkos_arch_gpu_items": {},
             "slurm_partitions": [], "build_dir_resolved": "", "kokkos_is_gpu": False,
             "examples": core.example_inis(settings.source),
+            **language_texts(),
             "example_choice": None,
             "ini_path": "",  # the editor starts empty: load an example, an ini or a run of a campaign
             "ini_text": "",
@@ -1113,105 +1177,109 @@ BLUR = {"__events": [("blur", "blur"), ("keyup_enter", "keyup.enter")]}
 def settings_panel():
     """Build the settings panel of the drawer: code and build, execution, campaign limits."""
     with v3.VExpansionPanels(multiple=True, v_model=("open_panels", [0, 1]), variant="accordion"):
-        with v3.VExpansionPanel(title="Code et compilation"):
+        with v3.VExpansionPanel(title=tr("Code et compilation")):
             with v3.VExpansionPanelText():
-                v3.VTextField(label="Sources canoP", v_model=("s_source_dir",), density="compact",
+                v3.VTextField(label=tr("Sources canoP"), v_model=("s_source_dir",), density="compact",
                               hide_details=True, classes="mb-2")
-                v3.VTextField(label="Répertoire de build", v_model=("s_build_dir",), density="compact",
+                v3.VTextField(label=tr("Répertoire de build"), v_model=("s_build_dir",), density="compact",
                               placeholder="<sources>/_build", persistent_placeholder=True,
                               hide_details=True, classes="mb-2")
-                v3.VSelect(label="Dimension (exécutable)", v_model=("s_dim",), items=("dims",), density="compact",
-                           hide_details=True, classes="mb-2")
-                html.Div("Le modèle de la physique (physics/<modèle>/, en Python avec pykokkos) se choisit dans "
-                         "l'ini : simulation.model.", classes="text-caption mb-2")
-                v3.VSelect(label="Backend Kokkos", v_model=("s_kokkos_backend",), items=("kokkos_backends",),
+                v3.VSelect(label=tr("Dimension (exécutable)"), v_model=("s_dim",), items=("dims",),
                            density="compact", hide_details=True, classes="mb-2")
-                v3.VAutocomplete(label="Architecture CPU (Kokkos_ARCH)", v_model=("s_kokkos_arch_host",),
+                html.Div(tr("Le modèle de la physique (physics/&lt;modèle&gt;/, en Python avec pykokkos) se choisit "
+                            "dans l'ini : simulation.model."), classes="text-caption mb-2")
+                v3.VSelect(label=tr("Backend Kokkos"), v_model=("s_kokkos_backend",), items=("kokkos_backends",),
+                           density="compact", hide_details=True, classes="mb-2")
+                v3.VAutocomplete(label=tr("Architecture CPU (Kokkos_ARCH)"), v_model=("s_kokkos_arch_host",),
                                  items=("kokkos_arch_host_items",), density="compact", hide_details=True,
                                  classes="mb-2", v_if="kokkos_arch_host_items.length > 1")
-                v3.VAutocomplete(label="Architecture GPU (Kokkos_ARCH)", v_model=("s_kokkos_arch_gpu",),
+                v3.VAutocomplete(label=tr("Architecture GPU (Kokkos_ARCH)"), v_model=("s_kokkos_arch_gpu",),
                                  items=("kokkos_arch_gpu_items[s_kokkos_backend] || []",), density="compact",
                                  hide_details=True, classes="mb-2",
                                  v_if="kokkos_is_gpu && (kokkos_arch_gpu_items[s_kokkos_backend] || []).length > 1")
-                html.Div("Kokkos (partagé) et pykokkos sont construits avec canoP pour ce backend et ces "
-                         "architectures (GPU : celle du GPU des runs, ex. AMPERE80 pour un A100). L'environnement, "
-                         "les options CMake et les options Slurm des runs sont propres à chaque backend : ils "
-                         "changent avec lui.", classes="text-caption mb-2")
-                html.Div("Build de cette variante : {{ build_dir_resolved }}", classes="text-caption mb-2",
+                html.Div(tr("Kokkos (partagé) et pykokkos sont construits avec canoP pour ce backend et ces "
+                            "architectures (GPU : celle du GPU des runs, ex. AMPERE80 pour un A100). L'environnement, "
+                            "les options CMake et les options Slurm des runs sont propres à chaque backend : ils "
+                            "changent avec lui."), classes="text-caption mb-2")
+                html.Div(tr("Build de cette variante : {{ build_dir_resolved }}"), classes="text-caption mb-2",
                          style="word-break: break-all")
-                v3.VTextarea(label=("'Environnement ' + s_kokkos_backend + ' (modules…)'",), v_model=("s_env_setup",),
-                             rows=5, density="compact", hide_details=True, classes="mb-2 mono")
-                v3.VTextarea(label=("'Options CMake ' + s_kokkos_backend",), v_model=("s_cmake_options",), rows=3,
-                             auto_grow=True, density="compact", hide_details=True, classes="mb-2 mono")
-                html.Div("Le backend et les architectures de Kokkos viennent des menus ci-dessus : le studio retire "
-                         "-DKALYPSSO_CORE_KOKKOS_BACKEND, -DKokkos_ARCH_… et -DKALYPSSO_CORE_KOKKOS_BUILD de ces "
-                         "options.", classes="text-caption mb-2")
-                v3.VTextField(label="Jobs de compilation", v_model=("s_build_jobs",), type="number",
+                # labels with the backend: a template of the current language, %s replaced in the page
+                v3.VTextarea(label=("%s.replace('%%s', s_kokkos_backend)" % tr_js("Environnement %s (modules…)"),),
+                             v_model=("s_env_setup",), rows=5, density="compact", hide_details=True,
+                             classes="mb-2 mono")
+                v3.VTextarea(label=("%s.replace('%%s', s_kokkos_backend)" % tr_js("Options CMake %s"),),
+                             v_model=("s_cmake_options",), rows=3, auto_grow=True, density="compact",
+                             hide_details=True, classes="mb-2 mono")
+                html.Div(tr("Le backend et les architectures de Kokkos viennent des menus ci-dessus : le studio "
+                            "retire -DKALYPSSO_CORE_KOKKOS_BACKEND, -DKokkos_ARCH_… et -DKALYPSSO_CORE_KOKKOS_BUILD "
+                            "de ces options."), classes="text-caption mb-2")
+                v3.VTextField(label=tr("Jobs de compilation"), v_model=("s_build_jobs",), type="number",
                               density="compact", hide_details=True, classes="mb-2",
-                              title="sur un nœud de calcul : les cœurs demandés (--cpus-per-task)")
-                v3.VSelect(label="Compiler sur", v_model=("s_build_launcher",), items=("build_launchers",),
+                              title=tr("sur un nœud de calcul : les cœurs demandés (--cpus-per-task)"))
+                v3.VSelect(label=tr("Compiler sur"), v_model=("s_build_launcher",), items=("build_launchers",),
                            density="compact", hide_details=True, classes="mb-2")
-                v3.VTextarea(label="Options Slurm de la compilation (#SBATCH)", v_model=("s_build_slurm_options",),
+                v3.VTextarea(label=tr("Options Slurm de la compilation (#SBATCH)"), v_model=("s_build_slurm_options",),
                              rows=2, auto_grow=True, density="compact", hide_details=True, classes="mb-2 mono",
                              v_show="s_build_launcher === 'sbatch'")
-                html.Div("Un job d'une tâche avec « Jobs de compilation » cœurs ; Cuda se compile sans GPU.",
+                html.Div(tr("Un job d'une tâche avec « Jobs de compilation » cœurs ; Cuda se compile sans GPU."),
                          classes="text-caption mb-2", v_show="s_build_launcher === 'sbatch'")
                 with html.Div(classes="d-flex ga-2"):
-                    v3.VBtn("Configurer", click=ctrl.configure, variant="tonal", size="small",
+                    v3.VBtn(tr("Configurer"), click=ctrl.configure, variant="tonal", size="small",
                             disabled=("['running', 'pending'].includes(build_state)",))
-                    v3.VBtn("Compiler", click=ctrl.build, color="primary", size="small",
+                    v3.VBtn(tr("Compiler"), click=ctrl.build, color="primary", size="small",
                             prepend_icon="mdi-hammer-wrench",
                             disabled=("['running', 'pending'].includes(build_state)",))
-                html.Div("{{ executable ? 'Exécutable : ' + executable : 'Exécutable non compilé' }}",
+                html.Div(tr("{{ executable ? 'Exécutable : ' + executable : 'Exécutable non compilé' }}"),
                          classes="text-caption mt-2", style="word-break: break-all")
-                v3.VBtn("Vider le répertoire de build", click=(ctrl.ask_delete, "['build']"),
+                v3.VBtn(tr("Vider le répertoire de build"), click=(ctrl.ask_delete, "['build']"),
                         prepend_icon="mdi-delete-sweep", color="error", variant="tonal", size="small",
                         classes="mt-3", disabled=("busy",))
-        with v3.VExpansionPanel(title="Exécution"):
+        with v3.VExpansionPanel(title=tr("Exécution")):
             with v3.VExpansionPanelText():
-                v3.VSelect(label="Lanceur", v_model=("s_launcher",), items=("launchers",), density="compact",
+                v3.VSelect(label=tr("Lanceur"), v_model=("s_launcher",), items=("launchers",), density="compact",
                            hide_details=True, classes="mb-2")
                 with html.Div(classes="d-flex ga-2 mb-2"):
-                    v3.VTextField(label="Processus MPI", v_model=("s_nprocs",), type="number",
+                    v3.VTextField(label=tr("Processus MPI"), v_model=("s_nprocs",), type="number",
                                   density="compact", hide_details=True)
-                    v3.VTextField(label="Threads OpenMP", v_model=("s_omp_threads",), type="number",
-                                  density="compact", hide_details=True, hint="0 : non défini")
+                    v3.VTextField(label=tr("Threads OpenMP"), v_model=("s_omp_threads",), type="number",
+                                  density="compact", hide_details=True, hint=tr("0 : non défini"))
                 with html.Div(classes="d-flex ga-2 mb-2", v_if="kokkos_is_gpu"):
-                    v3.VTextField(label="GPU par processus", v_model=("s_gpus_per_task",), type="number",
+                    v3.VTextField(label=tr("GPU par processus"), v_model=("s_gpus_per_task",), type="number",
                                   density="compact", hide_details=True,
-                                  title="avec --gres : GPU par nœud")
-                    v3.VSelect(label="Demande Slurm", v_model=("s_gpu_request",), items=("gpu_requests",),
+                                  title=tr("avec --gres : GPU par nœud"))
+                    v3.VSelect(label=tr("Demande Slurm"), v_model=("s_gpu_request",), items=("gpu_requests",),
                                density="compact", hide_details=True)
-                v3.VTextField(label="Arguments supplémentaires", v_model=("s_extra_args",), density="compact",
+                v3.VTextField(label=tr("Arguments supplémentaires"), v_model=("s_extra_args",), density="compact",
                               hide_details=True, classes="mb-2")
-                v3.VTextarea(label=("'Options Slurm des runs ' + s_kokkos_backend + ' (#SBATCH)'",),
+                v3.VTextarea(label=("%s.replace('%%s', s_kokkos_backend)"
+                                    % tr_js("Options Slurm des runs %s (#SBATCH)"),),
                              v_model=("s_slurm_options",), rows=4,
                              density="compact", hide_details=True, classes="mono",
                              v_show="s_launcher === 'sbatch'")
-                html.Div("Partitions de ce cluster (* : par défaut) :\n{{ slurm_partitions.join('\\n') }}",
+                html.Div(tr("Partitions de ce cluster (* : par défaut) :\n{{ slurm_partitions.join('\\n') }}"),
                          v_if="slurm_partitions.length", classes="text-caption mt-1",
                          style="white-space: pre-line", v_show="s_launcher === 'sbatch'")
-                html.Div("Garde-fous des campagnes lancées par un agent", classes="text-subtitle-2 mt-4")
-                html.Div("Au-delà, l'agent doit demander votre accord. Ces valeurs ne sont modifiables que "
-                         "par vous.", classes="text-caption text-medium-emphasis mb-2")
+                html.Div(tr("Garde-fous des campagnes lancées par un agent"), classes="text-subtitle-2 mt-4")
+                html.Div(tr("Au-delà, l'agent doit demander votre accord. Ces valeurs ne sont modifiables que "
+                            "par vous."), classes="text-caption text-medium-emphasis mb-2")
                 with html.Div(classes="d-flex ga-2 mb-2"):
-                    v3.VTextField(label="Runs par soumission", v_model=("s_camp_max_submit",), type="number",
+                    v3.VTextField(label=tr("Runs par soumission"), v_model=("s_camp_max_submit",), type="number",
                                   density="compact", hide_details=True)
-                    v3.VTextField(label="Runs par campagne", v_model=("s_camp_max_runs",), type="number",
+                    v3.VTextField(label=tr("Runs par campagne"), v_model=("s_camp_max_runs",), type="number",
                                   density="compact", hide_details=True)
                 with html.Div(classes="d-flex ga-2 mb-2"):
-                    v3.VTextField(label="Nœuds par run", v_model=("s_camp_max_nodes",), type="number",
+                    v3.VTextField(label=tr("Nœuds par run"), v_model=("s_camp_max_nodes",), type="number",
                                   density="compact", hide_details=True)
-                    v3.VTextField(label="Cœurs par run", v_model=("s_camp_max_cores",), type="number",
+                    v3.VTextField(label=tr("Cœurs par run"), v_model=("s_camp_max_cores",), type="number",
                                   density="compact", hide_details=True,
-                                  title="processus MPI x threads OpenMP")
-                v3.VTextField(label="Heures-cœur par soumission", v_model=("s_camp_max_core_hours",), type="number",
-                              density="compact", hide_details=True, classes="mb-2",
-                              title="somme sur les runs soumis de cœurs x durée Slurm demandée")
+                                  title=tr("processus MPI x threads OpenMP"))
+                v3.VTextField(label=tr("Heures-cœur par soumission"), v_model=("s_camp_max_core_hours",),
+                              type="number", density="compact", hide_details=True, classes="mb-2",
+                              title=tr("somme sur les runs soumis de cœurs x durée Slurm demandée"))
                 with html.Div(classes="d-flex ga-2"):
-                    v3.VTextField(label="GPU par run", v_model=("s_camp_max_gpus",), type="number",
+                    v3.VTextField(label=tr("GPU par run"), v_model=("s_camp_max_gpus",), type="number",
                                   density="compact", hide_details=True)
-                    v3.VTextField(label="Heures-GPU par soumission", v_model=("s_camp_max_gpu_hours",),
+                    v3.VTextField(label=tr("Heures-GPU par soumission"), v_model=("s_camp_max_gpu_hours",),
                                   type="number", density="compact", hide_details=True)
 
 
@@ -1222,28 +1290,28 @@ def params_tab():
             canop_campaign.run_header()  # launch / stop, examples, ini of the run (hot-reloaded)
         with v3.VRow(dense=True, align="center", classes="mt-1"):
             with v3.VCol(cols=12, md=4):
-                v3.VTextField(label="Filtrer les paramètres", v_model=("ini_filter",), density="compact",
+                v3.VTextField(label=tr("Filtrer les paramètres"), v_model=("ini_filter",), density="compact",
                               prepend_inner_icon="mdi-magnify", clearable=True, hide_details=True)
             with v3.VCol(cols="auto"):
-                v3.VSwitch(label="Afficher les défauts du code", v_model=("show_defaults",), density="compact",
-                           hide_details=True, color="primary")
+                v3.VSwitch(label=tr("Afficher les défauts du code"), v_model=("show_defaults",),
+                           density="compact", hide_details=True, color="primary")
             with v3.VCol(cols="auto"):
-                v3.VChip("{{ ini_unknown }} clé(s) inconnue(s) du code", v_show="ini_unknown > 0",
+                v3.VChip(tr("{{ ini_unknown }} clé(s) inconnue(s) du code"), v_show="ini_unknown > 0",
                          color="error", size="small", prepend_icon="mdi-alert")
             with v3.VCol(cols="auto"):
-                v3.VBtn("Rescanner le code", click=ctrl.rescan_code, size="small", variant="text",
+                v3.VBtn(tr("Rescanner le code"), click=ctrl.rescan_code, size="small", variant="text",
                         prepend_icon="mdi-refresh")
         with v3.VRow(classes="mt-2"):
             with v3.VCol(cols=12, md=7):
                 structured_editor()
             with v3.VCol(cols=12, md=5):
                 v3.VTextarea(
-                    label="Texte du fichier ini",
+                    label=tr("Texte du fichier ini"),
                     model_value=("ini_text",),
                     rows=32,
                     classes="mono",
                     variant="outlined",
-                    hint="Modifications prises en compte en quittant le champ",
+                    hint=tr("Modifications prises en compte en quittant le champ"),
                     persistent_hint=True,
                     **{"__events": [("blur", "blur")]},
                     blur="ini_text = $event.target.value",
@@ -1252,7 +1320,7 @@ def params_tab():
 
 def structured_editor():
     """Build the structured editor of the ini: one panel per section, and a form to add a key."""
-    v3.VAlert("Chargez un fichier ini ou choisissez un exemple.", v_if="!ini_text", type="info",
+    v3.VAlert(tr("Chargez un fichier ini ou choisissez un exemple."), v_if="!ini_text", type="info",
               variant="tonal", density="compact")
     with v3.VExpansionPanels(multiple=True, v_model=("open_sections", []), v_if="ini_text"):
         with v3.VExpansionPanel(
@@ -1264,7 +1332,7 @@ def structured_editor():
         ):
             with v3.VExpansionPanelTitle():
                 html.Span("[{{ sec.name }}]", classes="font-weight-bold mono")
-                html.Span("{{ sec.keys.filter(k => k.set).length }} paramètre(s)",
+                html.Span(tr("{{ sec.keys.filter(k => k.set).length }} paramètre(s)"),
                           classes="text-caption ml-3 text-medium-emphasis")
                 v3.VIcon("mdi-alert", color="error", size="small", classes="ml-2",
                          v_if="sec.keys.some(k => k.status.startsWith('UNKNOWN'))")
@@ -1283,12 +1351,12 @@ def structured_editor():
                                 with v3.VTooltip(activator="parent", location="top", max_width=520):
                                     html.Div("{{ item.description }}", v_if="item.description",
                                              classes="font-weight-medium mb-1")
-                                    html.Div("{{ item.value || item.default }} : {{ item.value_doc }}",
+                                    html.Div(tr("{{ item.value || item.default }} : {{ item.value_doc }}"),
                                              v_if="item.value_doc", classes="font-italic mb-1")
                                     html.Div("{{ item.status }}")
-                                    html.Div("type : {{ item.type }}", v_if="item.type")
-                                    html.Div("défaut : {{ item.default }}", v_if="item.default")
-                                    html.Div("valeurs : {{ item.choices }}", v_if="item.choices")
+                                    html.Div(tr("type : {{ item.type }}"), v_if="item.type")
+                                    html.Div(tr("défaut : {{ item.default }}"), v_if="item.default")
+                                    html.Div(tr("valeurs : {{ item.choices }}"), v_if="item.choices")
                                     html.Div("{{ item.files }}", v_if="item.files", classes="text-caption")
                             with html.Td():
                                 v3.VTextField(
@@ -1311,13 +1379,13 @@ def structured_editor():
                                 v3.VBtn(icon="mdi-close", v_if="item.set", size="x-small", variant="text",
                                         click=(ctrl.remove_param, "[sec.name, item.key]"))
     with v3.VCard(variant="outlined", classes="mt-3 pa-2", v_if="ini_text"):
-        html.Div("Ajouter un paramètre", classes="text-subtitle-2 mb-2")
+        html.Div(tr("Ajouter un paramètre"), classes="text-subtitle-2 mb-2")
         with html.Div(classes="d-flex ga-2 align-center"):
-            v3.VCombobox(label="Section", v_model=("new_section",), items=("code_sections",),
+            v3.VCombobox(label=tr("Section"), v_model=("new_section",), items=("code_sections",),
                          density="compact", hide_details=True, style="max-width: 220px")
-            v3.VCombobox(label="Clé", v_model=("new_key",), items=("code_keys[new_section] || []",),
+            v3.VCombobox(label=tr("Clé"), v_model=("new_key",), items=("code_keys[new_section] || []",),
                          density="compact", hide_details=True, style="max-width: 260px")
-            v3.VTextField(label="Valeur (défaut si vide)", v_model=("new_value",), density="compact",
+            v3.VTextField(label=tr("Valeur (défaut si vide)"), v_model=("new_value",), density="compact",
                           hide_details=True)
             v3.VBtn(icon="mdi-plus", click=ctrl.add_param, size="small", color="primary")
 
@@ -1394,11 +1462,16 @@ def build_ui():
         layout.toolbar.density = "compact"  # top line: title on the left, messages on the right
         with layout.toolbar:
             v3.VSpacer()
-            v3.VChip("compilation : {{ build_state }}", v_show="['running', 'pending'].includes(build_state)",
+            v3.VChip(tr("compilation : {{ build_state }}"), v_show="['running', 'pending'].includes(build_state)",
                      size="small",
                      color="primary", variant="flat", classes="mr-2")
-            v3.VChip("run affiché : {{ view_run_name }}", v_if="view_run", size="small", color="primary",
+            v3.VChip(tr("run affiché : {{ view_run_name }}"), v_if="view_run", size="small", color="primary",
                      variant="tonal", classes="mr-3", prepend_icon="mdi-eye")
+            # language of the studio (canop_i18n), saved in the settings
+            with v3.VBtnToggle(v_model=("s_language",), mandatory=True, density="compact", variant="outlined",
+                               divided=True, classes="mr-3", style="height: 28px"):
+                v3.VBtn("FR", value="fr", size="small")
+                v3.VBtn("EN", value="en", size="small")
         with layout.drawer as drawer:
             drawer.width = 380
             settings_panel()
@@ -1406,11 +1479,11 @@ def build_ui():
             # 48 px for the top bar, 20 px for the footer of the layout, 38 px for the tabs and their border
             with html.Div(classes="d-flex flex-column", style="height: calc(100vh - 68px)"):
                 with v3.VTabs(v_model=("main_tab",), density="compact", classes="border-b", style="flex: none"):
-                    v3.VTab("Campagne", value="campaign", prepend_icon="mdi-chart-scatter-plot")
-                    v3.VTab("Run", value="params", prepend_icon="mdi-file-cog")
-                    v3.VTab("Journal", value="logs", prepend_icon="mdi-text-box-outline")
-                    v3.VTab("Visualisation", value="view", prepend_icon="mdi-cube-outline")
-                    v3.VTab("Analyse", value="analysis", prepend_icon="mdi-chart-line")
+                    v3.VTab(tr("Campagne"), value="campaign", prepend_icon="mdi-chart-scatter-plot")
+                    v3.VTab(tr("Run"), value="params", prepend_icon="mdi-file-cog")
+                    v3.VTab(tr("Journal"), value="logs", prepend_icon="mdi-text-box-outline")
+                    v3.VTab(tr("Visualisation"), value="view", prepend_icon="mdi-cube-outline")
+                    v3.VTab(tr("Analyse"), value="analysis", prepend_icon="mdi-chart-line")
                 with v3.VWindow(v_model=("main_tab",), classes="flex-grow-1", style="overflow: hidden; min-height: 0"):
                     # same order as the tabs, so that the slide goes the same way
                     with v3.VWindowItem(value="campaign", style="height: calc(100vh - 106px)"):
@@ -1426,17 +1499,17 @@ def build_ui():
                         canop_analysis.analysis_tab()
         with v3.VDialog(v_model=("delete_dialog",), max_width=520):
             with v3.VCard():
-                v3.VCardTitle("{{ delete_kind === 'build' ? 'Vider le répertoire de build ?' "
-                              ": 'Supprimer tous les runs ?' }}")
+                v3.VCardTitle(tr("{{ delete_kind === 'build' ? 'Vider le répertoire de build ?' "
+                                 ": 'Supprimer tous les runs ?' }}"))
                 with v3.VCardText():
-                    html.Div("Tout le contenu de ce répertoire sera supprimé définitivement :")
+                    html.Div(tr("Tout le contenu de ce répertoire sera supprimé définitivement :"))
                     html.Div("{{ delete_path }}", classes="mono my-2", style="word-break: break-all")
-                    html.Div("Il faudra tout recompiler (configuration CMake comprise).",
+                    html.Div(tr("Il faudra tout recompiler (configuration CMake comprise)."),
                              v_if="delete_kind === 'build'", classes="text-caption")
                 with v3.VCardActions():
                     v3.VSpacer()
-                    v3.VBtn("Annuler", click="delete_dialog = false", variant="text")
-                    v3.VBtn("Supprimer", click=ctrl.confirm_delete, color="error", variant="flat")
+                    v3.VBtn(tr("Annuler"), click="delete_dialog = false", variant="text")
+                    v3.VBtn(tr("Supprimer"), click=ctrl.confirm_delete, color="error", variant="flat")
         v3.VSnackbar("{{ msg_text }}", v_model=("msg_show",), color=("msg_color",), timeout=6000,
                      location="bottom right", multi_line=True)
 
@@ -1574,7 +1647,7 @@ def main():
         else:
             mcp_port = args.mcp_port or next((p for p in range(8190, 8300) if port_is_free("localhost", p)), 0)
             if args.mcp_port and not port_is_free("localhost", mcp_port):
-                sys.exit("canop-studio: le port MCP %d est déjà utilisé" % mcp_port)
+                sys.exit(tr("canop-studio: le port MCP %d est déjà utilisé") % mcp_port)
             if mcp_port:
                 assistant = canop_assistant
                 assistant.install(sys.modules[__name__], mcp_port)
@@ -1593,7 +1666,7 @@ def main():
     if explicit:
         port = int(args.port)
         if not port_is_free(host, port):
-            sys.exit("canop-studio: le port %d est déjà utilisé, choisissez-en un autre avec --port" % port)
+            sys.exit(tr("canop-studio: le port %d est déjà utilisé, choisissez-en un autre avec --port") % port)
     else:
         # the port of the previous start first, so that the address stays the same
         port_file = os.path.join(CONFIG_DIR, "port-%s" % socket.gethostname())
@@ -1604,29 +1677,29 @@ def main():
             last = []
         port = next((p for p in last + list(range(8090, 8200)) if port_is_free(host, p)), 0)
         if not port:
-            sys.exit("canop-studio: aucun port libre entre 8090 et 8199, utilisez --port")
+            sys.exit(tr("canop-studio: aucun port libre entre 8090 et 8199, utilisez --port"))
         with open(port_file, "w", encoding="utf-8") as out:
             out.write(str(port))
 
     _ports.update(port=port, mcp=mcp_port)
     query = "index.html?secret=%s" % key
-    print("\n  canoP studio, ouvrez dans votre navigateur :\n")
+    print(tr("\n  canoP studio, ouvrez dans votre navigateur :\n"))
     proxy = code_server_proxy()
     if proxy:
-        print("    via code-server : %s%s" % (proxy.replace("{{port}}", str(port)), query))
-        print("    (même adresse de base que celle où vous ouvrez code-server)\n")
+        print(tr("    via code-server : %s%s") % (proxy.replace("{{port}}", str(port)), query))
+        print(tr("    (même adresse de base que celle où vous ouvrez code-server)\n"))
     elif os.path.exists(os.path.expanduser("~/.config/code-server")):
-        print("    (pas de code-server sur ce nœud, %s : pour passer par code-server," % socket.gethostname())
-        print("     lancez canop-studio depuis un terminal de code-server, sur son nœud)\n")
-    print("    en direct       : http://localhost:%d/%s" % (port, query))
-    print("    (tunnel ssh : ssh -L %d:localhost:%d %s)\n" % (port, port, socket.gethostname()))
-    print("  La clé est gardée dans %s (supprimez-le pour en changer)." % key_file)
-    print("  Ctrl-C pour arrêter le serveur.\n")
+        print(tr("    (pas de code-server sur ce nœud, %s : pour passer par code-server,\n"
+                 "     lancez canop-studio depuis un terminal de code-server, sur son nœud)\n") % socket.gethostname())
+    print(tr("    en direct       : http://localhost:%d/%s") % (port, query))
+    print(tr("    (tunnel ssh : ssh -L %d:localhost:%d %s)\n") % (port, port, socket.gethostname()))
+    print(tr("  La clé est gardée dans %s (supprimez-le pour en changer).") % key_file)
+    print(tr("  Ctrl-C pour arrêter le serveur.\n"))
     if assistant:
-        print("  Serveur MCP : http://127.0.0.1:%d/mcp  (jeton dans %s)"
+        print(tr("  Serveur MCP : http://127.0.0.1:%d/mcp  (jeton dans %s)")
               % (mcp_port, os.path.join(CONFIG_DIR, "mcp_token")))
-        print("  Claude Code ouvert sur le dépôt canoP le trouve tout seul (.mcp.json).")
-        print("  Ailleurs, une fois, sur ce nœud :\n")
+        print(tr("  Claude Code ouvert sur le dépôt canoP le trouve tout seul (.mcp.json)."))
+        print(tr("  Ailleurs, une fois, sur ce nœud :\n"))
         print("    " + state.mcp_command + "\n")
         write_endpoint(port, mcp_port, query, proxy)
     sys.stdout.flush()

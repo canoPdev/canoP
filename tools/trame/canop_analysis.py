@@ -22,6 +22,8 @@ import math
 import os
 import shutil
 
+from canop_i18n import tr
+
 app = None  # the canop_app module, set by bind()
 
 ANALYSIS_FILE = "analysis.py"
@@ -97,7 +99,7 @@ def module(name):
             spec.loader.exec_module(mod)
             entry["module"] = mod
         except Exception as err:
-            text = "Erreur dans %s : %s: %s" % (path, type(err).__name__, err)
+            text = tr("Erreur dans %s : %s: %s") % (path, type(err).__name__, err)
             if entry.get("reported") != (mtime, text):
                 entry["reported"] = (mtime, text)
                 app.notify(text, "error")
@@ -153,12 +155,12 @@ def refresh():
     state.an_source = source(name)
     if not name:
         state.an_plot, state.an_result = None, None
-        state.an_info = "Choisissez une campagne."
+        state.an_info = tr("Choisissez une campagne.")
         return
     try:
         params, metrics, rows = collect(name)
     except Exception as err:
-        state.an_info = "Campagne %s : %s: %s" % (name, type(err).__name__, err)
+        state.an_info = tr("Campagne %s : %s: %s") % (name, type(err).__name__, err)
         return
     state.an_params, state.an_metrics = params, metrics
     if state.an_x not in params:
@@ -167,8 +169,17 @@ def refresh():
         preferred = [m for m in metrics if m not in ("n_outputs", "t_final", "mcups", "elapsed_s")]
         state.an_y = (preferred or metrics or [None])[0]
     done = sum(1 for r in rows if any(v is not None for k, v in r["metrics"].items() if k != "elapsed_s"))
-    state.an_info = "%s : %d run(s), %d avec des métriques" % (name, len(rows), done)
+    state.an_info = tr("%s : %d run(s), %d avec des métriques") % (name, len(rows), done)
     _redraw(rows)
+
+
+def refresh_language():
+    """Information line and graph in the language just chosen (called by canop_app.refresh_language).
+
+    Only while the Analyse tab is shown: showing it refreshes them anyway.
+    """
+    if app is not None and app.state.main_tab == "analysis":
+        refresh()
 
 
 def _on_campaign():
@@ -214,7 +225,7 @@ def _redraw(rows=None):
         state.an_result = mod.analyse(pts, state.an_x, state.an_y)
     except Exception as err:
         state.an_result = None
-        app.notify("analysis.py, analyse : %s: %s" % (type(err).__name__, err), "error")
+        app.notify(tr("analysis.py, analyse : %s: %s") % (type(err).__name__, err), "error")
     state.an_plot = _plot(pts, mod) if pts else None
 
 
@@ -234,14 +245,14 @@ def _plot(pts, mod):
     try:
         mod.draw(ax, pts, state.an_result, state.an_x, state.an_y)
     except Exception as err:
-        app.notify("analysis.py, draw : %s: %s" % (type(err).__name__, err), "error")
+        app.notify(tr("analysis.py, draw : %s: %s") % (type(err).__name__, err), "error")
     if state.an_logx and min(xs) > 0:
         ax.set_xscale("log")
     if state.an_logy and min(ys) > 0:
         ax.set_yscale("log")
     ax.set_xlabel(state.an_x or "")
     ax.set_ylabel(state.an_y or "")
-    ax.set_title("%s : %s en fonction de %s" % (state.camp_name, state.an_y, state.an_x), fontsize=10)
+    ax.set_title(tr("%s : %s en fonction de %s") % (state.camp_name, state.an_y, state.an_x), fontsize=10)
     ax.grid(True, which="both", alpha=0.3)
     fig.tight_layout()
     buf = io.BytesIO()
@@ -301,25 +312,26 @@ def analysis_tab():
     _ui["stamp"] = _stamp(name)
     with v3.VContainer(fluid=True, classes="pa-3 d-flex flex-column", style="height: 100%"):
         with html.Div(classes="d-flex align-center ga-3 mb-2 flex-wrap"):
-            v3.VSelect(v_model=("camp_name",), items=("camp_names",), label="Campagne", density="compact",
-                       hide_details=True, style="max-width: 260px", no_data_text="aucune campagne")
-            v3.VSelect(v_model=("an_x",), items=("an_params",), label="Paramètre (x)", density="compact",
+            v3.VSelect(v_model=("camp_name",), items=("camp_names",), label=tr("Campagne"), density="compact",
+                       hide_details=True, style="max-width: 260px", no_data_text=tr("aucune campagne"))
+            v3.VSelect(v_model=("an_x",), items=("an_params",), label=tr("Paramètre (x)"), density="compact",
                        hide_details=True, style="max-width: 220px")
-            v3.VSelect(v_model=("an_y",), items=("an_metrics",), label="Métrique (y)", density="compact",
+            v3.VSelect(v_model=("an_y",), items=("an_metrics",), label=tr("Métrique (y)"), density="compact",
                        hide_details=True, style="max-width: 240px")
             v3.VCheckbox(v_model=("an_logx",), label="log x", density="compact", hide_details=True)
             v3.VCheckbox(v_model=("an_logy",), label="log y", density="compact", hide_details=True)
-            v3.VBtn(icon="mdi-refresh", click=ctrl.an_refresh, size="small", variant="text", title="Rafraîchir")
+            v3.VBtn(icon="mdi-refresh", click=ctrl.an_refresh, size="small", variant="text",
+                    title=tr("Rafraîchir"))
         html.Div("{{ an_info }}", classes="text-caption mb-2")
         with html.Div(classes="d-flex ga-3", style="flex: 1 1 auto; min-height: 0"):
             with v3.VCard(variant="outlined", classes="pa-2 scroll-pane", style="flex: 1 1 55%; min-width: 0"):
                 html.Img(v_if="an_plot", src=("an_plot",), style="max-width: 100%")
-                html.Div("Pas encore de métriques à tracer (runs terminés de la campagne, calculées par "
-                         "« python project.py run -o metrics »).", v_if="!an_plot",
+                html.Div(tr("Pas encore de métriques à tracer (runs terminés de la campagne, calculées par "
+                            "« python project.py run -o metrics »)."), v_if="!an_plot",
                          classes="text-caption text-medium-emphasis pa-2")
             with v3.VCard(variant="outlined", classes="pa-2 scroll-pane", style="flex: 1 1 45%; min-width: 0"):
                 try:
                     mod.panel(app)
                 except Exception as err:
-                    html.Div("analysis.py, panel : %s: %s" % (type(err).__name__, err), classes="text-error")
-        html.Div("Analyse : {{ an_source }}", classes="text-caption mt-1 text-truncate")
+                    html.Div(tr("analysis.py, panel : %s: %s") % (type(err).__name__, err), classes="text-error")
+        html.Div(tr("Analyse : {{ an_source }}"), classes="text-caption mt-1 text-truncate")

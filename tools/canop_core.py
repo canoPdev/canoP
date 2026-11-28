@@ -20,6 +20,8 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field, fields
 
+from canop_i18n import DEFAULT_LANGUAGE, LANGUAGES, tr
+
 # this file lives in <canoP>/tools
 DEFAULT_SOURCE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -704,9 +706,13 @@ class Settings:
     camp_max_core_hours: int = 100  # core-hours requested by a submission (cores x Slurm time)
     camp_max_gpus: int = 4  # GPUs of a run
     camp_max_gpu_hours: int = 50  # GPU-hours requested by a submission
+    # language of the studio, 'en' or 'fr' (canop_i18n); settings saved without it are in French
+    language: str = DEFAULT_LANGUAGE
 
     def __post_init__(self):
         """Replace invalid values by defaults and keep the profiles of the pykokkos backends only."""
+        if self.language not in LANGUAGES:
+            self.language = DEFAULT_LANGUAGE
         try:
             self.dim = int(self.dim)
         except (TypeError, ValueError):
@@ -1257,14 +1263,14 @@ def slurm_partitions_info():
 
 
 def _duration(seconds):
-    """A time limit as shown to the user, in French: 30 min, 1 h, 1 j 12 h, sans limite."""
+    """A time limit as shown to the user, in the language of the studio: 30 min, 1 h, 1 j 12 h, sans limite."""
     if seconds == float("inf"):
-        return "sans limite"
+        return tr("sans limite")
     d, r = divmod(int(seconds), 86400)
     h, r = divmod(r, 3600)
     m = r // 60
-    return " ".join(x for x in ("%d j" % d if d else "", "%d h" % h if h else "", "%d min" % m if m else "") if x) \
-        or "0 min"
+    return " ".join(x for x in (tr("%d j") % d if d else "", "%d h" % h if h else "", "%d min" % m if m else "")
+                    if x) or "0 min"
 
 
 def slurm_partitions():
@@ -1273,7 +1279,7 @@ def slurm_partitions():
 
 
 def slurm_partitions_text():
-    """One line per Slurm partition with its limits, or [] without Slurm.
+    """One line per Slurm partition with its limits, in the language of the studio, or [] without Slurm.
 
     E.g. 'gpua100 : 1 j max, 9 nœuds de 32 cœurs, 4 GPU par nœud'; the default partition is marked by *.
     """
@@ -1281,10 +1287,10 @@ def slurm_partitions_text():
     for p in slurm_partitions_info():
         words = ["%s max" % _duration(p["seconds"])]
         if p["nodes"] and p["cpus"]:
-            words.append("%s nœuds de %s cœurs" % (p["nodes"], p["cpus"]))
+            words.append(tr("%s nœuds de %s cœurs") % (p["nodes"], p["cpus"]))
         if p["gpus"]:
-            words.append("%d GPU par nœud" % p["gpus"])
-        out.append("%s%s : %s" % (p["name"], " *" if p["default"] else "", ", ".join(words)))
+            words.append(tr("%d GPU par nœud") % p["gpus"])
+        out.append(tr("%s%s : %s") % (p["name"], " *" if p["default"] else "", ", ".join(words)))
     return out
 
 
@@ -1309,7 +1315,7 @@ def slurm_jobs_alive(root):
 
 
 def clear_directory(path, source):
-    """Delete everything inside `path`, keeping the directory itself; return (ok, message).
+    """Delete everything inside `path`, keeping the directory itself; return (ok, message in the studio's language).
 
     Refused for /, the home directory, a directory that holds the sources, and a directory with
     active Slurm jobs.
@@ -1318,12 +1324,12 @@ def clear_directory(path, source):
     source = os.path.realpath(source)
     home = os.path.realpath(os.path.expanduser("~"))
     if not os.path.isdir(path):
-        return True, "%s n'existe pas, rien à supprimer" % path
+        return True, tr("%s n'existe pas, rien à supprimer") % path
     if path in ("/", home) or path == source or source.startswith(path + os.sep):
-        return False, "refusé : %s contient les sources ou est un répertoire système" % path
+        return False, tr("refusé : %s contient les sources ou est un répertoire système") % path
     jobs = slurm_jobs_alive(path)
     if jobs:
-        return False, "refusé : job(s) Slurm encore actif(s) dans %s : %s" % (path, ", ".join(jobs))
+        return False, tr("refusé : job(s) Slurm encore actif(s) dans %s : %s") % (path, ", ".join(jobs))
     errors = []
     for name in os.listdir(path):
         entry = os.path.join(path, name)
@@ -1335,8 +1341,8 @@ def clear_directory(path, source):
         except OSError as err:
             errors.append(str(err))
     if errors:
-        return False, "suppression incomplète dans %s : %s" % (path, errors[0])
-    return True, "%s vidé" % path
+        return False, tr("suppression incomplète dans %s : %s") % (path, errors[0])
+    return True, tr("%s vidé") % path
 
 
 def xdmf_complete(path):

@@ -23,6 +23,8 @@ import re
 import shutil
 import time
 
+from canop_i18n import tr
+
 app = None  # the canop_app module, set by bind()
 
 DEFAULTS = {"jr_source": "run", "jr_path": "", "jr_title": "", "jr_size": "", "jr_follow": True,
@@ -138,14 +140,15 @@ def archive_current_build_log():
 def list_build_logs():
     """List the build logs in state.jr_build_logs: the current one, then the archived ones, newest first."""
     state = app.state
-    items = [{"title": "compilation en cours ou dernière (%s)" % app.core.BUILD_LOG, "value": build_log()}]
+    items = [{"title": tr("compilation en cours ou dernière (%s)") % app.core.BUILD_LOG, "value": build_log()}]
+    # the result in the file name (finished, failed, cancelled) is the state of the build job: shown translated
+    results = {"finished": tr("réussie"), "failed": tr("échouée"), "cancelled": tr("annulée")}
     if os.path.isdir(archive_dir()):
         for name in sorted(os.listdir(archive_dir()), reverse=True):
             parts = name[:-4].split("_")
             if len(parts) >= 4:
                 title = "%s %s:%s — %s — %s" % (parts[0], parts[1][:2], parts[1][2:4], "_".join(parts[2:-1]),
-                                                 {"finished": "réussie", "failed": "échouée",
-                                                  "cancelled": "annulée"}.get(parts[-1], parts[-1]))
+                                                 results.get(parts[-1], parts[-1]))
             else:
                 title = name
             items.append({"title": title, "value": os.path.join(archive_dir(), name)})
@@ -196,7 +199,7 @@ def _on_source(jr_source, **_):
     if jr_source == "build":
         state.jr_run_path, state.jr_run_title = state.jr_path, state.jr_title
         list_build_logs()
-        state.jr_path, state.jr_title = build_log(), "compilation"
+        state.jr_path, state.jr_title = build_log(), tr("compilation")
     else:
         state.jr_path, state.jr_title = state.jr_run_path, state.jr_run_title
     state.jr_context = None
@@ -225,7 +228,7 @@ def _matcher():
         try:
             rx = re.compile(text, re.IGNORECASE)
         except re.error as err:
-            state.jr_error = "expression invalide : %s" % err
+            state.jr_error = tr("expression invalide : %s") % err
             return None
         return rx.search
     low = text.lower()
@@ -277,12 +280,12 @@ def context(number):
 
 
 def _human(size):
-    """Size in bytes as text, in French units (o, ko, Mo, Go)."""
-    for unit in ("o", "ko", "Mo"):
+    """Size in bytes as text, in the units of the language (o, ko, Mo, Go in French)."""
+    for fmt in (tr("%.0f o"), tr("%.1f ko"), tr("%.1f Mo")):
         if size < 1024:
-            return "%.0f %s" % (size, unit) if unit == "o" else "%.1f %s" % (size, unit)
+            return fmt % size
         size /= 1024.0
-    return "%.1f Go" % size
+    return tr("%.1f Go") % size
 
 
 def _push():
@@ -308,7 +311,7 @@ def _push():
         except OSError:
             text = ""
     if full and not text:
-        text = "(pas de journal)" if not path else "(journal vide ou introuvable : %s)" % path
+        text = tr("(pas de journal)") if not path else tr("(journal vide ou introuvable : %s)") % path
     js.exec({"reset": full, "text": text, "follow": bool(state.jr_follow)})
     _sent.update(path=path, offset=size, full=False)
     state.jr_size = _human(size) if size else ""
@@ -340,6 +343,22 @@ def start_watch():
         asyncio.get_running_loop().create_task(_watch(token))
     except RuntimeError:  # studio starting: no event loop yet
         app.ctrl.add("on_server_ready")(lambda **_: asyncio.ensure_future(_watch(token)))
+
+
+def refresh_language():
+    """Texts of the state in the language just chosen (called by canop_app.refresh_language).
+
+    The menu of the build logs, the title of the build log and the error of the search are recomputed;
+    the log itself and its size are sent again by the rebuilt interface.
+    """
+    if app is None:
+        return
+    state = app.state
+    list_build_logs()
+    if state.jr_source == "build":  # title of every build log, current or archived (_on_source)
+        state.jr_title = tr("compilation")
+    if state.jr_error:
+        _on_search()
 
 
 # --------------------------------------------------------------------------
@@ -374,19 +393,19 @@ def logs_tab():
         with html.Div(classes="d-flex align-center ga-3 mb-2"):
             with v3.VBtnToggle(v_model=("jr_source",), mandatory=True, density="compact", variant="outlined",
                                divided=True):
-                v3.VBtn("Simulation", value="run", size="small")
-                v3.VBtn("Compilation", value="build", size="small")
+                v3.VBtn(tr("Simulation"), value="run", size="small")
+                v3.VBtn(tr("Compilation"), value="build", size="small")
             v3.VSelect(v_if="jr_source === 'build'", v_model=("jr_path",), items=("jr_build_logs",),
-                       label="Compilation", density="compact", hide_details=True, style="max-width: 420px",
+                       label=tr("Compilation"), density="compact", hide_details=True, style="max-width: 420px",
                        update_modelValue="jr_context = null")
-            v3.VTextField(v_model=("jr_search",), label="Rechercher", density="compact", hide_details=True,
+            v3.VTextField(v_model=("jr_search",), label=tr("Rechercher"), density="compact", hide_details=True,
                           prepend_inner_icon="mdi-magnify", clearable=True, style="max-width: 360px")
             v3.VCheckbox(v_model=("jr_regex",), label="regex", density="compact", hide_details=True)
-            html.Span("{{ jr_nmatch }} ligne(s){{ jr_nmatch > jr_matches.length ? ' (' + jr_matches.length "
-                      "+ ' affichées)' : '' }}", v_if="jr_search", classes="text-caption")
+            html.Span(tr("{{ jr_nmatch }} ligne(s){{ jr_nmatch > jr_matches.length ? ' (' + jr_matches.length "
+                         "+ ' affichées)' : '' }}"), v_if="jr_search", classes="text-caption")
             html.Span("{{ jr_error }}", v_if="jr_error", classes="text-caption text-error")
             v3.VSpacer()
-            v3.VCheckbox(v_model=("jr_follow",), label="Suivre la fin", density="compact", hide_details=True)
+            v3.VCheckbox(v_model=("jr_follow",), label=tr("Suivre la fin"), density="compact", hide_details=True)
         # whole log (kept in the page, even while a search is shown)
         with v3.VCard(variant="outlined", classes="journal-box", v_show="!jr_search",
                       style="flex: 1 1 auto; min-height: 0"):
@@ -403,7 +422,7 @@ def logs_tab():
                     html.Span("{{ m.n }}  ", classes="text-medium-emphasis")
                     html.Span("{{ m.text }}")
             with v3.VCard(variant="outlined", classes="journal-box", style="flex: 1 1 50%; min-width: 0"):
-                html.Div("Cliquez une ligne pour voir son contexte.", v_if="!jr_context",
+                html.Div(tr("Cliquez une ligne pour voir son contexte."), v_if="!jr_context",
                          classes="text-caption pa-2", style="color: #aaa")
                 with html.Div(v_if="jr_context", classes="pa-2"):
                     with html.Div(v_for="l in jr_context.lines", key="l.n", classes="mono text-caption",

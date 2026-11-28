@@ -48,7 +48,7 @@ A run restarts from an output with `io.restart_enabled = 1` and `io.restart_file
 ## Initial condition only
 
 `simulation.nstepmax = 0` runs no time step: canoP refines the initial condition level by level up
-to `amr.max_refine` and writes it. The **Condition initiale** button of canoP studio does this
+to `amr.max_refine` and writes it. The **Initial condition** button of canoP studio does this
 without touching the run ({doc}`../user-guide/studio`).
 
 ## Physics directory

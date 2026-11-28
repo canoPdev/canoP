@@ -10,11 +10,14 @@
 # input files of its runs of canoP are kept as an artifact of the run.
 name: CI
 
+# Every pull request is tested, documentation included: the check of this job is required to merge
+# into main (CONTRIBUTING.md), and a check that never runs would block the pull request. A push is
+# tested only on main (the branches are tested by their pull requests).
 on:
   push:
+    branches: [main]
     paths-ignore: ["docs/**", "**.md", ".readthedocs.yaml"]
   pull_request:
-    paths-ignore: ["docs/**", "**.md", ".readthedocs.yaml"]
   workflow_dispatch:
 
 concurrency:
@@ -39,8 +42,6 @@ env:
 jobs:
   openmp:
     name: Build and tests (OpenMP)
-    # a pull request from a branch of this repository is already tested by its push
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:

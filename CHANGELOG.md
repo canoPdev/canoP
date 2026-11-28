@@ -1,0 +1,22 @@
+# Changelog
+
+The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the versioning rules).
+
+## Unreleased
+
+## 0.1.0 - 2026-11-27
+
+First release of canoP with its physics written in Python. The numbering restarts at 0.1.0.
+
+- Physics in Python with pykokkos: one directory per model in `physics/`, one file per option
+  (initial condition, boundary condition, flux, ...) chosen in the `[physics]` section of the input
+  file; kernels compiled for the CPU or the GPU at the first run.
+- Models `onephase`, `twophase5eq` and `twophase7eq`.
+- HLL, HLLC and all-regime fluxes, MUSCL reconstruction, forward Euler or SSP Runge-Kutta 2,
+  viscous and thermal fluxes with compact gradients, gravity, block-based AMR, MPI.
+- Kokkos backends OpenMP and CUDA.
+- Self-contained build: canoP builds Kokkos, pykokkos-base and pykokkos, and sets up its Python
+  environment in `.local/`. Linux and macOS.
+- canoP studio: input files, builds, runs (local or Slurm), parameter studies with versioned
+  physics, views of the results, MCP tools for AI agents.
+- Documentation on Read the Docs, CI on GitHub Actions.

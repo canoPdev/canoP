@@ -16,6 +16,9 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
   (`simulation.cfl`, `amr.max_refine`).
 - canoP studio: the git repository of a new campaign has its `README.md` in English, and the commits
   the studio makes there (creation, physics, launch) have English messages.
+- canoP studio: a run prepared again (e.g. in a campaign cloned from its git repository) or
+  relaunched from the Run tab no longer keeps the metrics of its previous launch; those of the new
+  launch are computed when it finishes.
 
 ## 0.1.0 - 2026-11-27
 

@@ -663,7 +663,8 @@ def summary(name, with_runs=True):
            "sweep": {".".join(n): list(v) for n, v in _plain(proj.doc.get("sweep", []))}, "n_runs": len(rows),
            "states": counts, "repository": repo_info(proj.path)}
     if with_runs:
-        out["runs"] = [{"id": r["short"], "params": dict(zip(columns, r["values"])), "state": r["state"],
+        out["runs"] = [{"id": r["short"], "job_id": r["id"], "params": dict(zip(columns, r["values"])),
+                        "state": r["state"],
                         "n_outputs": r["n_outputs"], "t_last": r["t"], "slurm_job": r["slurm_id"],
                         "elapsed_s": r["elapsed_s"],
                         "physics_commit": (_plain(proj.open_job(id=r["id"]).doc.get("physics")) or {}).get("short", ""),
@@ -1268,22 +1269,31 @@ def exe_reads_physics_dir(exe):
         return False
 
 
+# origin of the version of canoP (canop_version) in the version lines, which are always in English
+_SOURCE_EN = {"compilation du studio": "build of the studio",
+              "sources au lancement (compilation hors du studio)": "sources at launch (built outside the studio)"}
+
+
 def version_lines(campaign, canop, physics):
-    """Comment lines at the top of the ini of a run: the versions of its launch, to reproduce it."""
+    """Comment lines at the top of the ini of a run: the versions of its launch, to reproduce it.
+
+    They are in English whatever the language of the studio: the content of the files does not depend on it.
+    """
     canop = canop or {}
     subs = ", ".join("%s %s" % (os.path.basename(s["path"]), s.get("commit", "")) for s in canop.get("submodules", []))
     # changes to the physics of the canoP sources do not concern the run
     mods = [f for f in canop.get("modified", []) if not f.startswith(PHYSICS + "/")]
-    lines = ["lancé le %s (lignes réécrites à chaque lancement)" % time.strftime("%Y-%m-%d %H:%M:%S"),
-             "canoP %s (%s, %s)" % (canop.get("commit") or "inconnu", canop.get("branch") or "?",
-                                    canop.get("source") or "")]
+    source = canop.get("source") or ""
+    lines = ["launched on %s (lines rewritten at each launch)" % time.strftime("%Y-%m-%d %H:%M:%S"),
+             "canoP %s (%s, %s)" % (canop.get("commit") or "unknown", canop.get("branch") or "?",
+                                    _SOURCE_EN.get(source, source))]
     if subs:
-        lines.append("  sous-modules : %s" % subs)
+        lines.append("  submodules: %s" % subs)
     if mods:
-        lines.append("  + %d fichier(s) modifié(s) non commité(s) : %s" % (len(mods), _files_text(mods)))
-    lines += ["physique %s du dépôt git de la campagne %s" % (physics, campaign),
-              "reproduire : canoP compilé à ce commit, la campagne à ce commit de la physique (README.md "
-              "de la campagne)"]
+        lines.append("  + %d modified file(s) not committed: %s" % (len(mods), _files_text(mods)))
+    lines += ["physics %s of the git repository of the campaign %s" % (physics, campaign),
+              "reproduce: canoP built at this commit, the campaign at this commit of the physics (README.md "
+              "of the campaign)"]
     return ["%s %s" % (VERSION_MARK, line) for line in lines]
 
 
@@ -2320,7 +2330,7 @@ def campaign_tab():
                 v3.VTextField(v_model=("camp_new_name",), label=tr("Nom (lettres, chiffres, - et _)"),
                               density="compact", classes="mb-3")
                 v3.VTextarea(v_model=("camp_new_sweep",), label=tr("Paramètres à faire varier"), rows=5,
-                             classes="mono", placeholder="hydro.cfl = 0.4, 0.6, 0.8\namr.level_max = 4, 5",
+                             classes="mono", placeholder="simulation.cfl = 0.4, 0.6, 0.8\namr.max_refine = 5, 6",
                              persistent_placeholder=True,
                              hint=tr("une ligne par paramètre : section.clé = v1, v2, … (produit cartésien)"),
                              persistent_hint=True)

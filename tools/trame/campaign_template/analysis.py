@@ -10,7 +10,9 @@ it is saved.
 
 The studio passes the points of the graph: the chosen metric (y, from the
 signac documents job.doc["metrics"]) against the chosen parameter (x), one
-point per run with metrics, sorted by x: [(x, y, run id), ...].
+point per run with metrics, sorted by x: [(x, y, run id), ...]. The run id is the
+id of the signac job: the run is in workspace/<run id>/ (the table shows its
+first 8 characters).
 
     analyse(points, x, y)          -> result (any JSON data), kept in state.an_result
     draw(ax, points, result, x, y) -> extra drawing on the matplotlib axes of the graph
@@ -27,7 +29,7 @@ from canop_i18n import tr
 
 def analyse(points, x, y):
     """Return the values shown in the panel; add here what this campaign needs (convergence, fits...)."""
-    return {"lines": [{"x": "%g" % px, "y": "%.6g" % py, "run": rid} for px, py, rid in points]}
+    return {"lines": [{"x": "%g" % px, "y": "%.6g" % py, "run": rid[:8]} for px, py, rid in points]}
 
 
 def draw(ax, points, result, x, y):

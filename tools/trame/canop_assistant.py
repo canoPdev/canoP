@@ -897,7 +897,7 @@ TOOLS = [
      "échoué), outputs, Slurm job, metrics of the finished runs (final time, Mcell-updates/s, *.npy diagnostics).",
      _obj({"name": {"type": "string"}}, ["name"]), t_campaign_status),
     ("create_campaign", "Make a campaign: a base ini ('editor', an example path from list_examples, or an "
-     "absolute path) and a sweep, cartesian product of the values, e.g. {'amr.level_max': [4, 5, 6]}. "
+     "absolute path) and a sweep, cartesian product of the values, e.g. {'amr.max_refine': [5, 6, 7]}. "
      "Execution settings may vary too, keys launch.nprocs, launch.omp_threads, launch.nodes, launch.time "
      "(Slurm time), launch.partition (not written in the ini). The runs are prepared, not submitted. More runs "
      "than the limit of the Execution panel needs confirmed_by_user=true.",

@@ -87,7 +87,7 @@ def l1_error(run_dir):
 
 
 def _run_dir(run):
-    """Directory of a run, from the start of its id (the studio gives its first 8 characters)."""
+    """Directory of a run, from its id or the start of it (canoP studio 0.1.0 gives its first 8 characters)."""
     found = glob.glob(os.path.join(HERE, "workspace", glob.escape(run) + "*"))
     return found[0] if len(found) == 1 else None
 

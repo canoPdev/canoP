@@ -166,13 +166,13 @@ template when the campaign is created. Replace that file with the analysis of th
 The studio calls three functions of this file, and loads it again as soon as it is saved:
 
 - `analyse(points, x, y)` receives the points of the graph, `[(x, y, run), ...]` for the finished
-  runs, where `run` is the start of the id of the run (8 characters, as in the table), and returns a
-  result made of numbers, strings, lists and dictionaries, which the page keeps as `an_result`. Here
-  it does not use x and y: for each run it finds its directory (`_run_dir`), reads its last output
-  (`workspace/<id>/sine_iter*.xmf`, with the XDMF reader of VTK), compares the density with the exact
-  solution, the initial wave moved by (vx, vy) t, and computes the L1 error and the observed order
-  between two successive levels, log(e<sub>coarse</sub> / e<sub>fine</sub>) / log(n<sub>fine</sub> /
-  n<sub>coarse</sub>).
+  runs, where `run` is the id of the run (its directory is `workspace/<run>/`; the table shows its
+  first 8 characters), and returns a result made of numbers, strings, lists and dictionaries, which
+  the page keeps as `an_result`. Here it does not use x and y: for each run it finds its directory
+  (`_run_dir`), reads its last output (`workspace/<id>/sine_iter*.xmf`, with the XDMF reader of
+  VTK), compares the density with the exact solution, the initial wave moved by (vx, vy) t, and
+  computes the L1 error and the observed order between two successive levels, log(e<sub>coarse</sub>
+  / e<sub>fine</sub>) / log(n<sub>fine</sub> / n<sub>coarse</sub>).
 - `draw(ax, points, result, x, y)` may add to the matplotlib graph of the tab (nothing here).
 - `panel(app)` builds the panel with the widgets of trame and Vuetify (`app.v3`, `app.html`), bound
   to `an_result`: the log-log plot of the error, drawn as an image by `analyse`, and the table of the

@@ -143,7 +143,7 @@ def collect(name):
     for r in info["runs"]:
         values = dict(r["metrics"] or {})
         values["elapsed_s"] = r.get("elapsed_s")
-        rows.append({"id": r["id"], "state": r["state"], "params": r["params"],
+        rows.append({"id": r.get("job_id") or r["id"], "state": r["state"], "params": r["params"],
                      "metrics": {k: _number(values.get(k)) for k in metrics}})
     return params, metrics, rows
 
@@ -200,7 +200,7 @@ def _on_tab(main_tab, **_):
 
 
 def _points(rows):
-    """Points (x, y, run id) of the graph, sorted by x."""
+    """Points (x, y, run id) of the graph, sorted by x: the full id of the signac job (workspace/<id>/)."""
     state = app.state
     pts = []
     for r in rows:

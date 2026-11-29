@@ -8,6 +8,12 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
   installations start in English; studios set up before keep French.
 - Tutorial of canoP studio in the documentation: the build, a run of the blast example, and a
   convergence campaign with a new initial condition in Python and its analysis.
+- canoP studio: `analyse()` of the `analysis.py` of a campaign receives the full id of each run (its
+  directory is `workspace/<id>/`), no longer its first 8 characters.
+- canoP studio: the `# [canoP studio]` version lines at the top of the input file of a run are in
+  English, whatever the language of the studio.
+- canoP studio: the example of the parameters to vary in New campaign uses the current keys
+  (`simulation.cfl`, `amr.max_refine`).
 
 ## 0.1.0 - 2026-11-27
 

@@ -6,6 +6,8 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
 
 - canoP studio in English or in French: a FR/EN switch in the top bar, saved in the settings. New
   installations start in English; studios set up before keep French.
+- Tutorial of canoP studio in the documentation: the build, a run of the blast example, and a
+  convergence campaign with a new initial condition in Python and its analysis.
 
 ## 0.1.0 - 2026-11-27
 

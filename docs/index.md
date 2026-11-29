@@ -37,6 +37,13 @@ getting-started/running
 ```
 
 ```{toctree}
+:caption: Tutorial
+:maxdepth: 2
+
+tutorial/index
+```
+
+```{toctree}
 :caption: User guide
 :maxdepth: 2
 

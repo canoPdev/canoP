@@ -3,3 +3,7 @@
 .sidebar-logo { max-width: 85%; }
 table.docutils td, table.docutils th { vertical-align: top; }
 table.canop-params td:first-child { white-space: nowrap; }
+/* tutorial: the screenshot of a panel beside its explanation, below it on narrow screens */
+img.tuto-side { float: left; margin: 0.3em 1.5em 1em 0; }
+@media (max-width: 60em) { img.tuto-side { float: none; display: block; margin: 0 auto 1em; } }
+article h2, article h3 { clear: both; }

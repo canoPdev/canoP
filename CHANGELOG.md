@@ -14,6 +14,8 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
   English, whatever the language of the studio.
 - canoP studio: the example of the parameters to vary in New campaign uses the current keys
   (`simulation.cfl`, `amr.max_refine`).
+- canoP studio: the git repository of a new campaign has its `README.md` in English, and the commits
+  the studio makes there (creation, physics, launch) have English messages.
 
 ## 0.1.0 - 2026-11-27
 

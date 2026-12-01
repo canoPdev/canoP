@@ -28,7 +28,8 @@ transport of the volume fraction as a non-conservative product
   `mV_y` (`mV_z`), total energy `mE`, volume fraction of the gas `ag`;
 - fluxes: HLLC and all-regime, each face with a left and a right flux that differ by the
   non-conservative product;
-- viscous and thermal fluxes, gravity.
+- viscous and thermal fluxes, gravity;
+- the GRU scheme for a sharp interface between the gas and the liquid (below).
 
 ## twophase7eq
 
@@ -56,6 +57,34 @@ a non-conservative product, and the Darcy-Forchheimer drag of the Kozeny-Carman 
 - source gravity; viscous and thermal fluxes times the porosity;
 - examples: a porous block in a channel, the Beavers-Joseph flow over a porous layer, a backward
   facing step whose step is porous, and a shock tube into a porous medium.
+
+## GRU scheme
+
+`simulation.gru_enabled = 1` replaces the scheme by the all-regime GRU scheme (Glimm Random Upwind,
+[ghost GRU](https://hal.science/hal-05315640)) for the models with a `gru.py` (`twophase5eq`): the
+volume fraction of the gas stays exactly 0 or 1, a sharp interface without numerical mixing.
+
+- First order in space and time (`space_order` and `time_order` are set to 1). The velocity u* and
+  pressure P* of each face come from an acoustic solver with one impedance `K max(m c)` of the two
+  cells (`param.K`) and the low Mach correction of `param.lowmach_correction_enabled`;
+  `physics.hyperbolic_flux` is not used.
+- Away from the interface a cell follows the upwind transport at u*, with the pressure work of P*.
+  A cell that receives fluid of the other colour takes the state of one of its incoming neighbours,
+  or keeps its own, drawn with probabilities proportional to the volumes that enter it. There is
+  one sample per time step for all the cells (a low-discrepancy sequence from
+  `simulation.gru_omega0`). Mass and energy are conserved exactly away from the interface, in
+  expectation at the interface.
+- AMR: the transport and the pressure work are conservative at coarse/fine faces. A refined cell
+  copies its parent; with `simulation.gru_coarsen = 1` (the default) a coarsened cell crossed by
+  the interface takes the state of one of its children, drawn with one sample for all the cells
+  (from `simulation.gru_omega0_amr`), so that straight interfaces stay straight. The refinement
+  criterion `ag_gradient` keeps the interface in the finest cells: the mesh is adapted at every
+  time step and the interface moves by less than a cell per step.
+- Gravity (`param.gravity_*`) is in the scheme and well balanced: a fluid at rest in the discrete
+  hydrostatic equilibrium, `P(j+1) - P(j) = (m(j) + m(j+1)) / 2 g h` with the density jump on a face,
+  stays exactly at rest, with reflective walls and AMR. `physics.source` must be `none`.
+- The transport needs `sum_d dt |u*_d| / dx <= 1`: `simulation.cfl <= 0.8` is safe.
+- The samples are not saved in the restart files: a restart starts them again.
 
 ## Common numerics
 

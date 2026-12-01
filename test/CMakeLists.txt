@@ -21,7 +21,7 @@ add_test(NAME studio_i18n COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/to
 set_tests_properties(studio_i18n PROPERTIES LABELS unit)
 
 # physical properties without reference outputs (label "physics"), with canoP_2d
-foreach(CHECK outflow mirror energy)
+foreach(CHECK outflow mirror energy gru)
   add_test(
     NAME physics_${CHECK}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/physics/physics.py ${CHECK} --exe-2d

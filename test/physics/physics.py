@@ -7,8 +7,8 @@
   physics.py outflow --exe-2d canoP_2d [--workdir DIR]
       a problem along x stays uniform along y with outflow (neuman) faces in y
   physics.py mirror --exe-2d canoP_2d [--workdir DIR]
-      a reflective wall is a symmetry plane, viscous fluxes included: the half domain with the
-      wall gives the half of the symmetric full domain
+      a reflective wall is a symmetry plane, viscous fluxes and kinetic fluxes of particles
+      included: the half domain with the wall gives the half of the symmetric full domain
   physics.py energy --exe-2d canoP_2d [--workdir DIR]
       the relaxations of the 7-equation model conserve the masses and the total energy in a
       closed domain
@@ -16,10 +16,14 @@
       porousflow: a fluid at rest at uniform pressure stays at rest across jumps of porosity (AMR,
       every term of the model); the Darcy-Forchheimer drag of a uniform flow follows its ODE; the
       mass and the energy are conserved in a closed domain
+  physics.py drag --exe-2d canoP_2d [--workdir DIR]
+      the drag and the gravity of the particles (particleflow) are exact over a time step: a
+      uniform velocity follows the exact solution of dV/dt = (Uf - V) / tau + g
 
 Exit code 77 (CTest SKIP_RETURN_CODE) when numpy or h5py is missing.
 """
 import argparse
+import math
 import os
 import sys
 
@@ -66,6 +70,12 @@ def outflow(args):
         (Case("outflow_porousflow", "settings_porousflow_riemann_problem", 5, 0.1,
               dict(POROUS_TUBE, **{"amr.periodic_y": 0}), reference=None),
          ["em", "emE", "emV_x", "emV_y", "eps"]),
+        # two slabs of particles crossing along x (two-node states), dragged by a carrier flow
+        # towards (1, 1): they leave through the face ymax
+        (Case("outflow_particleflow", "settings_particleflow_focusing_ring", 5, 0.5,
+              {"amr.ntree_x": 1, "amr.ntree_y": 1, "physics.initial_condition": "jet_crossing_1d",
+               "physics.relaxation": "drag", "param.tau": 0.5, "param.cfl_velocity": 1.0}, reference=None),
+         ["M0", "M1_x", "M1_y", "M2_xx", "M2_xy", "M2_yy", "M3_x", "M3_y"]),
     ]
     for case, names in cases:
         keys, data = read(reg.run_canop(case, args.exe_2d, os.path.join(args.workdir, case.name)), names)
@@ -78,17 +88,26 @@ def outflow(args):
 
 
 def mirror(args):
-    """viscous blast with walls: the half domain [0, 0.5] x [0, 1] with a wall at x = 0.5 equals
-    the half x < 0.5 of the full domain, symmetric about x = 0.5 (onephase, twophase7eq)"""
+    """viscous blast with walls (onephase, twophase7eq), ring of particles focusing on a point of the
+    symmetry plane, with walls, the drag, the BGK relaxation and the gravity (particleflow): the half
+    domain [0, 0.5] x [0, 1] with a wall at x = 0.5 equals the half x < 0.5 of the full domain,
+    symmetric about x = 0.5"""
     ok = True
     viscous = {"amr.periodic_x": 0, "amr.periodic_y": 0, "simulation.time_order": 2, "blast.x_c": 0.5, "blast.y_c": 0.4,
                "physics.diffusion_flux": "viscosity"}
+    # the particles of the ring cross at its centre, on the wall of the half domain, from t ~ 0.02
+    ring = {"amr.ntree_x": 1, "amr.ntree_y": 1, "physics.boundary_condition": "reflective",
+            "focusing_ring.x_c": 0.5, "focusing_ring.y_c": 0.45, "focusing_ring.radius": 0.15,
+            "focusing_ring.thickness": 0.15, "physics.relaxation": "drag_bgk", "param.tau": 0.5, "param.tau_BGK": 0.2,
+            "param.gravity_y": -1.0}
     models = [
         ("settings_onephase_blast", dict(viscous, **{"param.eosFluid.mu": 0.02, "param.eosFluid.eta": 0.01}),
          ["m", "mE", "mV_x", "mV_y"]),
         ("settings_twophase7eq_blast", dict(viscous, **TWO_PHASE, **RELAXATIONS, **{
             "param.eos_g.mu": 0.02, "param.eos_l.mu": 0.03, "param.eos_g.eta": 0.01}),
          ["mg", "ml", "ag", "mgEg", "mlEl", "mgVg_x", "mgVg_y", "mlVl_x", "mlVl_y"]),
+        ("settings_particleflow_focusing_ring", ring,
+         ["M0", "M1_x", "M1_y", "M2_xx", "M2_xy", "M2_yy", "M3_x", "M3_y"]),
     ]
     for base, over, names in models:
         full = Case(base + "_full", base, 5, 0.08, over, reference=None)
@@ -193,15 +212,49 @@ def porous(args):
     return ok
 
 
+def drag(args):
+    """bump of particles with a uniform velocity V0, no carrier flow (Uf = 0), periodic (particleflow,
+    time_order = 2): the drag and the gravity are applied once after each time step, exactly, so the
+    velocity M1 / M0 stays uniform and is, at the final time t, V0 exp(-t / tau) + g tau (1 - exp(-t / tau))
+    with the drag (relaxations drag and drag_bgk), V0 + g t with the gravity alone; the mass is
+    conserved"""
+    tau, g, v0 = 0.05, (0.3, -1.0), (1.1, 1.2)
+    bump = {"physics.initial_condition": "bump", "bump.radius": 0.3, "bump.v_x": v0[0], "bump.v_y": v0[1],
+            "param.tau": tau, "param.gravity_x": g[0], "param.gravity_y": g[1]}
+    names = ["M0", "M1_x", "M1_y"]
+    ok = True
+    for relaxation in ("drag", "drag_bgk", "gravity"):
+        case = Case("drag_particleflow_" + relaxation, "settings_particleflow_taylor_green", 5, 0.2,
+                    dict(bump, **{"physics.relaxation": relaxation}), reference=None)
+        out = reg.run_canop(case, args.exe_2d, os.path.join(args.workdir, case.name))
+        first = sorted(f for f in os.listdir(os.path.dirname(out)) if f.endswith(".h5") and "_iter" in f)[0]
+        _, d0 = read(os.path.join(os.path.dirname(out), first), names)
+        _, d1 = read(out, names)
+        with h5py.File(out, "r") as f:
+            t, nsteps = float(f["run"].attrs["time"]), int(f["run"].attrs["iteration"])
+        if relaxation == "gravity":
+            exact = [v0[d] + g[d] * t for d in range(2)]
+        else:
+            e = math.exp(-t / tau)
+            exact = [v0[d] * e + g[d] * tau * (1.0 - e) for d in range(2)]
+        print("%s: uniform velocity, t = %g, %d steps, mean dt / tau = %.2f" % (case.name, t, nsteps,
+                                                                                t / nsteps / tau))
+        err = max(np.abs(d1["M1_" + a] / d1["M0"] - exact[d]).max() for d, a in enumerate("xy"))
+        ok = check("max |M1 / M0 - exact velocity| / |V0|", err / math.hypot(*v0), 1e-12) and ok
+        ok = check("relative change of the integral of M0", abs(d1["M0"].sum() - d0["M0"].sum()) / d0["M0"].sum(),
+                   1e-13) and ok
+    return ok
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("check", choices=["outflow", "mirror", "energy", "porous"])
+    p.add_argument("check", choices=["outflow", "mirror", "energy", "porous", "drag"])
     p.add_argument("--exe-2d", required=True)
     p.add_argument("--workdir", default=os.path.join(os.getcwd(), "physics_runs"))
     args = p.parse_args()
     args.exe_2d = os.path.abspath(args.exe_2d)
     try:
-        ok = {"outflow": outflow, "mirror": mirror, "energy": energy, "porous": porous}[args.check](args)
+        ok = {"outflow": outflow, "mirror": mirror, "energy": energy, "porous": porous, "drag": drag}[args.check](args)
     except RuntimeError as e:
         print(e)
         return 1

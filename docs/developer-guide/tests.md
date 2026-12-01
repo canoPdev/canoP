@@ -21,9 +21,10 @@ The regression and physics tests need `python3` with numpy and h5py.
 
 `test/regression` runs short cases and compares them cell by cell with stored reference outputs
 (`test/regression/references/`). The cases cover every flux, limiter, space and time order, boundary
-condition, source term and diffusion flux of each model, two-phase states, uniform and adaptive
-meshes, in 2D and 3D. `test/regression/cases.py` lists them; `test/regression/README.md` explains how
-to add a case and produce its reference.
+condition, source term and diffusion flux of each model, the initial conditions and relaxations of
+the model particleflow, two-phase states, uniform and adaptive meshes, in 2D and 3D.
+`test/regression/cases.py` lists them; `test/regression/README.md` explains how to add a case and
+produce its reference.
 
 ## Continuous integration
 
@@ -32,7 +33,7 @@ for a push that changes the documentation alone); its check, `Build and tests (O
 to merge into `main` (see `CONTRIBUTING.md`). It is a build of canoP for CPUs (OpenMP) on Ubuntu
 24.04 with gcc, OpenMPI and HDF5, then all the tests (unit, regression, physics), a skipped test
 counting as a failure. ccache keeps the compilations from one run to the next, and the kernels of
-the physics compiled by pykokkos are kept too (49 kernels, about 4 minutes to compile): a run takes a
+the physics compiled by pykokkos are kept too (57 kernels, about 5 minutes to compile): a run takes a
 few minutes, about 15 without these caches. A failed test is reported as an annotation of the run,
 and the logs and input files of its runs of canoP are kept for 7 days as an artifact of the run
 (`logs`).

@@ -19,6 +19,7 @@ physics/
 └── <model>/             one directory per model (simulation.model)
     ├── __init__.py      variables(dim) and params(dim) of the model
     ├── model.py         states, equation of state, conversions, reconstruction, walls
+    ├── gru.py           what the model gives to the GRU scheme (optional)
     ├── initial_conditions/     one file per value of physics.initial_condition
     ├── boundary_conditions/    ... of physics.boundary_condition
     ├── refine_conditions/      ... of physics.refine_condition

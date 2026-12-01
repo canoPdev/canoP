@@ -4,6 +4,12 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
 
 ## Unreleased
 
+- All-regime GRU scheme (Glimm Random Upwind) for a sharp material interface, ported from the branch
+  implem-gru: `simulation.gru_enabled = 1`, for the model `twophase5eq` (`physics/twophase5eq/gru.py`,
+  impedance factor `param.K`). First order; the volume fraction stays exactly 0 or 1; transport and
+  pressure work conservative across AMR levels; well-balanced gravity with walls and AMR. Options
+  `simulation.gru_coarsen`, `gru_omega0`, `gru_omega0_amr`. `settings_twophase5eq_gru_square.ini`,
+  whose `gru_enabled = 1` was ignored, now runs with GRU.
 - canoP studio in English or in French: a FR/EN switch in the top bar, saved in the settings. New
   installations start in English; studios set up before keep French.
 - Tutorial of canoP studio in the documentation: the build, a run of the blast example, and a

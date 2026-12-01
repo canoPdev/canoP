@@ -14,7 +14,9 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
   1e-14 on porous shock tubes; its diffusion fluxes use the compact gradients of canoP. A Riemann
   solver may take the cell size `h` (`riemann(qL, qR, uL, uR, p, h, dim, GL, GR)`), a relaxation the
   time step `dt` (`relaxation(w, qn, p, dt, dim)`: relaxation of finite rate).
-
+- Model `particleflow`: a disperse phase of particles (spray) by a quadrature method of moments with
+  two velocity nodes, dragged by a carrier flow, ported from canoP legacy; kinetic flux, exact drag
+  and gravity after each time step, examples `settings/settings_particleflow_*.ini`.
 - canoP studio with VS Code Remote-SSH, where code-server is not allowed: the user guide describes the
   installation, the canoP icon and Claude Code (proxy of the Claude API); `open_studio` of the MCP
   bridge recognises a Remote-SSH window and points to the canoP icon or the Ports panel of VS Code

@@ -32,7 +32,9 @@ and compiled for the CPU or the GPU at run time.
 - **twophase7eq**: seven-equation Baer-Nunziato model with pressure and velocity relaxations
   ([Chen 2019](https://www.theses.fr/2019AIXM0380));
 - **porousflow**: compressible flow in a porous medium of variable porosity, with the
-  Darcy-Forchheimer drag of a Kozeny-Carman permeability.
+  Darcy-Forchheimer drag of a Kozeny-Carman permeability;
+- **particleflow**: disperse phase of particles (spray) by a quadrature method of moments in
+  velocity with two nodes, dragged by a carrier flow.
 
 HLL, HLLC and all-regime fluxes with non-conservative products, MUSCL reconstruction with scalar
 limiters, forward Euler or SSP Runge-Kutta 2, viscous and thermal fluxes, gravity, block-based AMR

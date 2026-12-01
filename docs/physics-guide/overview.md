@@ -39,7 +39,7 @@ of canoP, host or GPU, indexed `[octant][variable][cell]` with `cell = i + n (j 
 The kernels are the loops of `loops.py`: conversion to primitive variables, time step, initial
 condition, boundary (ghost) cells, fluxes, sources, relaxations, refinement criterion, output fields.
 Each loop calls the functions of `model.py` and of the files of the options. pykokkos translates a
-kernel to C++ and compiles it for the backend of canoP (OpenMP or CUDA) at its first use, see
+kernel to C++ and compiles it for the backend of canoP (OpenMP, CUDA or HIP) at its first use, see
 {doc}`kernels`.
 
 ## Variables of a model

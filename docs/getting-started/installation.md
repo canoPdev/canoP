@@ -10,7 +10,7 @@ SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 - a C++17 compiler, CMake, MPI and HDF5 (parallel);
 - Python 3.11 to 3.14 with numpy and pybind11 3.1.0 (h5py for the tools and the tests);
-- for GPUs: the CUDA toolkit.
+- for GPUs: the CUDA toolkit (NVIDIA) or ROCm (AMD).
 
 kalypsso-core (mesh, AMR, I/O), Kokkos, p4est and pykokkos come as git submodules and are built with
 canoP.
@@ -106,6 +106,41 @@ The build needs no GPU. The kernels of the physics are compiled by the first run
 (importing pykokkos initializes Kokkos, which needs a GPU): about 20 to 45 s per kernel with nvcc.
 Building the view bindings of pykokkos-base with nvcc needs about 5 GB of memory per file: they are
 built with 8 jobs (`-DCANOP_PYKOKKOS_BASE_JOBS=<n>`) whatever the parallelism of the build.
+
+### GPUs (HIP)
+
+For AMD GPUs, Kokkos is built with HIP (and OpenMP and Serial for the host), with `hipcc` of ROCm as
+C++ compiler and the architecture of the GPU (`AMD_GFX90A` for an MI250X, `AMD_GFX942_APU` for an
+MI300A):
+
+```bash
+cmake -B _build_hip -S . \
+  -DCANOP_KALYPSSO_CORE_BUILD=ON \
+  -DKALYPSSO_CORE_KOKKOS_BACKEND=HIP \
+  -DKALYPSSO_CORE_BUILD_P4EST=ON \
+  -DKALYPSSO_CORE_BUILD_SPDLOG=ON \
+  -DCMAKE_CXX_COMPILER=hipcc \
+  -DKokkos_ARCH_AMD_GFX90A=ON
+```
+
+As with Cuda, the build needs no GPU, the kernels of the physics are compiled with `hipcc` by the
+first run on a GPU node (about 15 to 30 s per kernel on an MI250X), and pykokkos-base is built with
+8 jobs.
+
+canoP gives the MPI library buffers in GPU memory. On a Cray system (e.g. Adastra), link the GPU
+support of cray-mpich and turn it on for the runs:
+
+```bash
+module load GCC-GPU-6.0.0    # Adastra: gcc, cray-mpich, ROCm, MI250X (gfx90a)
+module load cray-hdf5-parallel cmake cray-python
+export CC=gcc
+export LDFLAGS="$PE_MPICH_GTL_DIR_amd_gfx90a $PE_MPICH_GTL_LIBS_amd_gfx90a"
+export MPICH_GPU_SUPPORT_ENABLED=1
+```
+
+On Adastra a job names no partition: the kind of node is a constraint (`--constraint=GENOA` for the
+CPUs, `MI250` or `MI300` for the GPUs) and the GPUs are requested per node (`--gpus-per-node`).
+canoP studio pre-fills these environments and Slurm lines on Adastra.
 
 ### Options
 

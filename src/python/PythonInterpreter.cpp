@@ -103,7 +103,7 @@ PYBIND11_EMBEDDED_MODULE(canop_cpp, m)
   m.def("get_string",
         [](std::string const & s, std::string const & k, std::string const & d) { return settings().getString(s, k, d); });
   m.def("get_bool", [](std::string const & s, std::string const & k, bool d) { return settings().getBool(s, k, d); });
-  m.def("memory_space", &memory_space_name, "memory space of the arrays given to the physics (HostSpace, CudaSpace)");
+  m.def("memory_space", &memory_space_name, "memory space of the arrays given to the physics (HostSpace, CudaSpace, HIPSpace)");
   m.def("device_copy", &device_copy, "copy of a numpy array in the memory of the arrays of canoP");
 }
 

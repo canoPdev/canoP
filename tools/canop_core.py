@@ -15,6 +15,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -32,22 +33,41 @@ LAUNCHERS = ["direct", "mpirun", "srun", "sbatch"]
 # the build: on this node (direct), or as a Slurm job on a compute node (sbatch)
 BUILD_LAUNCHERS = ["direct", "sbatch"]
 GPU_BACKENDS = ("Cuda", "HIP", "SYCL")
-# backends of the shared Kokkos that canoP builds with pykokkos-base (Cuda uses OpenMP on the host)
-PYKOKKOS_BACKENDS = ("OpenMP", "Cuda")
-GPU_REQUESTS = ("gpus-per-task", "gres")  # Slurm: --gpus-per-task=G, or --gres=gpu:G (per node)
+# backends of the shared Kokkos that canoP builds with pykokkos-base (Cuda and HIP use OpenMP on the host)
+PYKOKKOS_BACKENDS = ("OpenMP", "Cuda", "HIP")
+# Slurm: --gpus-per-task=G, or per node --gres=gpu:G or --gpus-per-node=G (e.g. Adastra)
+GPU_REQUESTS = ("gpus-per-task", "gres", "gpus-per-node")
 
 # --------------------------------------------------------------------------
 # pre-filled values of the settings (all editable; the code depends on none of them). The Slurm
 # partitions are found with sinfo (prefill_slurm). The modules and the GPU architecture cannot be
-# detected: with a module system, those of the Ruche cluster (mesocentre Paris-Saclay) are
-# pre-filled, otherwise comments.
+# detected: on Adastra (CINES, found by the name of the host) its modules; with another module
+# system, those of the Ruche cluster (mesocentre Paris-Saclay); otherwise comments.
 # --------------------------------------------------------------------------
 _MODULES = bool(os.environ.get("LMOD_CMD") or os.environ.get("MODULESHOME"))
+_ADASTRA = socket.getfqdn().endswith(".adastra.cines.fr")
+# the whole environment of a backend, when it is not derived from that of another one (default_profile)
+PREFILL_ENVS = {}
 
 # shell lines run before cmake and before the solver (environment of the OpenMP backend): the
 # compilers, CMake, MPI, HDF5 and a python3 >= 3.11 (the first in the PATH, given to cmake; canoP makes
 # its venv <sources>/.local/python<version> from it when it lacks numpy or pybind11 3.1.0: Readme.md)
-if _MODULES:
+if _ADASTRA:
+    # the CINES environments: GCC-CPU (genoa nodes) for OpenMP; GCC-GPU (MI250X nodes: trento CPU,
+    # gfx90a, ROCm) for HIP, with hipcc for C++ (Settings.compiler_args) and the GPU support of
+    # cray-mpich (its GTL library, linked by LDFLAGS; MPICH_GPU_SUPPORT_ENABLED for the runs): canoP
+    # gives device buffers to MPI
+    _ADASTRA_COMMON = "module load cray-hdf5-parallel/1.14.3.7 cmake/3.27.9 cray-python/3.11.7"
+    PREFILL_ENVS = {
+        "OpenMP": ["module purge", "module load GCC-CPU-6.0.0", _ADASTRA_COMMON, "export CC=cc CXX=CC"],
+        "HIP": ["module purge", "module load GCC-GPU-6.0.0", _ADASTRA_COMMON, "export CC=gcc",
+                'export LDFLAGS="$PE_MPICH_GTL_DIR_amd_gfx90a $PE_MPICH_GTL_LIBS_amd_gfx90a"',
+                "export MPICH_GPU_SUPPORT_ENABLED=1"],
+    }
+    PREFILL_ENV_LINES = PREFILL_ENVS["OpenMP"]
+    PREFILL_GPU_LINES = {"Cuda": ["# no NVIDIA GPU on Adastra"]}
+    PREFILL_ARCH_GPUS = {"HIP": "AMD_GFX90A"}  # MI250X (partition mi250); AMD_GFX942_APU: MI300A (mi300)
+elif _MODULES:
     # gcc 15 has no cc: CC=gcc, or CMake takes /usr/bin/cc for the C code (p4est)
     PREFILL_ENV_LINES = [
         "module load gcc/15.1.0/gcc-15.1.0 cmake/3.31.9/gcc-15.1.0 openmpi/4.1.8/gcc-15.1.0-cuda "
@@ -55,13 +75,19 @@ if _MODULES:
         "export CC=gcc CXX=g++",
     ]
     # the CUDA toolkit of the Cuda backend: CUDA 13 accepts gcc 15
-    PREFILL_GPU_LINES = ["module load cuda/13.0.2/none-none"]
-    PREFILL_ARCH_GPU = "AMPERE80"  # A100 (the GPUs of gpua100)
+    PREFILL_GPU_LINES = {"Cuda": ["module load cuda/13.0.2/none-none"],
+                         "HIP": ["# the ROCm toolkit (hipcc) of the HIP backend, e.g. module load rocm"]}
+    PREFILL_ARCH_GPUS = {"Cuda": "AMPERE80"}  # A100 (the GPUs of gpua100)
 else:
     PREFILL_ENV_LINES = ["# compilers, CMake, MPI, HDF5 and python3 (>= 3.11) of the PATH; export CC=gcc CXX=g++ "
                          "to choose other compilers"]
-    PREFILL_GPU_LINES = ["# the CUDA toolkit (nvcc) of the Cuda backend, e.g. module load cuda"]
-    PREFILL_ARCH_GPU = ""
+    PREFILL_GPU_LINES = {"Cuda": ["# the CUDA toolkit (nvcc) of the Cuda backend, e.g. module load cuda"],
+                         "HIP": ["# the ROCm toolkit (hipcc) of the HIP backend, e.g. module load rocm"]}
+    PREFILL_ARCH_GPUS = {}
+# the GPU architecture pre-filled for each GPU backend ("" for none)
+PREFILL_ARCH_GPU = PREFILL_ARCH_GPUS.get("Cuda", "")
+# every pre-filled GPU line, removed from the environment of a backend made from that of another one
+_ALL_GPU_LINES = {line for lines in PREFILL_GPU_LINES.values() for line in lines}
 DEFAULT_ENV = "\n".join(PREFILL_ENV_LINES)
 DEFAULT_CMAKE = "\n".join(
     [
@@ -73,6 +99,8 @@ DEFAULT_CMAKE = "\n".join(
 )
 # fields with one value per backend, swapped when the backend changes (Settings.switch_backend)
 BACKEND_FIELDS = ("env_setup", "cmake_options", "slurm_options")
+# also kept per backend, but editable by the agents too: the GPU architecture (Cuda and HIP differ)
+PROFILE_FIELDS = BACKEND_FIELDS + ("kokkos_arch_gpu",)
 # CMake options that the studio sets from the settings (the backend and architectures of Kokkos; canoP
 # never uses the Kokkos built by kalypsso-core): removed from the CMake options of the panel
 MANAGED_CMAKE_OPTIONS = ("-DKALYPSSO_CORE_KOKKOS_BACKEND=", "-DKokkos_ARCH_", "-DKALYPSSO_CORE_KOKKOS_BUILD=")
@@ -107,7 +135,10 @@ def clean_cmake_options(text):
 _GPU_NAMES = {"KEPLER": ("k80", "k40", "k20"), "MAXWELL": ("m40", "m60"), "PASCAL": ("p100", "p40"),
               "VOLTA": ("v100",), "TURING": ("t4", "rtx"), "AMPERE80": ("a100",), "AMPERE86": ("a40", "a10", "a6000"),
               "AMPERE87": ("orin",), "ADA": ("l40", "l4"), "HOPPER": ("h100", "h200", "gh200"),
-              "BLACKWELL": ("b200", "gb200", "b100", "b300")}
+              "BLACKWELL": ("b200", "gb200", "b100", "b300"),
+              "AMD_GFX90A": ("mi250", "mi210"), "VEGA90A": ("mi250", "mi210"), "AMD_GFX908": ("mi100",),
+              "VEGA908": ("mi100",), "AMD_GFX942_APU": ("mi300a", "mi300"), "AMD_GFX942": ("mi300", "mi325"),
+              "AMD_GFX940": ("mi300",), "AMD_GFX1100": ("w7900", "7900"), "AMD_GFX1030": ("w6800", "6800")}
 
 
 def _seconds(limit):
@@ -129,7 +160,19 @@ def prefill_slurm(kind, arch_gpu=PREFILL_ARCH_GPU):
     tells the GPU of arch_gpu (a100 for AMPERE80), else the first one with GPUs. When none fits, the
     partition line is a commented placeholder (omitted without Slurm, except for 'gpu'). The time is
     one hour, or the time limit of the partition when it is shorter.
+
+    On Adastra, where a job may not name a partition, the kind of node is a constraint: GENOA for
+    the CPUs, MI250 or MI300 (AMD_GFX942*) for the GPUs.
     """
+    if _ADASTRA:
+        if kind == "gpu":
+            node = "MI300" if arch_gpu.startswith("AMD_GFX94") else "MI250"
+        else:
+            node = "GENOA"
+        lines = ["#SBATCH --constraint=%s" % node, "#SBATCH --time=01:00:00"]
+        if kind != "build":
+            lines.append("#SBATCH --nodes=1")
+        return "\n".join(lines)
     parts = slurm_partitions_info()
     cpu = [p for p in parts if not p["gpus"]]
     if kind == "gpu":
@@ -149,18 +192,27 @@ def prefill_slurm(kind, arch_gpu=PREFILL_ARCH_GPU):
     return "\n".join(lines)
 
 
-def default_profile(backend, env_setup=DEFAULT_ENV, cmake_options=DEFAULT_CMAKE, arch_gpu=PREFILL_ARCH_GPU):
+def default_profile(backend, env_setup=DEFAULT_ENV, cmake_options=DEFAULT_CMAKE, arch_gpu=None):
     """Pre-filled fields of a backend, {field: value}, derived from those of another backend.
 
-    The environment gets (GPU) or loses (CPU) the lines of the CUDA toolkit, the CMake options stay
-    the same, and the Slurm lines are those of a CPU or GPU partition.
+    The environment loses the pre-filled lines of the GPU toolkits and gets those of the backend (the
+    CUDA toolkit for Cuda, ROCm for HIP); a pre-filled environment not changed becomes that
+    pre-filled for the backend when there is one (PREFILL_ENVS). The CMake options stay the same,
+    the GPU architecture is arch_gpu (default: the pre-filled one of the backend), and the Slurm
+    lines are those of a CPU or GPU partition (that of the architecture).
     """
     gpu = backend in GPU_BACKENDS
-    lines = [line for line in env_setup.splitlines() if line not in PREFILL_GPU_LINES]
-    if gpu:
-        lines += PREFILL_GPU_LINES
-    return {"env_setup": "\n".join(lines), "cmake_options": clean_cmake_options(cmake_options),
-            "slurm_options": prefill_slurm("gpu" if gpu else "cpu", arch_gpu)}
+    if arch_gpu is None:
+        arch_gpu = PREFILL_ARCH_GPUS.get(backend, "")
+    if backend in PREFILL_ENVS and env_setup in ["\n".join(v) for v in PREFILL_ENVS.values()]:
+        # a pre-filled environment, not changed: that pre-filled for the backend
+        env = "\n".join(PREFILL_ENVS[backend])
+    else:
+        lines = [line for line in env_setup.splitlines() if line not in _ALL_GPU_LINES]
+        env = "\n".join(lines + PREFILL_GPU_LINES.get(backend, []))
+    return {"env_setup": env, "cmake_options": clean_cmake_options(cmake_options),
+            "slurm_options": prefill_slurm("gpu" if gpu else "cpu", arch_gpu),
+            "kokkos_arch_gpu": arch_gpu if gpu else ""}
 
 
 # the python of the environment, its shared library and its headers, for cmake (Settings.python_args;
@@ -695,9 +747,9 @@ class Settings:
     kokkos_backend: str = "OpenMP"
     kokkos_arch_host: str = ""  # Kokkos_ARCH_<name>, empty: none (compiler default)
     kokkos_arch_gpu: str = PREFILL_ARCH_GPU  # GPU backends only (required to build)
-    backend_profiles: dict = field(default_factory=lambda: {"Cuda": default_profile("Cuda")})
+    backend_profiles: dict = field(default_factory=lambda: {b: default_profile(b) for b in PYKOKKOS_BACKENDS[1:]})
     gpus_per_task: int = 1  # GPU backends: GPUs per MPI process (gres: per node)
-    gpu_request: str = GPU_REQUESTS[0]
+    gpu_request: str = "gpus-per-node" if _ADASTRA else GPU_REQUESTS[0]
     # limits of the campaigns driven by an agent (MCP tools), editable by the user only
     camp_max_submit: int = 20  # runs submitted at once
     camp_max_runs: int = 30  # runs in a campaign
@@ -721,12 +773,15 @@ class Settings:
             self.dim = DIMS[0]
         if self.build_launcher not in BUILD_LAUNCHERS:
             self.build_launcher = BUILD_LAUNCHERS[0]
-        # the shared Kokkos built by canoP for pykokkos: OpenMP or Cuda
+        # the shared Kokkos built by canoP for pykokkos: OpenMP, Cuda or HIP
         if self.kokkos_backend not in PYKOKKOS_BACKENDS:
             self.kokkos_backend = PYKOKKOS_BACKENDS[0]
         profiles = self.backend_profiles if isinstance(self.backend_profiles, dict) else {}
+        # profiles saved before the GPU architecture was kept per backend: that of the settings was the
+        # one of Cuda (the only GPU backend then)
         self.backend_profiles = {
-            b: {k: str(p.get(k, "")) for k in BACKEND_FIELDS}
+            b: {k: str(p.get(k, self.kokkos_arch_gpu if (k == "kokkos_arch_gpu" and b == "Cuda") else ""))
+                for k in PROFILE_FIELDS}
             for b, p in profiles.items()
             if b in PYKOKKOS_BACKENDS and isinstance(p, dict)
         }
@@ -752,9 +807,10 @@ class Settings:
 
             def profile(b):
                 gpu = b in GPU_BACKENDS
-                p = default_profile(b, env, settings.cmake_options, settings.kokkos_arch_gpu)
-                if gpu:
-                    p["env_setup"] = env.rstrip("\n") + "\n" + (gpu_lines or "\n".join(PREFILL_GPU_LINES))
+                arch = settings.kokkos_arch_gpu if b == "Cuda" else None
+                p = default_profile(b, env, settings.cmake_options, arch)
+                if b == "Cuda":
+                    p["env_setup"] = env.rstrip("\n") + "\n" + (gpu_lines or "\n".join(PREFILL_GPU_LINES["Cuda"]))
                 if slurm.strip() != prefill_slurm("cpu" if gpu else "gpu", settings.kokkos_arch_gpu):
                     p["slurm_options"] = slurm
                 return p
@@ -788,10 +844,9 @@ class Settings:
         if backend == self.kokkos_backend or backend not in PYKOKKOS_BACKENDS:
             return
         profiles = dict(self.backend_profiles)
-        profiles[self.kokkos_backend] = {k: getattr(self, k) for k in BACKEND_FIELDS}
-        new = profiles.pop(backend, None) or default_profile(backend, self.env_setup, self.cmake_options,
-                                                             self.kokkos_arch_gpu)
-        for k in BACKEND_FIELDS:
+        profiles[self.kokkos_backend] = {k: getattr(self, k) for k in PROFILE_FIELDS}
+        new = profiles.pop(backend, None) or default_profile(backend, self.env_setup, self.cmake_options)
+        for k in PROFILE_FIELDS:
             setattr(self, k, new.get(k, ""))
         self.kokkos_backend = backend
         self.backend_profiles = profiles
@@ -843,13 +898,18 @@ class Settings:
         return os.path.join(self.source, "external", "kalypsso-core", "external", "kokkos", "bin", "nvcc_wrapper")
 
     def compiler_args(self):
-        """Shell words giving cmake the compiler of a Cuda build, as Kokkos requires.
+        """Shell words giving cmake the compiler of a GPU build, as Kokkos requires.
 
-        The compiler is the nvcc_wrapper of the Kokkos sources, unless the CMake options name one.
+        Cuda: the nvcc_wrapper of the Kokkos sources; HIP: hipcc (of ROCm, in the PATH). None when the
+        CMake options name a compiler.
         """
-        if self.kokkos_backend != "Cuda" or "-DCMAKE_CXX_COMPILER=" in self.cmake_options:
+        if "-DCMAKE_CXX_COMPILER=" in self.cmake_options:
             return ""
-        return shlex.quote("-DCMAKE_CXX_COMPILER=" + self.nvcc_wrapper())
+        if self.kokkos_backend == "Cuda":
+            return shlex.quote("-DCMAKE_CXX_COMPILER=" + self.nvcc_wrapper())
+        if self.kokkos_backend == "HIP":
+            return "-DCMAKE_CXX_COMPILER=hipcc"
+        return ""
 
     def environment(self):
         """Shell lines run before cmake and the solver: the environment of the current backend."""
@@ -1048,8 +1108,9 @@ class Driver:
         if s.environment_problem():
             return False, s.environment_problem()
         if configure and s.gpu and not s.kokkos_arch_gpu:
-            return False, ("choose the GPU architecture (Kokkos_ARCH, e.g. AMPERE80 for an A100): the Kokkos "
-                           "built by canoP is compiled for it, and a build node has no GPU to find it")
+            return False, ("choose the GPU architecture (Kokkos_ARCH, e.g. AMPERE80 for an A100, AMD_GFX90A for "
+                           "an MI250X): the Kokkos built by canoP is compiled for it, and a build node has no GPU "
+                           "to find it")
         jobs = max(1, int(s.build_jobs))
         # CMAKE_BUILD_PARALLEL_LEVEL: also the jobs of the Kokkos that canoP builds when it configures
         lines = [s.environment(), "export CMAKE_BUILD_PARALLEL_LEVEL=%d" % jobs, "set -x"]
@@ -1152,8 +1213,10 @@ class Driver:
                 header.append("#SBATCH --cpus-per-task=%d" % s.omp_threads)
             if s.gpu:
                 ngpus = max(1, s.gpus_per_task)
-                header.append("#SBATCH --gpus-per-task=%d" % ngpus if s.gpu_request == "gpus-per-task"
-                              else "#SBATCH --gres=gpu:%d" % ngpus)
+                header.append({"gres": "#SBATCH --gres=gpu:%d",
+                               "gpus-per-node": "#SBATCH --gpus-per-node=%d"}.get(s.gpu_request,
+                                                                                  "#SBATCH --gpus-per-task=%d")
+                              % ngpus)
             script = os.path.join(run_dir, "canoP_job.slurm")
             _write_script(script, header + s.slurm_options.splitlines() + body)
             # the previous log would be shown until the job starts
@@ -1196,12 +1259,12 @@ def kokkos_options(source):
     """Backends and architectures that canoP can be built with.
 
     Return {"backends": [...], "host": [(name, label)], "Cuda": [...], "HIP": [...], "SYCL": [...]}:
-    the backends of the shared Kokkos that canoP builds for pykokkos (OpenMP or Cuda), with the
+    the backends of the shared Kokkos that canoP builds for pykokkos (OpenMP, Cuda or HIP), with the
     architectures found in the Kokkos sources.
     """
     out = {"backends": list(PYKOKKOS_BACKENDS), "host": [], "Cuda": [], "HIP": [], "SYCL": []}
     o = kalypsso_kokkos_options(source)
-    out["host"], out["Cuda"] = o["host"], o["Cuda"]
+    out["host"], out["Cuda"], out["HIP"] = o["host"], o["Cuda"], o["HIP"]
     return out
 
 

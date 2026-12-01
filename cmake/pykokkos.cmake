@@ -7,8 +7,9 @@
 # * Kokkos (external/kalypsso-core/external/kokkos), shared, built and installed at the configuration
 #   in <build>/_deps/kokkos/install (a few minutes, once): kalypsso-core and canoP find it there, and
 #   pykokkos compiles the kernels with it during the runs. Backend: KALYPSSO_CORE_KOKKOS_BACKEND
-#   (OpenMP, or Cuda with OpenMP on the host), architecture: the Kokkos_ARCH_<arch>=ON given to
-#   cmake, other Kokkos options: CANOP_KOKKOS_CMAKE_ARGS.
+#   (OpenMP, or Cuda or HIP with OpenMP on the host), architecture: the Kokkos_ARCH_<arch>=ON given
+#   to cmake, other Kokkos options: CANOP_KOKKOS_CMAKE_ARGS. HIP: the C++ compiler is hipcc (or
+#   another compiler of HIP code), e.g. -DCMAKE_CXX_COMPILER=hipcc.
 # * pykokkos-base (external/pykokkos/base, the Python bindings of Kokkos) with this Kokkos and the
 #   pybind11 of canoP, during the build (target pykokkos_base), used from its build directory
 #   <build>/_deps/pykokkos-base.
@@ -120,10 +121,13 @@ set(KALYPSSO_CORE_KOKKOS_BUILD
     CACHE BOOL "Kokkos built by kalypsso-core: never with canoP, which builds its shared Kokkos" FORCE)
 if(KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "Cuda")
   set(_canop_kokkos_args -DKokkos_ENABLE_CUDA=ON -DKokkos_ENABLE_CUDA_CONSTEXPR=ON)
+elseif(KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "HIP")
+  # the kernels of pykokkos are separate shared libraries: no relocatable device code (the default)
+  set(_canop_kokkos_args -DKokkos_ENABLE_HIP=ON)
 elseif(KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "OpenMP")
   set(_canop_kokkos_args)
 else()
-  message(FATAL_ERROR "[canoP / pykokkos] KALYPSSO_CORE_KOKKOS_BACKEND must be OpenMP or Cuda "
+  message(FATAL_ERROR "[canoP / pykokkos] KALYPSSO_CORE_KOKKOS_BACKEND must be OpenMP, Cuda or HIP "
                       "(is '${KALYPSSO_CORE_KOKKOS_BACKEND}')")
 endif()
 
@@ -258,13 +262,13 @@ if(CANOP_OPENMP_ROOT)
   set(_canop_pykokkos_base_openmp -DOpenMP_ROOT=${CANOP_OPENMP_ROOT})
 endif()
 # with Cuda, each of the 24 files of view bindings of pykokkos-base takes 4.6 to 5.6 GB with nvcc
-# (about 3 min): its build has its own number of jobs, so that the jobs of a large build (a compute
-# node) do not run out of memory; empty: the jobs of the build of canoP (shared)
+# (about 3 min), with HIP also several GB: its build has its own number of jobs, so that the jobs of a
+# large build (a compute node) do not run out of memory; empty: the jobs of the build of canoP (shared)
 set(CANOP_PYKOKKOS_BASE_JOBS
     ""
-    CACHE STRING "Parallel jobs of the build of pykokkos-base (empty: 8 with Cuda, those of canoP otherwise)")
+    CACHE STRING "Parallel jobs of the build of pykokkos-base (empty: 8 on a GPU, those of canoP otherwise)")
 set(_canop_pykokkos_base_jobs ${CANOP_PYKOKKOS_BASE_JOBS})
-if(NOT _canop_pykokkos_base_jobs AND KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "Cuda")
+if(NOT _canop_pykokkos_base_jobs AND KALYPSSO_CORE_KOKKOS_BACKEND MATCHES "^(Cuda|HIP)$")
   set(_canop_pykokkos_base_jobs 8)
 endif()
 set(_canop_pykokkos_base_build)

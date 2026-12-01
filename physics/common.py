@@ -186,7 +186,7 @@ _memory_space = []
 
 
 def memory_space():
-    """Return the memory space of the arrays of canoP: pk.HostSpace, or pk.CudaSpace on a GPU.
+    """Return the memory space of the arrays of canoP: pk.HostSpace, or pk.CudaSpace (pk.HIPSpace) on a GPU.
 
     pykokkos uses the views of this space in the kernels as they are (no copy).
     """

@@ -8,6 +8,12 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
   installation, the canoP icon and Claude Code (proxy of the Claude API); `open_studio` of the MCP
   bridge recognises a Remote-SSH window and points to the canoP icon or the Ports panel of VS Code
   instead of an ssh tunnel.
+- HIP backend for AMD GPUs (e.g. MI250X, MI300A): the shared Kokkos, pykokkos-base and the kernels of
+  the physics are compiled with hipcc. canoP studio offers HIP in its Kokkos backends, keeps the GPU
+  architecture per backend, and pre-fills the modules and Slurm constraints of Adastra (CINES) for
+  OpenMP and HIP.
+- canoP studio: GPUs can also be requested with `--gpus-per-node` (Slurm request `gpus-per-node`), as
+  Adastra requires.
 - canoP studio in English or in French: a FR/EN switch in the top bar, saved in the settings. New
   installations start in English; studios set up before keep French.
 - Tutorial of canoP studio in the documentation: the build, a run of the blast example, and a

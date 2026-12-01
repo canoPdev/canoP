@@ -560,3 +560,224 @@ def cons_to_prim(w: Cons, p: Params, dim: int) -> Prim:
     if r.n2 > r.n1:
         swap_nodes(r)
     return r
+
+
+# =============================================================================
+# Time step
+# =============================================================================
+@pk.function
+def hyperbolic_inv_dt(q: Prim, p: Params, h: float, dim: int) -> float:
+    """Return the inverse stable time step, ``max(sum_d |V1_d|, sum_d |V2_d|, cfl_velocity) / h``."""
+    s1: float = 0.0
+    s2: float = 0.0
+    for d in range(dim):
+        s1 += pk.fabs(vel(q, 1, d))
+        s2 += pk.fabs(vel(q, 2, d))
+    return pk.fmax(p.cfl_velocity, pk.fmax(s1, s2)) / h
+
+
+# =============================================================================
+# Face states, rotations
+# =============================================================================
+@pk.function
+def rotate_prim(q: Prim, d: int) -> None:
+    """Swap the components x and d of the velocities: the direction d becomes x, and back."""
+    t: float = 0.0
+    if d == 1:
+        t = q.V1x
+        q.V1x = q.V1y
+        q.V1y = t
+        t = q.V2x
+        q.V2x = q.V2y
+        q.V2y = t
+        t = q.Ufx
+        q.Ufx = q.Ufy
+        q.Ufy = t
+    elif d == 2:
+        t = q.V1x
+        q.V1x = q.V1z
+        q.V1z = t
+        t = q.V2x
+        q.V2x = q.V2z
+        q.V2z = t
+        t = q.Ufx
+        q.Ufx = q.Ufz
+        q.Ufz = t
+
+
+@pk.function
+def rotate_cons(u: Cons, d: int) -> None:
+    """Swap the axes x and d of the moments: the direction d becomes x, and back."""
+    t: float = 0.0
+    if d == 1:
+        t = u.M1x
+        u.M1x = u.M1y
+        u.M1y = t
+        t = u.M2xx
+        u.M2xx = u.M2yy
+        u.M2yy = t
+        t = u.M2xz
+        u.M2xz = u.M2yz
+        u.M2yz = t
+        t = u.M3x
+        u.M3x = u.M3y
+        u.M3y = t
+        t = u.Ufx
+        u.Ufx = u.Ufy
+        u.Ufy = t
+    elif d == 2:
+        t = u.M1x
+        u.M1x = u.M1z
+        u.M1z = t
+        t = u.M2xx
+        u.M2xx = u.M2zz
+        u.M2zz = t
+        t = u.M2xy
+        u.M2xy = u.M2yz
+        u.M2yz = t
+        t = u.M3x
+        u.M3x = u.M3z
+        u.M3z = t
+        t = u.Ufx
+        u.Ufx = u.Ufz
+        u.Ufz = t
+
+
+@pk.function
+def combine_prim(a: Prim, wa: float, b: Prim, wb: float, dim: int) -> Prim:
+    """Return wa a + wb b, variable by variable (state and gradients at a face for the diffusion)."""
+    q: Prim = zero_prim()
+    q.n1 = wa * a.n1 + wb * b.n1
+    q.n2 = wa * a.n2 + wb * b.n2
+    for d in range(dim):
+        set_vel(q, 1, d, wa * vel(a, 1, d) + wb * vel(b, 1, d))
+        set_vel(q, 2, d, wa * vel(a, 2, d) + wb * vel(b, 2, d))
+        set_uf_prim(q, d, wa * uf_prim(a, d) + wb * uf_prim(b, d))
+    return q
+
+
+@pk.function
+def face_state(Qg: pk.View3D[pk.double], S: pk.View3D[pk.double], iOct: int, c0: int, c1: int, c2: int, s: int,
+               so2: int, bx: int, dim: int) -> Prim:
+    """Return the state of the cell (c0, c1, c2) at its face of side s (+1 upper, -1 lower).
+
+    Quasi-second order (Vikas et al. 2011): at second order (so2 == 2), the densities of the nodes
+    get half their limited slope, their velocities stay those of the cell. The face densities lie
+    between those of the neighbour cells, so they are not negative.
+    """
+    q: Prim = load_prim(Qg, iOct, cell_index(c0, c1, c2, bx + 4, 2, dim), dim)
+    if so2 == 2:
+        ics: int = cell_index(c0, c1, c2, bx + 2, 1, dim)
+        q.n1 += 0.5 * s * S[iOct][0][ics]
+        q.n2 += 0.5 * s * S[iOct][1][ics]
+    return q
+
+
+# =============================================================================
+# Walls: face states at the faces of the domain. Kinds of treatment (wall_kind of the boundary
+# condition): 1 reflective, 2 no-slip, 3 outflow, 4 imposed state (the state of the ghost cell),
+# 5 the reconstructed face state of the ghost cell
+# =============================================================================
+@pk.function
+def reverse_velocities(q: Prim, d: int, noslip: int, dim: int) -> None:
+    """Reverse the component d of the velocities of the nodes, or every component when noslip == 1."""
+    for k in range(dim):
+        if noslip == 1 or k == d:
+            set_vel(q, 1, k, -vel(q, 1, k))
+            set_vel(q, 2, k, -vel(q, 2, k))
+
+
+@pk.function
+def reflect_moments(u: Cons, d: int, dim: int) -> None:
+    """Mirror the moments through a plane of normal d: the moments odd in v_d change sign."""
+    set_m1(u, d, -m1(u, d))
+    set_m3(u, d, -m3(u, d))
+    for j in range(dim):
+        if j != d:
+            set_m2(u, d, j, -m2(u, d, j))
+
+
+@pk.function
+def wall_face_state(kind: int, d: int, qin: Prim, qghost: Prim, qface: Prim, dim: int) -> Prim:
+    """Return the ghost face state at a face of the domain of normal d, for the kind of wall.
+
+    qin is the face state of the inside cell, qghost the state of the ghost cell and qface the
+    reconstructed face state of the ghost cell. Kinds 1 to 3 take qin, with the normal velocity (1)
+    or every velocity (2) of the nodes reversed, or unchanged (3); kind 4 takes qghost; the other
+    kinds keep qface.
+    """
+    q: Prim = qface
+    if kind == 1 or kind == 2 or kind == 3:
+        q = qin
+        if kind != 3:
+            noslip: int = 0
+            if kind == 2:
+                noslip = 1
+            reverse_velocities(q, d, noslip, dim)
+    elif kind == 4:
+        q = qghost
+    return q
+
+
+@pk.function
+def wall_gradient(kind: int, d: int, gin: Prim, dim: int) -> Prim:
+    """Return the difference of the ghost cell along a direction tangential to a face of normal d.
+
+    Mirror image of that of the inside cell gin (diffusion fluxes; this model has none).
+    """
+    g: Prim = gin
+    if kind == 4:
+        g = zero_prim()
+    elif kind == 1 or kind == 2:
+        noslip: int = 0
+        if kind == 2:
+            noslip = 1
+        reverse_velocities(g, d, noslip, dim)
+    return g
+
+
+# =============================================================================
+# Fluxes of a face
+# =============================================================================
+@pk.function
+def add_cons(F: Cons, D: Cons) -> None:
+    """Add the flux D to the flux F."""
+    F.M0 += D.M0
+    F.M1x += D.M1x
+    F.M1y += D.M1y
+    F.M1z += D.M1z
+    F.M2xx += D.M2xx
+    F.M2xy += D.M2xy
+    F.M2yy += D.M2yy
+    F.M2xz += D.M2xz
+    F.M2yz += D.M2yz
+    F.M2zz += D.M2zz
+    F.M3x += D.M3x
+    F.M3y += D.M3y
+    F.M3z += D.M3z
+    F.Ufx += D.Ufx
+    F.Ufy += D.Ufy
+    F.Ufz += D.Ufz
+
+
+@pk.function
+def store_flux(A: pk.View3D[pk.double], iOct: int, f: int, dim: int, F: Cons, dtdx: float) -> None:
+    """Store the flux F times dtdx = dt / h in the face f of the octant iOct of the array A."""
+    G: Cons = zero_cons()
+    G.M0 = F.M0 * dtdx
+    G.M1x = F.M1x * dtdx
+    G.M1y = F.M1y * dtdx
+    G.M1z = F.M1z * dtdx
+    G.M2xx = F.M2xx * dtdx
+    G.M2xy = F.M2xy * dtdx
+    G.M2yy = F.M2yy * dtdx
+    G.M2xz = F.M2xz * dtdx
+    G.M2yz = F.M2yz * dtdx
+    G.M2zz = F.M2zz * dtdx
+    G.M3x = F.M3x * dtdx
+    G.M3y = F.M3y * dtdx
+    G.M3z = F.M3z * dtdx
+    G.Ufx = F.Ufx * dtdx
+    G.Ufy = F.Ufy * dtdx
+    G.Ufz = F.Ufz * dtdx
+    store_cons(A, iOct, f, dim, G)

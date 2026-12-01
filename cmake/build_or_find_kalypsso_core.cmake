@@ -38,30 +38,55 @@ if(CANOP_KALYPSSO_CORE_BUILD)
       GIT_REPOSITORY https://github.com/kalypsso-dev/kalypsso-core.git
       GIT_TAG main)
   else()
-    # Cuda with the shared Kokkos of canoP (cmake/pykokkos.cmake): no relocatable device code, so the
-    # device functions of kalypsso-core must be in its headers; the patch moves them there.
+    # Cuda or HIP with the shared Kokkos of canoP (cmake/pykokkos.cmake): no relocatable device code,
+    # so the device functions of kalypsso-core must be in its headers. The patches move them there:
+    # a series applied in order, the first for Cuda, the second (on top of it) for HIP too. A series
+    # applied further than needed is kept (it changes nothing for the other backends).
+    set(_canop_patches ${PROJECT_SOURCE_DIR}/cmake/patches/kalypsso-core-cuda-device-code-in-headers.patch
+                       ${PROJECT_SOURCE_DIR}/cmake/patches/kalypsso-core-hip-device-code-in-headers.patch)
     if(KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "Cuda")
-      set(CANOP_KALYPSSO_CORE_PATCH
-          ${PROJECT_SOURCE_DIR}/cmake/patches/kalypsso-core-cuda-device-code-in-headers.patch)
+      set(_canop_patches_needed 1)
+    elseif(KALYPSSO_CORE_KOKKOS_BACKEND STREQUAL "HIP")
+      set(_canop_patches_needed 2)
+    else()
+      set(_canop_patches_needed 0)
+    endif()
+    if(_canop_patches_needed GREATER 0)
       find_package(Git REQUIRED)
-      execute_process(
-        COMMAND ${GIT_EXECUTABLE} apply --reverse --check ${CANOP_KALYPSSO_CORE_PATCH}
-        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/external/kalypsso-core
-        RESULT_VARIABLE CANOP_KALYPSSO_CORE_PATCHED
-        OUTPUT_QUIET ERROR_QUIET)
-      if(NOT CANOP_KALYPSSO_CORE_PATCHED EQUAL 0)
+      # the number of patches of the series already applied: the last one that can be reverted
+      set(_canop_patches_applied 0)
+      list(LENGTH _canop_patches _canop_n)
+      foreach(_i RANGE ${_canop_n})
+        if(_i EQUAL 0)
+          continue()
+        endif()
+        math(EXPR _k "${_canop_n} - ${_i}")
+        list(GET _canop_patches ${_k} _canop_patch)
         execute_process(
-          COMMAND ${GIT_EXECUTABLE} apply ${CANOP_KALYPSSO_CORE_PATCH}
+          COMMAND ${GIT_EXECUTABLE} apply --reverse --check ${_canop_patch}
           WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/external/kalypsso-core
-          RESULT_VARIABLE CANOP_KALYPSSO_CORE_PATCH_RESULT)
-        if(NOT CANOP_KALYPSSO_CORE_PATCH_RESULT EQUAL 0)
+          RESULT_VARIABLE _canop_result
+          OUTPUT_QUIET ERROR_QUIET)
+        if(_canop_result EQUAL 0)
+          math(EXPR _canop_patches_applied "${_k} + 1")
+          break()
+        endif()
+      endforeach()
+      while(_canop_patches_applied LESS _canop_patches_needed)
+        list(GET _canop_patches ${_canop_patches_applied} _canop_patch)
+        execute_process(
+          COMMAND ${GIT_EXECUTABLE} apply ${_canop_patch}
+          WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/external/kalypsso-core
+          RESULT_VARIABLE _canop_result)
+        if(NOT _canop_result EQUAL 0)
           message(
             FATAL_ERROR
-              "[canoP / kalypsso-core] cannot apply ${CANOP_KALYPSSO_CORE_PATCH} to external/kalypsso-core "
-              "(needed by Cuda with a shared Kokkos): has kalypsso-core changed?")
+              "[canoP / kalypsso-core] cannot apply ${_canop_patch} to external/kalypsso-core "
+              "(needed by ${KALYPSSO_CORE_KOKKOS_BACKEND} with a shared Kokkos): has kalypsso-core changed?")
         endif()
-        message("[canoP / kalypsso-core] applied ${CANOP_KALYPSSO_CORE_PATCH} (Cuda, shared Kokkos)")
-      endif()
+        message("[canoP / kalypsso-core] applied ${_canop_patch} (${KALYPSSO_CORE_KOKKOS_BACKEND}, shared Kokkos)")
+        math(EXPR _canop_patches_applied "${_canop_patches_applied} + 1")
+      endwhile()
     endif()
     FetchContent_Declare(kalypsso_core_external SYSTEM SOURCE_DIR
                                                 ${PROJECT_SOURCE_DIR}/external/kalypsso-core)

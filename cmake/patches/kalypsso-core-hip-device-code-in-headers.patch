@@ -1,0 +1,354 @@
+kalypsso-core: HIP build with the shared Kokkos of canoP
+
+Applied on top of kalypsso-core-cuda-device-code-in-headers.patch, which moves the device functions
+that kalypsso-core calls across translation units into headers for Cuda without relocatable device
+code (RDC). For HIP (hipcc, clang):
+
+- HIP with the shared Kokkos of canoP has no RDC either (Kokkos_ENABLE_HIP_RELOCATABLE_DEVICE_CODE
+  is OFF): KALYPSSO_CORE_DEVICE_CODE_IN_HEADERS is defined for it too (kokkos_shared.h);
+- the device timer of the profiling regions had no HIP version: HIPAsyncTimer.h is CudaAsyncTimer.h
+  with the HIP events (same API);
+- the operator() of ComputeDataSliceAlongLine are KOKKOS_FUNCTION at their definitions too (clang
+  refuses a host definition of a host-device declaration, nvcc accepts it);
+- the virtual destructors of MeshGhostsExchanger(MultiVar) are no longer defaulted: clang makes a
+  defaulted one a device function too (its members are Views), which refers to the device vtable
+  of another translation unit, not linked without RDC.
+
+Applied by cmake/build_or_find_kalypsso_core.cmake to external/kalypsso-core for a HIP build with an
+installed Kokkos, until kalypsso-core has it (base: kalypsso-core a5070cb with the Cuda patch).
+
+diff --git a/src/kalypsso/core/ComputeDataSliceAlongLine.cpp b/src/kalypsso/core/ComputeDataSliceAlongLine.cpp
+index 5b9a44c..1df266b 100644
+--- a/src/kalypsso/core/ComputeDataSliceAlongLine.cpp
++++ b/src/kalypsso/core/ComputeDataSliceAlongLine.cpp
+@@ -510,7 +510,7 @@ ComputeDataSliceAlongLine<dim, device_t>::get_mid_box_end_point(const ConfigMap
+ // ================================================================================================
+ // ================================================================================================
+ template <size_t dim, typename device_t>
+-void
++KOKKOS_FUNCTION void
+ ComputeDataSliceAlongLine<dim, device_t>::operator()(const TagMarkCells,
+                                                      const int32_t & i_global) const
+ {
+@@ -552,7 +552,7 @@ ComputeDataSliceAlongLine<dim, device_t>::operator()(const TagMarkCells,
+ // ================================================================================================
+ // ================================================================================================
+ template <size_t dim, typename device_t>
+-void
++KOKKOS_FUNCTION void
+ ComputeDataSliceAlongLine<dim, device_t>::operator()(const TagWriteCellData,
+                                                      const int32_t & i_global) const
+ {
+@@ -580,7 +580,7 @@ ComputeDataSliceAlongLine<dim, device_t>::operator()(const TagWriteCellData,
+ // ================================================================================================
+ // ================================================================================================
+ template <size_t dim, typename device_t>
+-void
++KOKKOS_FUNCTION void
+ ComputeDataSliceAlongLine<dim, device_t>::operator()(const TagWriteFaceData,
+                                                      const int32_t & i_global) const
+ {
+diff --git a/src/kalypsso/core/MeshGhostsExchanger.h b/src/kalypsso/core/MeshGhostsExchanger.h
+index d10b913..fc1dbf5 100644
+--- a/src/kalypsso/core/MeshGhostsExchanger.h
++++ b/src/kalypsso/core/MeshGhostsExchanger.h
+@@ -112,7 +112,9 @@ public:
+   // =========================================================================
+   // =========================================================================
+   //! destructor
+-  virtual ~MeshGhostsExchanger() = default;
++  // not defaulted: a defaulted destructor would be a device function too with HIP (Views),
++  // referring to the device vtable of another translation unit (no relocatable device code)
++  virtual ~MeshGhostsExchanger() {}
+ 
+   // =========================================================================
+   // =========================================================================
+diff --git a/src/kalypsso/core/MeshGhostsExchangerMultiVar.h b/src/kalypsso/core/MeshGhostsExchangerMultiVar.h
+index 5d365e8..782cf95 100644
+--- a/src/kalypsso/core/MeshGhostsExchangerMultiVar.h
++++ b/src/kalypsso/core/MeshGhostsExchangerMultiVar.h
+@@ -80,7 +80,8 @@ public:
+   // =========================================================================
+   // =========================================================================
+   //! destructor
+-  ~MeshGhostsExchangerMultiVar() = default;
++  // not defaulted: see ~MeshGhostsExchanger
++  ~MeshGhostsExchangerMultiVar() override {}
+ 
+   // =========================================================================
+   // =========================================================================
+diff --git a/src/kalypsso/core/kokkos_shared.h b/src/kalypsso/core/kokkos_shared.h
+index bcc6f07..2d9002c 100644
+--- a/src/kalypsso/core/kokkos_shared.h
++++ b/src/kalypsso/core/kokkos_shared.h
+@@ -15,11 +15,12 @@
+ #include <kalypsso/core/real_type.h>
+ #include <kalypsso/core/misc_utils.h>
+ 
+-// Cuda without relocatable device code (shared Kokkos library, e.g. that of pykokkos-base): a device
++// Cuda or HIP without relocatable device code (shared Kokkos library, e.g. that of pykokkos-base): a device
+ // function called from another translation unit must be defined in it. The classes whose device
+ // functions are called across translation units (StencilHelper, UserDataRemapperImplBCC) then define
+ // them in their headers (<class>_impl.h) instead of instantiating them once in their .cpp.
+-#if defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_CUDA_RELOCATABLE_DEVICE_CODE)
++#if (defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_CUDA_RELOCATABLE_DEVICE_CODE)) || \
++  (defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_HIP_RELOCATABLE_DEVICE_CODE))
+ #  define KALYPSSO_CORE_DEVICE_CODE_IN_HEADERS
+ #endif
+ 
+diff --git a/src/kalypsso/utils/monitoring/CMakeLists.txt b/src/kalypsso/utils/monitoring/CMakeLists.txt
+index 8d765b4..818390b 100644
+--- a/src/kalypsso/utils/monitoring/CMakeLists.txt
++++ b/src/kalypsso/utils/monitoring/CMakeLists.txt
+@@ -1,4 +1,4 @@
+-add_library(kalypsso_monitoring HostTimer.h CudaBlockingTimer.h CudaAsyncTimer.h memory_utils.h
++add_library(kalypsso_monitoring HostTimer.h CudaBlockingTimer.h CudaAsyncTimer.h HIPAsyncTimer.h memory_utils.h
+                                 ProfilingManager.h ProfilingManager.cpp)
+ 
+ target_include_directories(
+diff --git a/src/kalypsso/utils/monitoring/HIPAsyncTimer.h b/src/kalypsso/utils/monitoring/HIPAsyncTimer.h
+new file mode 100644
+index 0000000..1746681
+--- /dev/null
++++ b/src/kalypsso/utils/monitoring/HIPAsyncTimer.h
+@@ -0,0 +1,218 @@
++// SPDX-FileCopyrightText: 2025 kalypsso-core authors
++//
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++
++/**
++ * \file HIPAsyncTimer.h
++ * \brief A simple timer class for HIP based on events.
++ *
++ */
++#ifndef KALYPSSO_UTILS_MONITORING_HIPASYNCTIMER_H_
++#define KALYPSSO_UTILS_MONITORING_HIPASYNCTIMER_H_
++
++#include <hip/hip_runtime.h>
++
++#include <cassert>
++
++#ifndef assertm
++#  define assertm(exp, msg) assert(((void)msg, exp))
++#endif
++
++namespace kalypsso
++{
++
++/**
++ * \brief a simple timer for HIP kernel.
++ *
++ * hipEventSynchronize is called with some delay (asynchronously) to avoid too much synchronization
++ * between CPU and GPU, and allow the CPU to perform useful stuff while the GPU is computing.
++ *
++ * The way to achieve this is to use an array of HIP events (start/stop), and use two indexes one
++ * to write/record events, and the other to read/synchronize then and compute accumulated time.
++ * These read/write indexes are always increasing; as they are stored on 64 bits integer the upper
++ * limit is sufficiently high to be never reached in practice. We use the rest of division by the
++ * size of the event array, to address the array.
++ *
++ */
++class HIPAsyncTimer
++{
++protected:
++  class HIPEvent
++  {
++  public:
++    HIPEvent() { hipEventCreate(&m_event); }
++
++    HIPEvent(const HIPEvent &) = delete;
++
++    ~HIPEvent() { hipEventDestroy(m_event); }
++
++    void
++    record()
++    {
++      auto res = hipEventRecord(m_event, 0);
++      assertm(res == hipSuccess, "Recording HIP event failed");
++    }
++
++    bool
++    query() const
++    {
++      return hipEventQuery(m_event) == hipSuccess;
++    }
++
++    void
++    synchronize() const
++    {
++      hipEventSynchronize(m_event);
++    }
++    hipEvent_t
++    event() const
++    {
++      return m_event;
++    }
++
++  private:
++    hipEvent_t m_event;
++  };
++
++  //! total number of pair of start/stop events
++  static constexpr int NUM_EVENTS = 32;
++  using idx_t = uint64_t;
++
++  HIPEvent startEv[NUM_EVENTS], stopEv[NUM_EVENTS];
++  idx_t     readIdx, writeIdx;
++  double    total_time;
++
++public:
++  // =======================================================
++  // =======================================================
++  HIPAsyncTimer()
++  {
++    readIdx = 0;
++    writeIdx = 0;
++    total_time = 0.0;
++  }
++
++  // =======================================================
++  // =======================================================
++  ~HIPAsyncTimer() {}
++
++  // =======================================================
++  // =======================================================
++  /**
++   * record start event and process past events that are completed.
++   */
++  void
++  start()
++  {
++    [[maybe_unused]] const auto processed_events = process_events(false);
++
++    startEv[writeIdx % NUM_EVENTS].record();
++  }
++
++  // =======================================================
++  // =======================================================
++  /**
++   * record stop event.
++   */
++  void
++  stop()
++  {
++    stopEv[writeIdx % NUM_EVENTS].record();
++    assertm(writeIdx < std::numeric_limits<idx_t>::max(), "writeIdx is definitely too large");
++
++    writeIdx++;
++  }
++
++  // =======================================================
++  // =======================================================
++  /**
++   * reset internal state
++   */
++  void
++  reset()
++  {
++    readIdx = 0;
++    writeIdx = 0;
++    total_time = 0.0;
++  }
++
++  // =======================================================
++  // =======================================================
++  /**
++   * return elapsed time in seconds (as record in total_time)
++   */
++  double
++  elapsed()
++  {
++    // flush events to process
++    [[maybe_unused]] const auto processed_events = process_events(true);
++    assertm(readIdx == writeIdx, "Wrong read/write index after processing all events.");
++    return total_time;
++  }
++
++private:
++  // =======================================================
++  // =======================================================
++  /**
++   * Process a pair of start/stop event and accumulate time.
++   *
++   * \param[in] enforce_synchronization is true, CPU is blocked waiting for the stop event to happen
++   *
++   * When stop even is satisfied, total_time is updated, and the read index incremented.
++   */
++  void
++  process_event(bool enforce_synchronize = true)
++  {
++
++    float gpuTime;
++
++    if (enforce_synchronize)
++      stopEv[readIdx % NUM_EVENTS].synchronize();
++    hipEventElapsedTime(
++      &gpuTime, startEv[readIdx % NUM_EVENTS].event(), stopEv[readIdx % NUM_EVENTS].event());
++    readIdx++;
++    total_time += 1e-3 * static_cast<double>(gpuTime);
++
++  } // process_event
++
++  // =======================================================
++  // =======================================================
++  /**
++   * Process pairs of start/stop events to accumulate time.
++   *
++   * \param[in] if flush is true, always call hipEventSynchronize to make sure the stop event is
++   *            completed.
++   *
++   * \return the number of events processed, i.e. events for which hipEventQuery was successful.
++   */
++  int
++  process_events(bool flush = false)
++  {
++
++    int            processed = 0;
++    constexpr bool NO_SYNC = false;
++
++    // if the event stack is almost full, enforce synchronization to process events
++    // if flush is requested, enforce synchronization
++    while ((writeIdx - readIdx > NUM_EVENTS - 4) or (flush and readIdx < writeIdx))
++    {
++      process_event();
++      processed++;
++    }
++
++    // just query for stop events that are satisfied, and if so process them
++    while (readIdx < writeIdx and stopEv[readIdx % NUM_EVENTS].query() == hipSuccess)
++    {
++      process_event(NO_SYNC);
++      processed++;
++    }
++
++    return processed;
++
++  } // process_events
++
++}; // class HIPAsyncTimer
++
++} // namespace kalypsso
++
++#endif // KALYPSSO_UTILS_MONITORING_HIPASYNCTIMER_H_
+diff --git a/src/kalypsso/utils/monitoring/ProfilingManager.h b/src/kalypsso/utils/monitoring/ProfilingManager.h
+index 19264ea..971b87d 100644
+--- a/src/kalypsso/utils/monitoring/ProfilingManager.h
++++ b/src/kalypsso/utils/monitoring/ProfilingManager.h
+@@ -33,7 +33,7 @@
+ #endif
+ 
+ #ifdef KOKKOS_ENABLE_HIP
+-// #  include "HIPAsyncTimer.h"
++#  include "HIPAsyncTimer.h"
+ #endif
+ 
+ #ifdef KALYPSSO_CORE_NVTX_ANNOTATION_ENABLED
+@@ -87,7 +87,7 @@ private:
+ #if defined(KOKKOS_ENABLE_CUDA)
+   using DeviceTimer = CudaAsyncTimer;
+ #elif defined(KOKKOS_ENABLE_HIP)
+-  // using DeviceTimer = HIPAsyncTimer;
++  using DeviceTimer = HIPAsyncTimer;
+ #else
+   using DeviceTimer = HostTimer;
+ #endif

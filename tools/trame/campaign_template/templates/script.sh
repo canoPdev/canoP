@@ -15,6 +15,8 @@
 {% if op.directives.canop_gpus %}
 {% if project.doc.launch.gpu_request == "gres" %}
 #SBATCH --gres=gpu:{{ op.directives.canop_gpus }}
+{% elif project.doc.launch.gpu_request == "gpus-per-node" %}
+#SBATCH --gpus-per-node={{ op.directives.canop_gpus }}
 {% else %}
 #SBATCH --gpus-per-task={{ op.directives.canop_gpus }}
 {% endif %}

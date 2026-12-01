@@ -75,7 +75,7 @@ its build settings.
 ## Quick start from the command line
 
 Dependencies: a C++17 compiler, CMake, MPI, HDF5 and Python 3.11 to 3.14 (numpy and pybind11 3.1.0
-are installed in a venv when missing); the CUDA toolkit for GPUs.
+are installed in a venv when missing); the CUDA toolkit or ROCm for GPUs.
 
 ```bash
 git clone --recurse-submodules https://github.com/canoPdev/canoP.git

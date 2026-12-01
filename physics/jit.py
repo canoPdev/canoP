@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 canoP authors
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Faster compilation and launch of the pykokkos kernels (OpenMP, Serial, Cuda).
+"""Faster compilation and launch of the pykokkos kernels (OpenMP, Serial, Cuda, HIP).
 
 pykokkos builds each kernel as a CMake project: configure, build, install. On a shared file system
 (GPFS) most of this time is spent reading files, not compiling. Measured for one kernel on a GPFS
@@ -12,8 +12,13 @@ Here CMake configures once per compiler and set of pykokkos options (the key of
 ``<cache>/jit/<key>/``): its compile and link lines are kept, with a precompiled header of the
 headers that every kernel includes first. Each kernel is then compiled by a direct call of the
 compiler with this header (about 10 s). Any failure falls back to the CMake build of pykokkos;
-``CANOP_PYKOKKOS_CMAKE=1`` always uses it. With Cuda (``nvcc_wrapper``) there is no precompiled
-header: the compiler is called directly, without the configure and install steps of each kernel.
+``CANOP_PYKOKKOS_CMAKE=1`` always uses it. With Cuda (``nvcc_wrapper``) and HIP there is no
+precompiled header: the compiler is called directly, without the configure and install steps of each
+kernel.
+
+With HIP, pykokkos would compile the kernels with g++ when it is given the Kokkos to use
+(``PK_KOKKOS_LIB_PATH``): here they are compiled with the compiler of that Kokkos (e.g. hipcc), read
+in its CMake configuration.
 
 pykokkos reads the compute capability of the GPU with cupy, although CMake does not use it. Here it
 is that of the Kokkos install (``KOKKOS_ARCH_AMPERE80``: 80), without cupy and without a GPU, so
@@ -53,7 +58,8 @@ import time
 from pathlib import Path
 
 HOST_SPACES = ("OpenMP", "Serial", "Threads")  # compiled with a precompiled header
-DIRECT_SPACES = HOST_SPACES + ("Cuda",)  # compiled without CMake for each kernel
+HIP_SPACES = ("Experimental::HIP", "HIP")  # PK_EXEC_SPACE of HIP (pykokkos: Experimental::HIP)
+DIRECT_SPACES = HOST_SPACES + ("Cuda",) + HIP_SPACES  # compiled without CMake for each kernel
 HEADER = "kernels.hpp"  # the precompiled header: HEADER.gch next to it
 NVIDIA_ARCHS = ("KEPLER", "MAXWELL", "PASCAL", "VOLTA", "TURING", "AMPERE", "ADA", "HOPPER", "BLACKWELL")
 
@@ -213,8 +219,8 @@ _QUOTED = re.compile(r"""['"\u2018\u2019]([^'"\u2018\u2019]+)['"\u2018\u2019]"""
 _IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
 _CPP_WORDS = {"double", "float", "int", "int32_t", "int64_t", "uint32_t", "bool", "auto", "const", "return", "if",
               "else", "for", "while", "void", "this", "true", "false", "Kokkos", "View", "LayoutRight", "LayoutLeft",
-              "HostSpace", "CudaSpace", "Experimental", "DefaultViewHooks", "KOKKOS_FUNCTION", "static_cast",
-              "pk", "math", "ExecSpace"}
+              "HostSpace", "CudaSpace", "HIPSpace", "Experimental", "DefaultViewHooks", "KOKKOS_FUNCTION",
+              "static_cast", "pk", "math", "ExecSpace"}
 
 
 class _CompileError(Exception):
@@ -443,6 +449,35 @@ def _with_python(cmake_args):
                                if _arg(cmake_args, name) is None]
 
 
+def _kokkos_compiler():
+    """Return the C++ compiler that the Kokkos of PK_KOKKOS_LIB_PATH was built with, or None.
+
+    It is ``Kokkos_CXX_COMPILER`` in ``<lib>/cmake/Kokkos/KokkosConfigCommon.cmake``.
+    """
+    lib = os.environ.get("PK_KOKKOS_LIB_PATH")
+    if not lib:
+        return None
+    for path in Path(lib).glob("cmake/Kokkos/KokkosConfigCommon.cmake"):
+        m = re.search(r'^set\(Kokkos_CXX_COMPILER\s+"([^"]+)"\)', path.read_text(), re.M | re.I)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _with_compiler(cmake_args):
+    """Return the CMake arguments with the compiler of the Kokkos install for HIP.
+
+    pykokkos gives g++ for every space but Cuda when PK_KOKKOS_LIB_PATH is set; HIP code needs the
+    compiler Kokkos was built with (hipcc, amdclang++ or a Cray wrapper).
+    """
+    if _arg(cmake_args, "PK_EXEC_SPACE") not in HIP_SPACES:
+        return list(cmake_args)
+    compiler = _kokkos_compiler()
+    if not compiler:
+        return list(cmake_args)
+    return [a for a in cmake_args if not a.startswith("-DCMAKE_CXX_COMPILER=")] + ["-DCMAKE_CXX_COMPILER=" + compiler]
+
+
 def _kernel_name(output_dir):
     """Return <model>/<kernel> from <cache>/sources/<model>/<kernel>_<hash>/..., else the directory."""
     parts = Path(output_dir).parts
@@ -464,7 +499,7 @@ def _run(cmd, cwd=None):
 def _invoke_cmake(self, output_dir, cmake_args, module_name):
     """Build the module of a kernel in output_dir (replaces CppSetup.invoke_cmake)."""
     output_dir = Path(output_dir)
-    cmake_args = _with_python(cmake_args)
+    cmake_args = _with_compiler(_with_python(cmake_args))
     name = _kernel_name(output_dir)
     start = time.time()
     if _arg(cmake_args, "PK_EXEC_SPACE") not in HOST_SPACES:

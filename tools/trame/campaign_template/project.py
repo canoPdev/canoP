@@ -145,7 +145,7 @@ def _partition(job):
 
 
 def _gpus(job):
-    """GPUs per process (per node with --gres) for a GPU build, else 0."""
+    """GPUs per process (per node with --gres or --gpus-per-node) for a GPU build, else 0."""
     return int(_setting(job, "gpus_per_task", 1) or 1) if _launch(job).get("gpu") else 0
 
 

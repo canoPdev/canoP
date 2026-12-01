@@ -75,14 +75,15 @@ the runs use it, not physics/ of the sources; each launch commits it, copies its
 its physics files compiles its kernels with pykokkos (about 10 s per kernel, a line 'pykokkos: ...
 compiled' each in the log, about 1 min more the first time for a compiler and Kokkos; kept in
 <build>/pykokkos_cache): do not take it for a hang. canoP runs on the host (kokkos_backend
-OpenMP) or on a GPU (Cuda, with kokkos_arch_gpu the architecture of the GPU, e.g. AMPERE80 for an
-A100; its kernels are compiled by the first run on a GPU node, 20 to 45 s each, not on a login
-node). Each backend has its own environment, CMake options and Slurm lines of the runs (user
-only), switched with kokkos_backend. The build of canoP also builds its shared Kokkos (at the first
-configuration, a few minutes) and pykokkos-base; build_launcher 'sbatch' compiles on a compute node
-(a Slurm job, build_jobs cores, Cuda included: no GPU needed) instead of the login node
-('direct'). Through the tools you can read and edit the ini parameter file shown in the
-editor, build the code, run it, read the logs, and look at the results shown in the view
+OpenMP) or on a GPU (Cuda for NVIDIA, HIP for AMD, with kokkos_arch_gpu the architecture of the
+GPU, e.g. AMPERE80 for an A100, AMD_GFX90A for an MI250X; its kernels are compiled by the first run
+on a GPU node, 20 to 45 s each, not on a login node). Each backend has its own environment, CMake
+options, Slurm lines of the runs (user only) and GPU architecture, switched with kokkos_backend.
+The build of canoP also builds its shared Kokkos (at the first configuration, a few minutes)
+and pykokkos-base; build_launcher 'sbatch' compiles on a compute node (a Slurm job, build_jobs
+cores, Cuda and HIP included: no GPU needed) instead of the login node ('direct'). Through the
+tools you can read and edit the ini parameter file shown in the editor, build the code,
+run it, read the logs, and look at the results shown in the view
 (fields, time steps, 3D slices, images, statistics, line profiles).
 
 Every change you make appears live in the user's browser. Keep runs small when the launcher is
@@ -855,10 +856,11 @@ TOOLS = [
     ("update_settings",
      "Change build/run settings: dim (2 or 3: executable canoP_2d or canoP_3d), build_dir, run_dir, launcher "
      "(direct, mpirun, srun, sbatch), nprocs, omp_threads, build_jobs, build_launcher (direct: build on this "
-     "node; sbatch: a Slurm job on a compute node with build_jobs cores), kokkos_backend (OpenMP or Cuda: "
+     "node; sbatch: a Slurm job on a compute node with build_jobs cores), kokkos_backend (OpenMP, Cuda or HIP: "
      "the shared Kokkos that canoP builds; each backend and architecture has its own build directory: build "
-     "it before running; the environment, CMake options and Slurm lines of the runs switch with it), "
-     "kokkos_arch_host, kokkos_arch_gpu (Kokkos_ARCH name, required for Cuda, e.g. AMPERE80 for an A100), "
+     "it before running; the environment, CMake options, Slurm lines of the runs and GPU architecture switch "
+     "with it), kokkos_arch_host, kokkos_arch_gpu (Kokkos_ARCH name, required for Cuda and HIP, e.g. AMPERE80 "
+     "for an A100, AMD_GFX90A for an MI250X), "
      "gpus_per_task. Shell fields (modules, Python environment, cmake options, slurm lines of the runs and "
      "of the build) and the campaign limits are user-only.",
      _obj({k: {"type": v} for k, v in AGENT_SETTINGS.items()}), t_update_settings),

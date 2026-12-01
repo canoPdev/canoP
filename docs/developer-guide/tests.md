@@ -36,7 +36,7 @@ the physics compiled by pykokkos are kept too (49 kernels, about 4 minutes to co
 few minutes, about 15 without these caches. A failed test is reported as an annotation of the run,
 and the logs and input files of its runs of canoP are kept for 7 days as an artifact of the run
 (`logs`).
-The GitHub runners have no GPU: the Cuda build and the GPU runs are not tested there.
+The GitHub runners have no GPU: the Cuda and HIP builds and the GPU runs are not tested there.
 
 ## Code quality
 

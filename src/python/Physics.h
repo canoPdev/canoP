@@ -153,6 +153,7 @@ public:
       m_prim_names = variables["primitive"].template cast<std::vector<std::string>>();
       m_field_names = variables["fields"].template cast<std::vector<std::string>>();
       m_nonconservative = variables["nonconservative"].template cast<bool>();
+      m_gru_colour = variables["gru_colour"].template cast<int>();
     });
   }
 
@@ -405,6 +406,57 @@ public:
     return m_refine_needs_primitive;
   }
 
+  //! Index of the colour variable of the GRU scheme (`COLOUR` of `physics/<model>/gru.py`), -1 when
+  //! the model has no gru.py.
+  int
+  gru_colour() const
+  {
+    return m_gru_colour;
+  }
+
+  /**
+   * \brief GRU with gravity: hydrostatic pressure in the ghost cells of the owned blocks copied
+   *        from a coarser neighbor.
+   *
+   * \param Ug        conservative state with its ghost cells
+   * \param coarser   faces of each owned octant whose neighbor is coarser (bit `2 dir + side`)
+   * \param num_owned number of owned octants
+   */
+  void
+  gru_ghosts(Ghosted Ug, Kokkos::View<int32_t *, device_t> coarser, int32_t num_owned)
+  {
+    call([&] { m_backend.attr("gru_ghosts")(np_ghosted(Ug), np_view(coarser), num_owned); });
+  }
+
+  //! GRU: interface states (scheme/GRU.h, gru::FaceVar) of the faces of direction dir of the owned
+  //! and MPI ghost octants, from the primitive variables Qg.
+  void
+  gru_faces(Mesh const & mesh, int dir, Ghosted Qg, Block faces)
+  {
+    call([&] {
+      m_backend.attr("gru_faces")(
+        dir, np_ghosted(Qg), np_block(faces), mesh.num_owned() + mesh.num_ghosts);
+    });
+  }
+
+  //! GRU: end of the update of the owned cells of Uout (Uin: state at the beginning of the time
+  //! step, work: gru::WorkVar).
+  void
+  gru_finish(Block Uin, Block Uout, Block work, int32_t num_owned)
+  {
+    call([&] {
+      m_backend.attr("gru_finish")(np_block(Uin), np_block(Uout), np_block(work), num_owned);
+    });
+  }
+
+  //! GRU with gravity: hydrostatic pressure of the states moved by an AMR cycle (offsets: new minus
+  //! old position of each cell, zero when it did not move).
+  void
+  gru_shift(Block U, Block offsets, int32_t num_owned)
+  {
+    call([&] { m_backend.attr("gru_shift")(np_block(U), np_block(offsets), num_owned); });
+  }
+
   //! Refinement flags of the owned octants: 1 refine, -1 coarsen, 0 keep.
   void
   refine_flags(Mesh const & mesh, Ghosted Ug, Ghosted Qg, typename T::amrflags_view_t flags)
@@ -465,6 +517,7 @@ private:
   py::object               m_backend;
   bool                     m_refine_needs_primitive = false;
   bool                     m_nonconservative = false;
+  int                      m_gru_colour = -1;
   std::vector<std::string> m_cons_names, m_prim_names, m_field_names;
 
   // geometry of the mesh given to the Python code

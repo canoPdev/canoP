@@ -35,7 +35,10 @@ Functions called by the loops:
   (``initial_conditions``), ``ghost_state`` and ``wall_kind`` (``boundary_conditions``), ``riemann``
   (``hyperbolic_fluxes``), ``diffusion_flux`` (``diffusion_fluxes``), ``inv_dt``
   (``hyperbolic_inv_dt`` of ``model.py`` and ``diffusion_fluxes``), ``sources`` (``sources``),
-  ``relaxations`` (``relaxations``), ``indicator`` (``refine_conditions``).
+  ``relaxations`` (``relaxations``), ``indicator`` (``refine_conditions``);
+- from ``<model>/gru.py``, in the kernels of the GRU scheme only (``simulation.gru_enabled``,
+  ``src/scheme/GRU.h``): ``gru_star`` (interface state of a face, in the class ``GruStar`` written
+  by ``common.Physics``), ``gru_gravity``, ``gru_hydrostatic`` and ``gru_finish``.
 """
 # The functions of the model and of the options are defined in the assembled file of each kernel
 # pylint: disable=undefined-variable
@@ -489,3 +492,196 @@ def refine_kernel(team: pk.TeamMember, Ug: pk.View3D[pk.double], Qg: pk.View3D[p
         elif level[iOct] < level_max and refine == 1:
             flag = 1
         flags[iOct] = flag
+
+
+
+# =============================================================================
+# GRU scheme (simulation.gru_enabled, src/scheme/GRU.h): functions of <model>/gru.py
+# =============================================================================
+@pk.workunit
+def gru_ghosts_kernel(i: int, Ug: pk.View3D[pk.double], coarser: pk.View1D[pk.int32], dx: pk.View1D[pk.double],
+                      par: pk.View1D[pk.double], bx: int, dim: int) -> None:
+    """GRU with gravity: hydrostatic pressure of the ghost cell i of an owned block copied from a coarser neighbour.
+
+    The ghost cells of the faces whose neighbour is coarser (bit ``face`` of ``coarser``) are copies of
+    the coarse cells: each gets the pressure of its own centre (``gru_hydrostatic``), ``g.(x - x_c)``
+    with ``x - x_c = (parity - 1/2) h`` along each direction, the parity being that of the cell in
+    the fine grid. Without gravity the cells are not changed.
+    """
+    nt: int = bx
+    if dim == 3:
+        nt = bx * bx
+    per: int = 4 * dim * nt
+    iOct: int = i // per
+    r: int = i % per
+    face: int = r // (2 * nt)
+    if bit(coarser[iOct], face) == 1:
+        layer: int = (r // nt) % 2
+        t0: int = (r % nt) % bx
+        t1: int = (r % nt) // bx
+        # along the normal, the layer 0 is the one next to the block
+        a: int = -1 - layer
+        if face % 2 == 1:
+            a = bx + layer
+        c0: int = a
+        c1: int = t0
+        c2: int = t1
+        if face // 2 == 1:
+            c0 = t0
+            c1 = a
+        elif face // 2 == 2:
+            c0 = t0
+            c1 = t1
+            c2 = a
+        mp: ModelParameters = model_parameters(par)
+        p: Params = make_params(mp)
+        h: float = dx[iOct]
+        gdx: float = gru_gravity(p, 0) * ((c0 + 4) % 2 - 0.5) * h + gru_gravity(p, 1) * ((c1 + 4) % 2 - 0.5) * h
+        if dim == 3:
+            gdx += gru_gravity(p, 2) * ((c2 + 4) % 2 - 0.5) * h
+        if gdx != 0.0:
+            ic: int = cell_index(c0, c1, c2, bx + 4, 2, dim)
+            u: Cons = load_cons(Ug, iOct, ic, dim)
+            q: Prim = cons_to_prim(u, p, dim)
+            gru_hydrostatic(q, gdx)
+            w: Cons = prim_to_cons(q, p, dim)
+            store_cons(Ug, iOct, ic, dim, w)
+
+
+@pk.workunit
+def gru_faces_kernel(i: int, Qg: pk.View3D[pk.double], faces: pk.View3D[pk.double], centers: pk.View3D[pk.double],
+                     par: pk.View1D[pk.double], bpar: pk.View1D[pk.double], dx: pk.View1D[pk.double],
+                     border: pk.View1D[pk.int32], periodic: pk.View1D[pk.int32], dr: int, dim: int, bx: int,
+                     boundary: int) -> None:
+    """GRU: interface state of the face i normal to dr, from the states of its two cells (first order).
+
+    faces receives, in the order of ``gru::FaceVar``: u*, p*, p* u*, g rho* and g rho* u*, g being the
+    gravity along dr (``gru_star`` and ``gru_gravity`` of the model). At a wall of the domain
+    (reflective or no-slip ``wall_kind``) the ghost state is the mirror of the inside cell with the
+    hydrostatic pressure of its centre, so that a fluid at rest stays at rest.
+    """
+    # Faces of a block: bx + 1 along dr, bx along the other directions; the face r lies between the
+    # cells l = r - 1 and r along dr
+    n0: int = bx
+    n1: int = bx
+    n2: int = bx
+    if dr == 0:
+        n0 = bx + 1
+    elif dr == 1:
+        n1 = bx + 1
+    else:
+        n2 = bx + 1
+    nf: int = n0 * n1 * n2
+    if dim == 2:
+        nf = n0 * n1
+    iOct: int = i // nf
+    f: int = i % nf
+    r0: int = f % n0
+    r1: int = (f // n0) % n1
+    r2: int = 0
+    if dim == 3:
+        r2 = f // (n0 * n1)
+    l0: int = r0
+    l1: int = r1
+    l2: int = r2
+    rc: int = r0
+    if dr == 0:
+        l0 = r0 - 1
+    elif dr == 1:
+        l1 = r1 - 1
+        rc = r1
+    else:
+        l2 = r2 - 1
+        rc = r2
+    h: float = dx[iOct]
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    g: float = gru_gravity(p, dr)
+
+    qL: Prim = load_prim(Qg, iOct, cell_index(l0, l1, l2, bx + 4, 2, dim), dim)
+    qR: Prim = load_prim(Qg, iOct, cell_index(r0, r1, r2, bx + 4, 2, dim), dim)
+    # Faces of the domain: ghost state of the boundary condition
+    upper: int = -1
+    if rc == 0:
+        upper = 0
+    elif rc == bx:
+        upper = 1
+    if upper >= 0:
+        face: int = 2 * dr + upper
+        if periodic[dr] == 0 and bit(border[iOct], face) == 1:
+            # Inside cell
+            i0: int = r0
+            i1: int = r1
+            i2: int = r2
+            if upper == 1:
+                i0 = l0
+                i1 = l1
+                i2 = l2
+            ici: int = cell_index(i0, i1, i2, bx, 0, dim)
+            zc: float = 0.0
+            if dim == 3:
+                zc = centers[iOct][2][ici]
+            kind: int = wall_kind(boundary, face, centers[iOct][0][ici], centers[iOct][1][ici], zc, h, bpar, dim)
+            if kind != 0:
+                if upper == 1:
+                    qR = wall_face_state(kind, dr, qL, qR, qR, dim)
+                    if kind == 1 or kind == 2:
+                        gru_hydrostatic(qR, g * h)
+                else:
+                    qL = wall_face_state(kind, dr, qR, qL, qL, dim)
+                    if kind == 1 or kind == 2:
+                        gru_hydrostatic(qL, -g * h)
+
+    rotate_prim(qL, dr)
+    rotate_prim(qR, dr)
+    s: GruStar = GruStar(0.0, 0.0, 0.0)
+    gru_star(qL, qR, p, g * h, dim, s)
+    faces[iOct][0][f] = s.u
+    faces[iOct][1][f] = s.p
+    faces[iOct][2][f] = s.p * s.u
+    faces[iOct][3][f] = g * s.rho
+    faces[iOct][4][f] = g * s.rho * s.u
+
+
+@pk.workunit
+def gru_finish_kernel(i: int, Uin: pk.View3D[pk.double], Uout: pk.View3D[pk.double], work: pk.View3D[pk.double],
+                      par: pk.View1D[pk.double], ncells: int, dim: int) -> None:
+    """GRU: end of the update of the cell i of Uout (``gru_finish`` of the model).
+
+    work holds, in the order of ``gru::WorkVar``: 1 if the state was drawn among the donors (else 0),
+    the non-conservative upwind transport of the colour variable c, ``sum_k a_k (c_k - c)``, and dt
+    times the pressure work and gravity of the momentum (3 components) and of the energy. Uin is the
+    state at the beginning of the time step.
+    """
+    iOct: int = i // ncells
+    ic: int = i % ncells
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    uc: Cons = load_cons(Uin, iOct, ic, dim)
+    w: Cons = load_cons(Uout, iOct, ic, dim)
+    gru_finish(w, uc, int(work[iOct][0][ic]), work[iOct][1][ic], work[iOct][2][ic], work[iOct][3][ic],
+               work[iOct][4][ic], work[iOct][5][ic], p, dim)
+    store_cons(Uout, iOct, ic, dim, w)
+
+
+@pk.workunit
+def gru_shift_kernel(i: int, U: pk.View3D[pk.double], offsets: pk.View3D[pk.double], par: pk.View1D[pk.double],
+                     ncells: int, dim: int) -> None:
+    """GRU with gravity: hydrostatic pressure of the cell i moved by an AMR cycle.
+
+    offsets holds the new minus the old position of the state of the cell (zero when it did not move); the
+    state gets ``gru_hydrostatic`` with ``g.offsets``. Without gravity the cells are not changed.
+    """
+    iOct: int = i // ncells
+    ic: int = i % ncells
+    mp: ModelParameters = model_parameters(par)
+    p: Params = make_params(mp)
+    gdx: float = gru_gravity(p, 0) * offsets[iOct][0][ic] + gru_gravity(p, 1) * offsets[iOct][1][ic]
+    if dim == 3:
+        gdx += gru_gravity(p, 2) * offsets[iOct][2][ic]
+    if gdx != 0.0:
+        u: Cons = load_cons(U, iOct, ic, dim)
+        q: Prim = cons_to_prim(u, p, dim)
+        gru_hydrostatic(q, gdx)
+        w: Cons = prim_to_cons(q, p, dim)
+        store_cons(U, iOct, ic, dim, w)

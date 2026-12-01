@@ -137,21 +137,25 @@ def _is_pk(node, text):
         ast.get_source_segment(text, d).startswith("pk.") for d in node.decorator_list)
 
 
-def option_host(model, category, name):
-    """Return the namespace of the host side of an option file (``params``, ``NEEDS_PRIMITIVE``).
+def host_namespace(path, name):
+    """Return the namespace of the host side of a file of the physics.
 
     The file is executed without its pykokkos functions and classes and without its relative
     imports: the classes that its kernels use (``Prim``, ``ICParameters``, ...) exist only in the
     file of a kernel.
     """
-    path = option_path(model, category, name)
     with open(path, encoding="utf-8") as f:
         text = f.read()
     tree = ast.parse(text, filename=path)
     tree.body = [n for n in tree.body if not _is_pk(n, text) and not (isinstance(n, ast.ImportFrom) and n.level > 0)]
-    namespace = {"__name__": "physics_option_%s_%s_%s" % (model, category, name), "__file__": path}
+    namespace = {"__name__": name, "__file__": path}
     exec(compile(tree, path, "exec"), namespace)  # pylint: disable=exec-used
     return namespace
+
+
+def option_host(model, category, name):
+    """Return the namespace of the host side of an option file (``params``, ``NEEDS_PRIMITIVE``)."""
+    return host_namespace(option_path(model, category, name), "physics_option_%s_%s_%s" % (model, category, name))
 
 
 @contextlib.contextmanager
@@ -177,6 +181,12 @@ def parameter_names(model, category, name, dim):
 def option_path(model, category, name):
     """Return the path of the file <model>/<category>/<name>.py."""
     return os.path.join(MODELS_DIR, model, category, name + ".py")
+
+
+def gru_path(model):
+    """Return the path of <model>/gru.py, what the model gives to the GRU scheme, or None without it."""
+    path = os.path.join(MODELS_DIR, model, "gru.py")
+    return path if os.path.isfile(path) else None
 
 
 # =============================================================================
@@ -463,6 +473,13 @@ CATEGORIES = {"initial_conditions": "ic", "boundary_conditions": "bc", "refine_c
 # State and gradients at a face given to diffusion_flux (loops.fluxes_kernel)
 _GRADIENTS = "q: Prim, g0: Prim, g1: Prim, g2: Prim"
 _GRADIENT_NAMES = "q, g0, g1, g2"
+# Interface state of a face of the GRU scheme, written by gru_star of <model>/gru.py
+_GRU_STAR = """@pk.classtype
+class GruStar:
+    def __init__(self, u: float, p: float, rho: float):
+        self.u: float = u
+        self.p: float = p
+        self.rho: float = rho"""
 
 
 class Physics:
@@ -511,6 +528,25 @@ class Physics:
         self.criterion = index(refine, "refine_conditions", 0)
         self.eps_refine = get_real("amr", "epsilon_refine", 0.01)
         self.eps_coarsen = get_real("amr", "epsilon_coarsen", 0.001)
+
+        # GRU scheme (simulation.gru_enabled, src/scheme/GRU.h): what the model gives to it, in
+        # <model>/gru.py, whose COLOUR is the conservative variable of the colour
+        self.gru = get_int("simulation", "gru_enabled", 0) != 0
+        self.gru_colour = -1
+        gru = gru_path(model)
+        if gru:
+            colour = host_namespace(gru, "physics_gru_%s" % model).get("COLOUR")
+            if colour not in self.vars["conservative"]:
+                raise ValueError("physics/%s/gru.py: COLOUR = %r is not a conservative variable of the model (%s)"
+                                 % (model, colour, ", ".join(self.vars["conservative"])))
+            self.gru_colour = self.vars["conservative"].index(colour)
+        if self.gru:
+            if not gru:
+                raise ValueError("simulation.gru_enabled = 1: the model %s has no physics/%s/gru.py, the GRU scheme is "
+                                 "not available for it" % (model, model))
+            if self.source != 0:
+                raise ValueError("simulation.gru_enabled = 1: the GRU scheme has the gravity of the model in its "
+                                 "interface states (well balanced) and no other source: physics.source must be none")
 
         # Named parameters of the options of the run: {name: value}
         ic = option_host(model, "initial_conditions", initial[1])
@@ -624,7 +660,18 @@ class Physics:
                                      "return %d" % (1 if self.vars["nonconservative"] else 0)])
         diffusion = self._parts("diffusion_fluxes")
         boundaries = self._parts("boundary_conditions")
-        return {
+        kernels = {}
+        if self.gru:
+            # GRU: the functions of <model>/gru.py, and the class of its interface states
+            gru = [("gru.py", entities(gru_path(m)))]
+            star = [_piece(_GRU_STAR, None)]
+            kernels = {
+                "gru_ghosts_kernel": kernel_module(m, "gru_ghosts_kernel", model + star, gru),
+                "gru_faces_kernel": kernel_module(m, "gru_faces_kernel", model + bc + star, gru + boundaries,
+                                                  [wall_kind]),
+                "gru_finish_kernel": kernel_module(m, "gru_finish_kernel", model + star, gru),
+                "gru_shift_kernel": kernel_module(m, "gru_shift_kernel", model + star, gru)}
+        return kernels | {
             "fields_kernel": kernel_module(m, "fields_kernel", model),
             "cons_to_prim_kernel": kernel_module(m, "cons_to_prim_kernel", model),
             "inv_dt_kernel": kernel_module(m, "inv_dt_kernel", model, diffusion, [diffusion_inv_dt, inv_dt]),
@@ -643,11 +690,13 @@ class Physics:
     def variables(self):
         """Return the variables of the model.
 
-        Names of the conservative and primitive variables and of the output fields, and whether the
-        model has non-conservative products.
+        Names of the conservative and primitive variables and of the output fields, whether the
+        model has non-conservative products, and the index of the colour variable of the GRU scheme
+        (-1 when the model has no gru.py).
         """
         return {"conservative": list(self.vars["conservative"]), "primitive": list(self.vars["primitive"]),
-                "fields": [f[0] for f in self.vars["fields"]], "nonconservative": bool(self.vars["nonconservative"])}
+                "fields": [f[0] for f in self.vars["fields"]], "nonconservative": bool(self.vars["nonconservative"]),
+                "gru_colour": int(self.gru_colour)}
 
     def output_fields(self, U, Q, out, num_owned, fields):
         """Compute the output fields of index fields (in variables()["fields"]) of the owned octants."""
@@ -749,3 +798,33 @@ class Physics:
         run_teams(num_owned, size, self.K["refine_kernel"], Ug=view(Ug), Qg=view(Qg), flags=view(flags, np.int32),
                   level=self.level, level_min=level_min, level_max=level_max, eps_refine=self.eps_refine,
                   eps_coarsen=self.eps_coarsen, criterion=self.criterion, bx=self.bx, dim=self.dim)
+
+    # ---- GRU scheme (simulation.gru_enabled, src/scheme/GRU.h)
+    def gru_ghosts(self, Ug, coarser, num_owned):
+        """With gravity, give the hydrostatic pressure to the ghost cells of the owned blocks copied from a coarser
+        neighbour (faces of bit ``2 d + side`` in coarser)."""
+        if num_owned > 0:
+            nt = self.bx ** (self.dim - 1)
+            run(num_owned * 4 * self.dim * nt, self.K["gru_ghosts_kernel"], Ug=view(Ug),
+                coarser=view(coarser, np.int32), dx=self.dx, par=self.par, bx=self.bx, dim=self.dim)
+
+    def gru_faces(self, dr, Qg, faces, num_all):
+        """Compute the interface states faces (``gru::FaceVar``) of the faces normal to dr of num_all octants."""
+        if num_all > 0:
+            nf = self.bx ** (self.dim - 1) * (self.bx + 1)
+            run(num_all * nf, self.K["gru_faces_kernel"], Qg=view(Qg), faces=view(faces), centers=self.centers,
+                par=self.par, bpar=self.bpar, dx=self.dx, border=self.border, periodic=self.periodic, dr=dr,
+                dim=self.dim, bx=self.bx, boundary=self.boundary)
+
+    def gru_finish(self, Uin, Uout, work, num_owned):
+        """End the update of the owned cells of Uout (work: ``gru::WorkVar``, Uin: state at the start of the step)."""
+        if num_owned > 0:
+            run(num_owned * self.ncells, self.K["gru_finish_kernel"], Uin=view(Uin), Uout=view(Uout), work=view(work),
+                par=self.par, ncells=self.ncells, dim=self.dim)
+
+    def gru_shift(self, U, offsets, num_owned):
+        """With gravity, give the hydrostatic pressure of their new position to the states moved by an AMR cycle
+        (offsets: new minus old position)."""
+        if num_owned > 0:
+            run(num_owned * self.ncells, self.K["gru_shift_kernel"], U=view(U), offsets=view(offsets), par=self.par,
+                ncells=self.ncells, dim=self.dim)

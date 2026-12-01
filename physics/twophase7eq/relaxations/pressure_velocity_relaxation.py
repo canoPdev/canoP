@@ -66,7 +66,7 @@ def velocity_relaxation(w: Cons, qn: Prim, eg: Eos, el: Eos, dim: int) -> None:
 
 
 @pk.function
-def relaxation(w: Cons, qn: Prim, p: Params, dim: int) -> None:
+def relaxation(w: Cons, qn: Prim, p: Params, dt: float, dim: int) -> None:
     pressure_relaxation(w, qn, p.eg, p.el, dim)
     qp: Prim = cons_to_prim(w, p, dim)
     velocity_relaxation(w, qp, p.eg, p.el, dim)

@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 # Models
 
-The three models share the finite volume solver of canoP; each one is a directory of `physics/`. The
+The four models share the finite volume solver of canoP; each one is a directory of `physics/`. The
 {doc}`../physics-guide/reference` gives, for each model, its variables, its parameters and every value
 of its options with the parameters it reads.
 
@@ -39,6 +39,24 @@ Seven-equation Baer-Nunziato model: each phase has its velocity, pressure and en
 - instantaneous pressure and velocity relaxations after each time step (`pressure_relaxation`,
   `velocity_relaxation`, `pressure_velocity_relaxation`);
 - viscous and thermal fluxes, gravity.
+
+## particleflow
+
+Disperse phase of particles (spray), described by the moments of its velocity distribution up to
+the third order and closed by two velocity nodes (quadrature method of moments, QMOM), dragged
+towards the velocity of a carrier flow given in each cell (one-way coupling). Ported from the model
+`particlefluid` of canoP legacy.
+
+- conservative variables: moments `M0`, `M1_x`, `M1_y` (`M1_z`), `M2_xx`, `M2_xy`, `M2_yy` (`M2_xz`,
+  `M2_yz`, `M2_zz`), `M3_x`, `M3_y` (`M3_z`), carrier velocity `Uf_x`, `Uf_y` (`Uf_z`); primitive
+  variables: the nodes `n1`, `n2`, `V1_*`, `V2_*`;
+- flux: kinetic, upwinded node by node; at second order in space only the densities of the nodes
+  are reconstructed (quasi-second order), which keeps the moments realizable within the CFL
+  condition;
+- after each time step, the moments are projected on the two nodes, then the drag towards the
+  carrier velocity with gravity, the gravity alone or the drag with a BGK relaxation of the
+  velocities is integrated exactly on the moments over the time step (relaxations `reprojection`,
+  `drag`, `gravity`, `drag_bgk`).
 
 ## Common numerics
 

@@ -11,7 +11,7 @@
  * its equations are in its kernels. The numerical options are read from the section `[simulation]`
  * of the input file (SchemeOptions), the options of the physics from the section `[physics]`.
  *
- * A time step applies the stages of the time integration, then the instantaneous relaxations.
+ * A time step applies the stages of the time integration, then the relaxations of the model.
  * A stage \f$ U \to U + \Delta t\,(L(U) + S(U)) \f$ (Simulation::euler_stage) computes:
  *  1. the ghost cells of the conservative state (two layers; the octants outside the domain hold
  *     the boundary conditions of the physics) and the primitive variables (physics);
@@ -30,8 +30,9 @@
  *   U_2 = U_1 + \Delta t\,(L + S)(U_1), \qquad
  *   U^{n+1} = \frac{1}{2}\,(U^n + U_2).
  * \f]
- * The instantaneous relaxations of the 7-equation model (projections onto the equilibrium) are
- * then applied to \f$ U^{n+1} \f$.
+ * The relaxations of the model over the time step (projections onto the equilibrium of the
+ * 7-equation model, or any relaxation that depends on the time step) are then applied to
+ * \f$ U^{n+1} \f$.
  */
 #ifndef CANOP_SIMULATION_H_
 #define CANOP_SIMULATION_H_

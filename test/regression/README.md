@@ -10,9 +10,10 @@ Regression tests
 Each case of ``cases.py`` is a settings file of ``settings/`` modified by overrides (mesh level,
 final time, options), run by canoP and compared, cell by cell, with ``references/<case>.h5``:
 same number of time steps, same mesh, and for every conservative variable
-``max|canoP - reference| / max|reference| <= 1e-8`` (the scale of a vector component is the
-maximum of the vector). The derived variables (pressures, temperatures) are not compared: with
-stiffened gases they amplify the round-off errors of the conservative variables.
+``max|canoP - reference| / max|reference| <= 1e-8`` (the scale of a component of a vector or of a
+symmetric tensor is the maximum of all its components). The derived variables (pressures,
+temperatures) are not compared: with stiffened gases they amplify the round-off errors of the
+conservative variables.
 
 Run one case (``ctest -R regression_<case>`` does the same):
 
@@ -60,7 +61,14 @@ Treatments checked by canoP references
   right) differences;
 * the ``dirichlet`` boundary condition at second order or with diffusion fluxes: the ghost cells hold
   the imposed state;
-* the bulk viscosity of the gas of the 5 equations model: ``param.eos_g.eta``.
+* the bulk viscosity of the gas of the 5 equations model: ``param.eos_g.eta``;
+* the model ``particleflow``, all its cases: its counterpart in canoP legacy (``particlefluid``,
+  branch ``48-temporary-spray-model-implementation-as-an-independent-model``) limits the moments
+  (maximum principle) and applies the drag in each stage of the time integration, which canoP does
+  not do (see ``physics/particleflow/__init__.py``). Its cases cover its initial, boundary and
+  refinement conditions, its relaxations, the option ``param.energy_preserving``, the first order,
+  AMR and 3D; ``test/physics`` checks its mirror symmetry with walls, its outflow faces and its
+  exact drag.
 
 The limiters ``maxmod`` and ``charm``, outside the TVD region, give NaN on the blast test case after
 a few steps.

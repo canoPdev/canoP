@@ -4,6 +4,10 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
 
 ## Unreleased
 
+- canoP studio with VS Code Remote-SSH, where code-server is not allowed: the user guide describes the
+  installation, the canoP icon and Claude Code (proxy of the Claude API); `open_studio` of the MCP
+  bridge recognises a Remote-SSH window and points to the canoP icon or the Ports panel of VS Code
+  instead of an ssh tunnel.
 - canoP studio in English or in French: a FR/EN switch in the top bar, saved in the settings. New
   installations start in English; studios set up before keep French.
 - Tutorial of canoP studio in the documentation: the build, a run of the blast example, and a

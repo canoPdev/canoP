@@ -12,6 +12,7 @@ addresses). This module is used by the MCP bridge of Claude Code (canop_mcp_brid
 import fcntl
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -28,6 +29,31 @@ CONFIG_DIR = os.environ.get("CANOP_STUDIO_CONFIG") or (
     else os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "canop-studio"))
 HOST = socket.gethostname()
 START_TIMEOUT = 120  # seconds, for the studio to load VTK and open its ports
+# Directory of the server that VS Code Remote-SSH (or a fork of VS Code) runs on the node
+_REMOTE_SERVER = re.compile(r"/\.(vscode-server|vscode-server-insiders|cursor-server|windsurf-server)/")
+
+
+def vscode_remote(pid=None):
+    """True when the process runs under the server of VS Code Remote-SSH: the program of one of its ancestors
+    is in ~/.vscode-server/ (or that of a fork of VS Code), as the node of the server and of its extension
+    hosts. VS Code then forwards the ports of the node to the computer of the user: the studio opens at its
+    direct address, without an ssh tunnel. Only the programs are read, not their arguments.
+    """
+    pid = os.getpid() if pid is None else pid
+    for _ in range(64):
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as fd:
+                program = fd.read().split(b"\0", 1)[0].decode(errors="replace")
+            with open("/proc/%d/stat" % pid, encoding="utf-8") as fd:
+                ppid = int(fd.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):  # no /proc (macOS), or the process is gone
+            return False
+        if _REMOTE_SERVER.search(program):
+            return True
+        if ppid <= 1:
+            return False
+        pid = ppid
+    return False
 
 
 def endpoint_file():

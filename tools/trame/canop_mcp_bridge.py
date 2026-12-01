@@ -29,20 +29,30 @@ sys.path.insert(0, HERE)
 import canop_assistant as studio  # noqa: E402  (tool list only: no trame import)
 
 from canop_launch import (CONFIG_DIR, HOST, StudioError, _studio_process, endpoint, ensure_studio,  # noqa: E402
-                          terminate_studio)
+                          terminate_studio, vscode_remote)
 
 CALL_TIMEOUT = 2000  # seconds; wait_for_job may wait up to 1800
 PROTOCOL_VERSION = "2025-06-18"  # answered when the client asks for none
 
 
-def _addresses(info):
-    """Addresses of the studio, for the user: through code-server and through an ssh tunnel."""
+def _addresses(info, remote=None):
+    """Addresses of the studio, for the user: through code-server, then direct.
+
+    The direct address opens through VS Code when Claude Code runs in a window of VS Code Remote-SSH
+    (VS Code forwards the port), otherwise through an ssh tunnel.
+    """
+    remote = vscode_remote() if remote is None else remote
     lines = []
     if info.get("url_code_server"):
         lines.append("via code-server (à ouvrir dans VS Code : Ctrl+Shift+P > Simple Browser: Show) : "
                      + info["url_code_server"])
-    lines.append("en direct (tunnel ssh -L %d:localhost:%d %s) : %s"
-                 % (info["port"], info["port"], HOST, info["url_direct"]))
+    if remote:
+        lines.append("dans VS Code Remote-SSH : l'icône canoP de la barre d'activité ; ou l'onglet Ports, où VS Code "
+                     "redirige le port %d vers un port de l'ordinateur qui peut différer (garder le chemin et la "
+                     "clé) : %s" % (info["port"], info["url_direct"]))
+    else:
+        lines.append("en direct (tunnel ssh -L %d:localhost:%d %s) : %s"
+                     % (info["port"], info["port"], HOST, info["url_direct"]))
     return lines
 
 
@@ -78,9 +88,11 @@ def stop_studio(args):
 
 LOCAL_TOOLS = [
     ("open_studio",
-     "Start canoP studio on this node if it is not running, and return the addresses where the user sees it "
-     "(give them the code-server one: they open it in VS Code with 'Simple Browser: Show'). Call it first when "
-     "another tool reports that the studio is not running.",
+     "Start canoP studio on this node if it is not running, and return the addresses where the user sees it: "
+     "through code-server (they open it in VS Code with 'Simple Browser: Show'), and the direct one, either "
+     "through VS Code Remote-SSH (the canoP icon of the activity bar, or the Ports panel: VS Code forwards the "
+     "port to a local port that may differ) or through an ssh tunnel. Call it first when another tool reports "
+     "that the studio is not running.",
      studio._obj(), open_studio),
     ("stop_studio", "Stop canoP studio on this node (builds and runs already started keep going).",
      studio._obj(), stop_studio),
@@ -176,7 +188,10 @@ def _instructions():
     """Server instructions: those of the studio assistant, and how to open the studio."""
     return studio.SYSTEM_PROMPT + (
         "\n\nThe studio is a separate web application. If a tool says it is not running, call open_studio and "
-        "give the user the code-server address, to open in VS Code with 'Simple Browser: Show'.")
+        "give the user the address it returns for their setup: the code-server one, to open in VS Code with "
+        "'Simple Browser: Show'; in VS Code Remote-SSH, the canoP icon of the activity bar, or the Ports panel "
+        "(VS Code forwards the port to a local port that may differ: keep the path and the key); otherwise the "
+        "direct address through an ssh tunnel.")
 
 
 def _call_tool(msg_id, params):

@@ -32,6 +32,10 @@
  * \f]
  * The instantaneous relaxations of the 7-equation model (projections onto the equilibrium) are
  * then applied to \f$ U^{n+1} \f$.
+ *
+ * `simulation.gru_enabled = 1` replaces the stages by the all-regime GRU scheme, first order, which
+ * keeps the colour of a material interface strictly 0 or 1 (scheme/GRU.h,
+ * Simulation::gru_time_step, for the models with a `physics/<model>/gru.py`).
  */
 #ifndef CANOP_SIMULATION_H_
 #define CANOP_SIMULATION_H_
@@ -57,6 +61,7 @@
 #endif
 
 #include <python/Physics.h>
+#include <scheme/GRU.h>
 #include <scheme/SchemeOptions.h>
 #include <settings/Settings.h>
 
@@ -166,6 +171,24 @@ public:
    */
   void
   fill_ghosted_cons(DataArrayBlock_t data, bool with_mpi_ghosts);
+  //! Fill the blocks of m_Ug of the MPI ghost octants: those of the mirror octants of their owners.
+  void
+  exchange_ghosted();
+  /**
+   * \brief One time step of the GRU scheme (`simulation.gru_enabled`, scheme/GRU.h): interface
+   *        states (physics), upwind transport with the draw at the material interface, end of the
+   *        update (physics), relaxations.
+   */
+  void
+  gru_time_step(real_t dt);
+  //! The faces of the owned octants whose neighbor is coarser (m_gru_coarser), after a change of
+  //! the mesh.
+  void
+  gru_update_coarser();
+  //! GRU after the remap of an AMR cycle (m_U old state, m_U2 remapped state): copy on refinement,
+  //! draw on coarsening across the interface, hydrostatic pressure of the moved states.
+  void
+  gru_remap(amr_hashmap_t hashmap_before);
 
 private:
   //! Initial condition, refined level by level from `amr.level_min` to `amr.level_max`.
@@ -239,6 +262,18 @@ private:
   //! non-conservative products, m_physics->nonconservative()).
   DataArrayBlock_t        m_FluxesL[3], m_FluxesR[3];
   Kokkos::View<int32_t *, device_t> m_mirror_ids; //!< local index of the mirror octants
+
+  // GRU (simulation.gru_enabled)
+  //! Global samples of the transport and of the AMR.
+  gru::Sampler m_gru_sampler;
+  //! Interface states of the faces of each direction (gru::FaceVar).
+  DataArrayBlock_t m_GruFaces[3];
+  //! Work array of the owned cells (gru::WorkVar).
+  DataArrayBlock_t m_GruWork;
+  //! New minus old position of the states moved by an AMR cycle.
+  DataArrayBlock_t m_GruOffsets;
+  //! Faces of the owned octants whose neighbor is coarser (bit `2 dir + side`).
+  Kokkos::View<int32_t *, device_t> m_gru_coarser;
 
 #ifdef KALYPSSO_CORE_USE_HDF5
   std::shared_ptr<HDF5_Xdmf_Writer_t> m_hdf5_writer;

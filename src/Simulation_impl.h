@@ -25,6 +25,7 @@
 #  include <kalypsso/core/HDF5_Xdmf_Reader.h>
 #endif
 
+#include <scheme/GRU.h>
 #include <scheme/Slopes.h>
 #include <scheme/Update.h>
 #include <scheme/RungeKutta.h>
@@ -106,6 +107,21 @@ Simulation<dim, device_t>::Simulation(ParallelEnv const & par_env,
     if (m_physics->nonconservative())
       m_FluxesR[d] = DataArrayBlock_t(std::string("FluxesR_") + axis[d], fs, ncons, 0);
   }
+  if (m_opt.gru)
+  {
+    if (m_physics->gru_colour() < 0)
+      throw std::runtime_error("simulation.gru_enabled = 1: the model " + m_model +
+                               " has no physics/" + m_model + "/gru.py (GRU scheme)");
+    m_gru_sampler.omega = m_opt.gru_omega0;
+    m_gru_sampler.omega_amr = m_opt.gru_omega0_amr;
+    for (size_t d = 0; d < dim; ++d)
+      m_GruFaces[d] = DataArrayBlock_t(std::string("GruFaces_") + axis[d],
+                                       kalypsso::get_flux_block_sizes<dim>(m_block_sizes, d),
+                                       gru::NFACE,
+                                       0);
+    m_GruWork = DataArrayBlock_t("GruWork", m_block_sizes, gru::NWORK, 0);
+    m_GruOffsets = DataArrayBlock_t("GruOffsets", m_block_sizes, int(dim), 0);
+  }
 
   if (settings.getInteger("run", "restart_enabled", 0))
     init_restart();
@@ -123,6 +139,13 @@ Simulation<dim, device_t>::Simulation(ParallelEnv const & par_env,
     KALYPSSO_INFO("Boundary condition is {}", settings.getString("physics", "boundary_condition", "neuman"));
     KALYPSSO_INFO("================================================");
     params.print();
+    if (m_opt.gru)
+      KALYPSSO_INFO("Scheme is GRU (all-regime, sharp colour {}), first order",
+                    cons_names()[m_physics->gru_colour()]);
+    if (m_opt.gru_forced_order)
+      KALYPSSO_WARN(
+        "simulation.gru_enabled = 1: the GRU scheme is first order, simulation.space_order and "
+        "time_order are set to 1");
     if (m_opt.space_order == 2 and m_opt.time_order == 1)
       KALYPSSO_WARN("simulation.space_order = 2 with simulation.time_order = 1: forward Euler is anti-diffusive "
                     "with the MUSCL reconstruction, only the limiter holds it (oscillations at the scale of the "
@@ -247,6 +270,13 @@ Simulation<dim, device_t>::resize_auxiliary_data()
     if (m_physics->nonconservative())
       m_FluxesR[d].resize(num_owned + num_ghosts);
   }
+  if (m_opt.gru)
+  {
+    for (size_t d = 0; d < dim; ++d)
+      m_GruFaces[d].resize(num_owned + num_ghosts);
+    m_GruWork.resize(num_owned);
+    gru_update_coarser();
+  }
   // the physics keeps the geometry of the mesh
   m_physics->update_mesh(mesh_context());
 }
@@ -309,10 +339,16 @@ Simulation<dim, device_t>::fill_ghosted_cons(DataArrayBlock_t data, bool with_mp
                                                              m_brick_sizes,
                                                              m_is_brick_periodic);
 
-  if (not with_mpi_ghosts)
-    return;
+  if (with_mpi_ghosts)
+    exchange_ghosted();
+}
 
+template <size_t dim, typename device_t>
+void
+Simulation<dim, device_t>::exchange_ghosted()
+{
 #ifdef KALYPSSO_CORE_USE_MPI
+  const auto num_owned = m_mesh_map->get_amr_mesh_info().local_num_quadrants();
   const auto num_ghosts = m_amr_mesh->local_num_ghosts();
   const auto num_mirrors = m_amr_mesh->local_num_mirrors();
   const auto block_len = m_Ug.flat_view().extent(0) / std::max<size_t>(1, m_Ug.data().num_quadrants());
@@ -385,6 +421,8 @@ Simulation<dim, device_t>::adapt_mesh_and_remap()
   const auto     n = m_mesh_map->get_amr_mesh_info().local_num_quadrants_total();
   m_U2.resize(n);
   remapper.remap_block_data(exec_space, m_U, m_U2);
+  if (m_opt.gru)
+    gru_remap(hashmap_before);
   kalypsso::my_swap(m_U, m_U2);
   m_U2.resize(n);
   Kokkos::deep_copy(exec_space, m_U2.logical_view(), m_U.logical_view());
@@ -471,6 +509,12 @@ template <size_t dim, typename device_t>
 void
 Simulation<dim, device_t>::time_step(real_t dt)
 {
+  if (m_opt.gru)
+  {
+    gru_time_step(dt);
+    return;
+  }
+
   const auto num_owned = m_mesh_map->get_amr_mesh_info().local_num_quadrants();
 
   if (m_opt.time_order == 2)
@@ -487,6 +531,115 @@ Simulation<dim, device_t>::time_step(real_t dt)
   m_physics->relaxations(m_U, m_U2, num_owned, dt);
 
   Kokkos::deep_copy(m_U.logical_view(), m_U2.logical_view());
+}
+
+// =============================================================================
+// GRU scheme (simulation.gru_enabled, scheme/GRU.h)
+// =============================================================================
+template <size_t dim, typename device_t>
+void
+Simulation<dim, device_t>::gru_time_step(real_t dt)
+{
+  const auto   num_owned = m_mesh_map->get_amr_mesh_info().local_num_quadrants();
+  const auto   num_all = num_owned + m_amr_mesh->local_num_ghosts();
+  const real_t omega = m_gru_sampler.next();
+
+  // ghost cells: with gravity, those copied from a coarser neighbor get the hydrostatic pressure of
+  // their position before the blocks of the MPI ghost octants are exchanged
+  synchronize_mpi_ghost_data(m_U);
+  fill_boundaries(m_U);
+  fill_ghosted_cons(m_U, false);
+  m_physics->gru_ghosts(m_Ug, m_gru_coarser, num_owned);
+  exchange_ghosted();
+  m_physics->cons_to_prim(m_Ug, m_Qg, num_all);
+
+  // interface states of every face (boundary faces with the boundary conditions)
+  const auto mesh = mesh_context();
+  for (size_t dir = 0; dir < dim; ++dir)
+    m_physics->gru_faces(mesh, int(dir), m_Qg, m_GruFaces[dir]);
+
+  // upwind transport, with the draw at the material interface
+  Kokkos::deep_copy(m_U2.logical_view(), m_U.logical_view());
+  const gru::UpdateFunctor<dim, device_t> update{
+    typename KernelTypes<dim, device_t>::StencilHelper_t(m_mesh_map->hashmap(),
+                                                         m_mesh_map->orchard_keys(),
+                                                         m_U.block_size(),
+                                                         m_brick_sizes,
+                                                         m_is_brick_periodic),
+    m_mesh_map->orchard_keys(),
+    m_mesh_map->conformal_status(),
+    m_Ug,
+    { m_GruFaces[0], m_GruFaces[1], m_GruFaces[2] },
+    m_U2,
+    m_GruWork,
+    to_icoord<dim>(m_block_sizes),
+    m_physics->ncons(),
+    m_physics->gru_colour(),
+    m_scaling_factor,
+    dt,
+    omega
+  };
+  gru::UpdateFunctor<dim, device_t>::apply(update, num_owned);
+
+  // sharp colour, transport of the colour, pressure work and gravity
+  m_physics->gru_finish(m_U, m_U2, m_GruWork, num_owned);
+
+  m_physics->relaxations(m_U, m_U2, num_owned, dt);
+  Kokkos::deep_copy(m_U.logical_view(), m_U2.logical_view());
+}
+
+template <size_t dim, typename device_t>
+void
+Simulation<dim, device_t>::gru_update_coarser()
+{
+  const auto num_owned = m_mesh_map->get_amr_mesh_info().local_num_quadrants();
+  m_gru_coarser = Kokkos::View<int32_t *, device_t>("gru_coarser", num_owned);
+  auto coarser = m_gru_coarser;
+  auto status = m_mesh_map->conformal_status();
+  Kokkos::parallel_for(
+    "canop::gru::coarser",
+    Kokkos::RangePolicy<ExecutionSpace>(0, num_owned),
+    KOKKOS_LAMBDA(int32_t i) {
+      using cfs = kalypsso::conformal_face_status_t<dim>;
+      const auto st = status(i);
+      uint8_t    s[6] = {
+        cfs::face_xmin(st), cfs::face_xmax(st), cfs::face_ymin(st), cfs::face_ymax(st), 0, 0
+      };
+      if constexpr (dim == 3)
+      {
+        s[4] = cfs::face_zmin(st);
+        s[5] = cfs::face_zmax(st);
+      }
+      int mask = 0;
+      for (int face = 0; face < 2 * int(dim); ++face)
+        if (s[face] == kalypsso::conformal_neighbor_status::NEIGHBOR_IS_COARSER)
+          mask |= 1 << face;
+      coarser(i) = mask;
+    });
+}
+
+template <size_t dim, typename device_t>
+void
+Simulation<dim, device_t>::gru_remap(amr_hashmap_t hashmap_before)
+{
+  const auto info = m_mesh_map->get_amr_mesh_info();
+  const auto num_owned = info.local_num_quadrants();
+  m_GruOffsets.resize(info.local_num_quadrants_total());
+  Kokkos::deep_copy(m_GruOffsets.logical_view(), real_t(0));
+  const gru::RemapFunctor<dim, device_t> remap{ m_U,
+                                                m_U2,
+                                                m_GruOffsets,
+                                                hashmap_before,
+                                                m_mesh_map->orchard_keys(),
+                                                to_icoord<dim>(m_block_sizes),
+                                                m_physics->ncons(),
+                                                m_physics->gru_colour(),
+                                                m_scaling_factor,
+                                                m_opt.gru_coarsen,
+                                                m_gru_sampler.next_amr() };
+  gru::RemapFunctor<dim, device_t>::apply(remap, num_owned);
+  // with gravity, the moved states get the hydrostatic pressure of their new position
+  m_physics->gru_shift(m_U2, m_GruOffsets, num_owned);
 }
 
 template <size_t dim, typename device_t>

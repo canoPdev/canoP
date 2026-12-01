@@ -62,10 +62,12 @@ Parameters (section ``[param]``):
   ``relaxations/drag_bgk.py``, ``relaxations/gravity.py``);
 - ``cfl_velocity``: lower bound of the velocity of the time step, for particles at rest at the start
   (in a carrier flow, take its maximum ``sum_d |Uf_d|``);
+- ``energy_preserving``: 1: replace the cross correlation ``a_ij`` by ``sign(a_ij) sqrt(a_ii a_jj)``
+  in the inversion, which keeps the energy of the moments (experimental);
 - ``thresh_rho``: densities below it are vacuum;
 - ``thresh_var``: below this trace of the covariance, the cell has a single node.
 """
-from physics.common import AXES, get_real
+from physics.common import AXES, get_int, get_real
 
 
 def sym_names(dim):
@@ -109,6 +111,7 @@ def params(dim):
     res["gravity_z"] = get_real("param", "gravity_z", 0.0)
 
     res["cfl_velocity"] = get_real("param", "cfl_velocity", 0.0)
+    res["energy_preserving"] = get_int("param", "energy_preserving", 0)
 
     res["thresh_rho"] = get_real("param", "thresh_rho", 1e-12)
     res["thresh_var"] = get_real("param", "thresh_var", 1e-9)

@@ -12,7 +12,7 @@ Configure with `-DCANOP_ENABLE_TESTING=ON`, then:
 cd _build
 ctest -L unit          # variables, limiters, settings (googletest)
 ctest -L regression    # short runs compared with reference outputs
-ctest -L physics       # physical properties: symmetry, conservation
+ctest -L physics       # physical properties: symmetry, conservation, exact drag
 ```
 
 The regression and physics tests need `python3` with numpy and h5py.

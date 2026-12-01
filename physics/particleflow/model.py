@@ -828,3 +828,33 @@ def copy_cons(w: Cons, u: Cons) -> None:
     w.Ufx = u.Ufx
     w.Ufy = u.Ufy
     w.Ufz = u.Ufz
+
+
+# =============================================================================
+# Geometry of the problems
+# =============================================================================
+@pk.function
+def dist2(x: float, y: float, z: float, xc: float, yc: float, zc: float, dim: int) -> float:
+    """Return the squared distance from (x, y, z) to the point (xc, yc, zc), z ignored in 2D."""
+    d2: float = 0.0
+    d2 += (x - xc) * (x - xc)
+    d2 += (y - yc) * (y - yc)
+    if dim == 3:
+        d2 += (z - zc) * (z - zc)
+    return d2
+
+
+# =============================================================================
+# Refinement: relative jump of a scalar
+# =============================================================================
+@pk.function
+def scalar_gradient(qi: float, qj: float) -> float:
+    """Return the relative jump of a scalar between two neighbour cells, in [0, 1].
+
+    The jump is 0 when both values are below 0.001 in absolute value.
+    """
+    mx: float = pk.fmax(pk.fabs(qi), pk.fabs(qj))
+    if mx < 0.001:
+        return 0.0
+    mx = pk.fabs(qi - qj) / mx
+    return pk.fmax(pk.fmin(mx, 1.0), 0.0)

@@ -781,3 +781,50 @@ def store_flux(A: pk.View3D[pk.double], iOct: int, f: int, dim: int, F: Cons, dt
     G.Ufy = F.Ufy * dtdx
     G.Ufz = F.Ufz * dtdx
     store_cons(A, iOct, f, dim, G)
+
+
+# =============================================================================
+# Relaxations: exact maps of the moments
+# =============================================================================
+@pk.function
+def affine_velocity_map(w: Cons, alpha: float, bx: float, by: float, bz: float, dim: int) -> None:
+    """Map every velocity v of the distribution of w to ``alpha v + beta``: exact on the moments.
+
+    ``M1 -> alpha M1 + beta M0``, ``M2_ij -> alpha^2 M2_ij + alpha (beta_j M1_i + beta_i M1_j) +
+    beta_i beta_j M0``, ``M3_i -> alpha^3 M3_i + 3 alpha^2 beta_i M2_ii + 3 alpha beta_i^2 M1_i +
+    beta_i^3 M0``. The moments stay realizable.
+    """
+    o: Cons = w
+    beta: List[float] = [0.0, 0.0, 0.0]
+    beta[0] = bx
+    beta[1] = by
+    beta[2] = bz
+    for i in range(dim):
+        bi: float = beta[i]
+        set_m1(w, i, alpha * m1(o, i) + bi * o.M0)
+        set_m3(w, i, alpha * alpha * alpha * m3(o, i) + 3.0 * alpha * alpha * bi * m2(o, i, i)
+               + 3.0 * alpha * bi * bi * m1(o, i) + bi * bi * bi * o.M0)
+        for j in range(i + 1):
+            set_m2(w, i, j, alpha * alpha * m2(o, i, j) + alpha * (beta[j] * m1(o, i) + bi * m1(o, j))
+                   + bi * beta[j] * o.M0)
+
+
+@pk.function
+def copy_cons(w: Cons, u: Cons) -> None:
+    """Copy the state u into w."""
+    w.M0 = u.M0
+    w.M1x = u.M1x
+    w.M1y = u.M1y
+    w.M1z = u.M1z
+    w.M2xx = u.M2xx
+    w.M2xy = u.M2xy
+    w.M2yy = u.M2yy
+    w.M2xz = u.M2xz
+    w.M2yz = u.M2yz
+    w.M2zz = u.M2zz
+    w.M3x = u.M3x
+    w.M3y = u.M3y
+    w.M3z = u.M3z
+    w.Ufx = u.Ufx
+    w.Ufy = u.Ufy
+    w.Ufz = u.Ufz

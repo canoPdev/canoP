@@ -37,13 +37,15 @@ Parameters (section ``[param]``):
   volume fractions (``diffusion_fluxes``);
 - ``gravity_x``, ``gravity_y``, ``gravity_z``: gravity (``sources/gravity.py``);
 - ``lowmach_correction_enabled``: 1: low Mach correction of the all-regime flux
-  (``hyperbolic_fluxes/allregime.py``);
-- ``eos_g.qp``, ``eos_l.qp``, ``K``: read but not used.
+  (``hyperbolic_fluxes/allregime.py``) and of the GRU scheme (``gru.py``);
+- ``K``: factor of the acoustic impedance of the GRU scheme (``gru.py``);
+- ``eos_g.qp``, ``eos_l.qp``: read but not used.
 
 The option files of the model are in the directories ``initial_conditions``,
 ``boundary_conditions``, ``refine_conditions``, ``hyperbolic_fluxes``, ``diffusion_fluxes``,
 ``sources`` and ``relaxations``, one file per value of the option of the input file. They import
-``model.py`` and may call its functions and their own.
+``model.py`` and may call its functions and their own. ``gru.py`` is what the model gives to the
+all-regime GRU scheme (``simulation.gru_enabled = 1``), which keeps ag strictly 0 or 1.
 """
 from physics.common import AXES, get_int, get_real
 
@@ -95,6 +97,6 @@ def params(dim):
     res["gravity_z"] = get_real("param", "gravity_z", 0.0)
 
     res["lowmach"] = get_int("param", "lowmach_correction_enabled", 0)
-    get_real("param", "K", 1.1)
+    res["K"] = get_real("param", "K", 1.1)
 
     return res

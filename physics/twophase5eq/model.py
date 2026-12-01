@@ -73,13 +73,15 @@ class Cons:
 # Parameters of the model, built by make_params
 @pk.classtype
 class Params:
-    def __init__(self, eg: Eos, el: Eos, gravity_x: float, gravity_y: float, gravity_z: float, lowmach: int):
+    def __init__(self, eg: Eos, el: Eos, gravity_x: float, gravity_y: float, gravity_z: float, lowmach: int,
+                 K: float):
         self.eg: Eos = eg
         self.el: Eos = el
         self.gravity_x: float = gravity_x
         self.gravity_y: float = gravity_y
         self.gravity_z: float = gravity_z
         self.lowmach: int = lowmach
+        self.K: float = K
 
 
 
@@ -88,7 +90,7 @@ def make_params(m: ModelParameters) -> Params:
     """Return the parameters of the model from the named parameters (params of __init__.py)."""
     eg: Eos = Eos(m.eos_g_gamma, m.eos_g_q, m.eos_g_b, m.eos_g_pinf, m.eos_g_Cv, m.eos_g_mu, m.eos_g_eta, m.eos_g_kappa)
     el: Eos = Eos(m.eos_l_gamma, m.eos_l_q, m.eos_l_b, m.eos_l_pinf, m.eos_l_Cv, m.eos_l_mu, m.eos_l_eta, m.eos_l_kappa)
-    return Params(eg, el, m.gravity_x, m.gravity_y, m.gravity_z, m.lowmach)
+    return Params(eg, el, m.gravity_x, m.gravity_y, m.gravity_z, m.lowmach, m.K)
 
 @pk.function
 def gravity(p: Params, d: int) -> float:

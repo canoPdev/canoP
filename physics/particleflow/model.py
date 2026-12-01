@@ -444,3 +444,119 @@ def derived_field(k: int, u: Cons, q: Prim, p: Params, dim: int) -> float:
     if aii <= p.thresh_var:
         return 0.0
     return m3(u, ib) / rho - vi * vi * vi - 3.0 * aii * vi
+
+
+# =============================================================================
+# Moments of the nodes and inversion
+# =============================================================================
+@pk.function
+def prim_to_cons(q: Prim, p: Params, dim: int) -> Cons:
+    """Return the moments of the two nodes of q, and its carrier velocity."""
+    w: Cons = zero_cons()
+    w.M0 = q.n1 + q.n2
+    for i in range(dim):
+        set_uf_cons(w, i, uf_prim(q, i))
+        v1: float = vel(q, 1, i)
+        v2: float = vel(q, 2, i)
+        set_m1(w, i, q.n1 * v1 + q.n2 * v2)
+        set_m3(w, i, q.n1 * v1 * v1 * v1 + q.n2 * v2 * v2 * v2)
+        for j in range(i + 1):
+            set_m2(w, i, j, q.n1 * v1 * vel(q, 1, j) + q.n2 * v2 * vel(q, 2, j))
+    return w
+
+
+@pk.function
+def swap_nodes(r: Prim) -> None:
+    """Exchange the two nodes of r."""
+    n: float = r.n1
+    r.n1 = r.n2
+    r.n2 = n
+    t: float = r.V1x
+    r.V1x = r.V2x
+    r.V2x = t
+    t = r.V1y
+    r.V1y = r.V2y
+    r.V2y = t
+    t = r.V1z
+    r.V1z = r.V2z
+    r.V2z = t
+
+
+@pk.function
+def cons_to_prim(w: Cons, p: Params, dim: int) -> Prim:
+    """Return the two nodes of the moments w (inversion of the moments), with its carrier velocity.
+
+    With the mean velocity v, the covariance a_ij and the central third-order moments b_i, the
+    nodes lie on the line through v along the main axis m (largest variance): their weights give the
+    skewness b_m of that axis, ``n1,2 = rho (1 +- beta) / 2`` with
+    ``beta = b_m / sqrt(b_m^2 + 4 a_mm^3)``, and the deviations along the axis i are proportional to
+    the cross correlation a_im. A cell whose variances sum below thresh_var has one node, at v; a
+    density below thresh_rho is vacuum.
+    """
+    r: Prim = zero_prim()
+    for d in range(dim):
+        set_uf_prim(r, d, uf_cons(w, d))
+    rho: float = w.M0
+    if rho <= p.thresh_rho:
+        return r
+
+    # Mean velocity v, covariance a (lower triangle) and central third-order moments b
+    v: List[float] = [0.0, 0.0, 0.0]
+    for d in range(dim):
+        v[d] = m1(w, d) / rho
+    a: List[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for i in range(dim):
+        for j in range(i + 1):
+            a[sym(i, j)] = m2(w, i, j) / rho - v[i] * v[j]
+    b: List[float] = [0.0, 0.0, 0.0]
+    for i in range(dim):
+        b[i] = m3(w, i) / rho - 3.0 * m2(w, i, i) / rho * v[i] + 2.0 * v[i] * v[i] * v[i]
+
+    # Negative variances come from rounding errors on realizable moments: zero
+    var: float = 0.0
+    for i in range(dim):
+        if a[sym(i, i)] < 0.0:
+            a[sym(i, i)] = 0.0
+        var += a[sym(i, i)]
+
+    # Main axis: the largest variance; none when the variances vanish
+    im: int = -1
+    if var > p.thresh_var:
+        amax: float = 0.0
+        for i in range(dim):
+            if a[sym(i, i)] > amax:
+                im = i
+                amax = a[sym(i, i)]
+    if im == -1:
+        r.n1 = rho
+        for d in range(dim):
+            set_vel(r, 1, d, v[d])
+        return r
+
+    amm: float = a[sym(im, im)]
+    beta: float = b[im] / pk.sqrt(b[im] * b[im] + 4.0 * amm * amm * amm)
+
+    n1: float = rho * (1.0 + beta) / 2.0
+    n2: float = rho * (1.0 - beta) / 2.0
+    if n1 <= p.thresh_rho and n2 <= p.thresh_rho:
+        return r
+    if n1 <= p.thresh_rho or n2 <= p.thresh_rho:
+        # One node left: the mean velocity
+        r.n1 = rho
+        for d in range(dim):
+            set_vel(r, 1, d, v[d])
+        return r
+    r.n1 = n1
+    r.n2 = n2
+    sm: float = pk.sqrt(amm)
+    s12: float = pk.sqrt(n2 / n1)
+    s21: float = pk.sqrt(n1 / n2)
+    for i in range(dim):
+        dev: float = a[sym(i, im)] / sm
+        if i == im:
+            dev = sm
+        set_vel(r, 1, i, v[i] - dev * s12)
+        set_vel(r, 2, i, v[i] + dev * s21)
+    if r.n2 > r.n1:
+        swap_nodes(r)
+    return r

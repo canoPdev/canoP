@@ -4,6 +4,9 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
 
 ## Unreleased
 
+- Model `particleflow`: a disperse phase of particles (spray) by a quadrature method of moments with
+  two velocity nodes, dragged by a carrier flow, ported from canoP legacy; kinetic flux, exact drag
+  and gravity after each time step, examples `settings/settings_particleflow_*.ini`.
 - The relaxations of the physics (`physics.relaxation`) receive the time step:
   `relaxation(w, qn, p, dt, dim)`.
 - canoP studio in English or in French: a FR/EN switch in the top bar, saved in the settings. New

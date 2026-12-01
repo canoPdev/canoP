@@ -19,7 +19,9 @@ Models:
 - **twophase5eq**: five-equation homogeneous model of two phases in mechanical equilibrium
   ([Padioleau 2021](https://theses.hal.science/tel-03130146));
 - **twophase7eq**: seven-equation Baer-Nunziato model with pressure and velocity relaxations
-  ([Chen 2019](https://www.theses.fr/2019AIXM0380)).
+  ([Chen 2019](https://www.theses.fr/2019AIXM0380));
+- **particleflow**: disperse phase of particles (spray) by a quadrature method of moments in
+  velocity with two nodes, dragged by a carrier flow.
 
 Numerics: HLL, HLLC and all-regime fluxes with non-conservative products, MUSCL reconstruction with
 scalar limiters, forward Euler or SSP Runge-Kutta 2, viscous and thermal fluxes, gravity, block-based

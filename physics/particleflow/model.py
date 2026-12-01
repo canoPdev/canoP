@@ -70,13 +70,14 @@ class Cons:
 @pk.classtype
 class Params:
     def __init__(self, tau: float, tau_BGK: float, gravity_x: float, gravity_y: float, gravity_z: float,
-                 cfl_velocity: float, thresh_rho: float, thresh_var: float):
+                 cfl_velocity: float, energy_preserving: int, thresh_rho: float, thresh_var: float):
         self.tau: float = tau
         self.tau_BGK: float = tau_BGK
         self.gravity_x: float = gravity_x
         self.gravity_y: float = gravity_y
         self.gravity_z: float = gravity_z
         self.cfl_velocity: float = cfl_velocity
+        self.energy_preserving: int = energy_preserving
         self.thresh_rho: float = thresh_rho
         self.thresh_var: float = thresh_var
 
@@ -84,8 +85,8 @@ class Params:
 @pk.function
 def make_params(m: ModelParameters) -> Params:
     """Return the parameters of the model from the named parameters (params of __init__.py)."""
-    return Params(m.tau, m.tau_BGK, m.gravity_x, m.gravity_y, m.gravity_z, m.cfl_velocity, m.thresh_rho,
-                  m.thresh_var)
+    return Params(m.tau, m.tau_BGK, m.gravity_x, m.gravity_y, m.gravity_z, m.cfl_velocity, m.energy_preserving,
+                  m.thresh_rho, m.thresh_var)
 
 
 @pk.function
@@ -532,6 +533,16 @@ def cons_to_prim(w: Cons, p: Params, dim: int) -> Prim:
         for d in range(dim):
             set_vel(r, 1, d, v[d])
         return r
+
+    if p.energy_preserving == 1:
+        for i in range(dim):
+            for j in range(i):
+                aij: float = a[sym(i, j)]
+                sq: float = pk.sqrt(a[sym(i, i)] * a[sym(j, j)])
+                if aij > 0.0:
+                    a[sym(i, j)] = sq
+                elif aij < 0.0:
+                    a[sym(i, j)] = -sq
 
     amm: float = a[sym(im, im)]
     beta: float = b[im] / pk.sqrt(b[im] * b[im] + 4.0 * amm * amm * amm)

@@ -155,14 +155,14 @@ def sources_kernel(i: int, Uin: pk.View3D[pk.double], Uout: pk.View3D[pk.double]
 
 @pk.workunit
 def relaxations_kernel(i: int, Unew: pk.View3D[pk.double], par: pk.View1D[pk.double], ncells: int, dim: int,
-                       relaxation: int) -> None:
-    """Apply the instantaneous relaxation to the cell i of Unew, after the time step."""
+                       relaxation: int, dt: float) -> None:
+    """Apply the relaxation to the cell i of Unew, once after the time step dt."""
     iOct: int = i // ncells
     ic: int = i % ncells
     mp: ModelParameters = model_parameters(par)
     p: Params = make_params(mp)
     w: Cons = load_cons(Unew, iOct, ic, dim)
-    relaxations(relaxation, w, p, dim)
+    relaxations(relaxation, w, p, dt, dim)
     store_cons(Unew, iOct, ic, dim, w)
 
 

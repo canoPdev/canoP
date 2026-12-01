@@ -608,9 +608,9 @@ class Physics:
             "sources(source: int, w: Cons, q: Prim, p: Params, dt: float, dim: int) -> None",
             _switch("source", {k + 1: ["source_src_%s(w, q, p, dt, dim)" % n] for k, n in enumerate(o["sources"])}))
         relaxations = _function(
-            "relaxations(relaxation: int, w: Cons, p: Params, dim: int) -> None",
+            "relaxations(relaxation: int, w: Cons, p: Params, dt: float, dim: int) -> None",
             ["qn: Prim = cons_to_prim(w, p, dim)"]
-            + _switch("relaxation", {k + 1: ["relaxation_relax_%s(w, qn, p, dim)" % n]
+            + _switch("relaxation", {k + 1: ["relaxation_relax_%s(w, qn, p, dt, dim)" % n]
                                      for k, n in enumerate(o["relaxations"])}))
         indicator = _function(
             "indicator(criterion: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], iOct: int, ia: int, "
@@ -731,10 +731,10 @@ class Physics:
                 ncells=self.ncells, dim=self.dim, dt=dt, source=self.source)
 
     def relaxations(self, Uold, Unew, num_owned, dt):
-        """Apply the instantaneous relaxation to Unew in the owned octants, after the time step."""
+        """Apply the relaxation of the time step dt to Unew in the owned octants, after the time step."""
         if self.relaxation != 0 and num_owned > 0:
             run(num_owned * self.ncells, self.K["relaxations_kernel"], Unew=view(Unew), par=self.par,
-                ncells=self.ncells, dim=self.dim, relaxation=self.relaxation)
+                ncells=self.ncells, dim=self.dim, relaxation=self.relaxation, dt=dt)
 
     def refine_flags(self, Ug, Qg, flags, num_owned, level_min, level_max):
         """Compute the refinement flags of the owned octants: -1 coarsen, 0 keep, 1 refine.

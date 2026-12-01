@@ -483,7 +483,7 @@ Simulation<dim, device_t>::time_step(real_t dt)
   else
     euler_stage(m_U, m_U2, dt);
 
-  // instantaneous relaxations (7-equation model), after the time step
+  // relaxations of the model over the time step (7-equation model), after it
   m_physics->relaxations(m_U, m_U2, num_owned, dt);
 
   Kokkos::deep_copy(m_U.logical_view(), m_U2.logical_view());

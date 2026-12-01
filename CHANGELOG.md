@@ -4,6 +4,8 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
 
 ## Unreleased
 
+- The relaxations of the physics (`physics.relaxation`) receive the time step:
+  `relaxation(w, qn, p, dt, dim)`.
 - canoP studio in English or in French: a FR/EN switch in the top bar, saved in the settings. New
   installations start in English; studios set up before keep French.
 - Tutorial of canoP studio in the documentation: the build, a run of the blast example, and a

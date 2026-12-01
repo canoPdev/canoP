@@ -391,7 +391,7 @@ public:
     call([&] { m_backend.attr("sources")(np_block(Uin), np_block(Uout), num_owned, dt); });
   }
 
-  //! Instantaneous relaxations of Unew after the time step (Uold: state at its beginning).
+  //! Relaxations of Unew over the time step dt, after it (Uold: state at its beginning).
   void
   relaxations(Block Uold, Block Unew, int32_t num_owned, real_t dt)
   {

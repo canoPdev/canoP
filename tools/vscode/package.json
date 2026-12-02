@@ -2,7 +2,7 @@
   "name": "canop-studio",
   "displayName": "canoP studio",
   "description": "Start canoP studio on the node and open it in the Simple Browser.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "canop",
   "icon": "media/canop.png",
   "license": "Apache-2.0 WITH LLVM-exception",

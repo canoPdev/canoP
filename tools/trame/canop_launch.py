@@ -33,6 +33,15 @@ START_TIMEOUT = 120  # seconds, for the studio to load VTK and open its ports
 _REMOTE_SERVER = re.compile(r"/\.(vscode-server|vscode-server-insiders|cursor-server|windsurf-server)/")
 
 
+def vscode_server_program(path):
+    """True when path is in the directory of the server that VS Code Remote-SSH (or a fork) runs on the node.
+
+    That server is not code-server, though its launcher is also named code-server
+    (~/.vscode-server/cli/servers/<version>/server/bin/code-server): it has no port proxy.
+    """
+    return bool(_REMOTE_SERVER.search(path))
+
+
 def vscode_remote(pid=None):
     """True when the process runs under the server of VS Code Remote-SSH: the program of one of its ancestors
     is in ~/.vscode-server/ (or that of a fork of VS Code), as the node of the server and of its extension
@@ -48,7 +57,7 @@ def vscode_remote(pid=None):
                 ppid = int(fd.read().rsplit(")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):  # no /proc (macOS), or the process is gone
             return False
-        if _REMOTE_SERVER.search(program):
+        if vscode_server_program(program):
             return True
         if ppid <= 1:
             return False

@@ -14,6 +14,9 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
   OpenMP and HIP.
 - canoP studio: GPUs can also be requested with `--gpus-per-node` (Slurm request `gpus-per-node`), as
   Adastra requires.
+- canoP studio in VS Code Remote-SSH: the studio no longer takes the server of VS Code
+  (`~/.vscode-server/.../bin/code-server`) for code-server, whose address the canoP icon opened instead
+  of the port of the studio that VS Code forwards (extension 0.1.3).
 - canoP studio in English or in French: a FR/EN switch in the top bar, saved in the settings. New
   installations start in English; studios set up before keep French.
 - Tutorial of canoP studio in the documentation: the build, a run of the blast example, and a

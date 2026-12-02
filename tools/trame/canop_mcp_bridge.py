@@ -43,7 +43,7 @@ def _addresses(info, remote=None):
     """
     remote = vscode_remote() if remote is None else remote
     lines = []
-    if info.get("url_code_server"):
+    if info.get("url_code_server") and not remote:
         lines.append("via code-server (à ouvrir dans VS Code : Ctrl+Shift+P > Simple Browser: Show) : "
                      + info["url_code_server"])
     if remote:

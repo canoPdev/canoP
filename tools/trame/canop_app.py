@@ -47,7 +47,7 @@ from vtkmodules.vtkFiltersGeometry import vtkDataSetSurfaceFilter  # noqa: E402
 from vtkmodules.vtkFiltersParallel import vtkMergeBlocks  # noqa: E402
 from vtkmodules.vtkIOXdmf2 import vtkXdmfReader  # noqa: E402
 
-from canop_launch import CONFIG_DIR  # noqa: E402  (in the clone or for the account)
+from canop_launch import CONFIG_DIR, vscode_server_program  # noqa: E402  (CONFIG_DIR: in the clone or for the account)
 SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.json")
 
 # arrays written by kalypsso for debugging the mesh, hidden from the field list
@@ -1524,12 +1524,11 @@ def code_server_proxy():
     """URL pattern of the code-server port proxy ('.../proxy/{{port}}/'), or None.
 
     None when no code-server of this user runs on this node: its proxy only reaches ports of the node
-    it runs on.
+    it runs on. The server of VS Code Remote-SSH (~/.vscode-server/.../bin/code-server) is not one: it
+    has no proxy, and VS Code forwards the port of the studio instead.
     """
-    uri = os.environ.get("VSCODE_PROXY_URI", "")
-    if "{{port}}" in uri and uri.startswith("http"):
-        return uri
     bind = None
+    found = False
     # a running code-server of this user, given --bind-addr on its command line
     for pid in os.listdir("/proc") if os.path.isdir("/proc") else []:
         if not pid.isdigit():
@@ -1541,8 +1540,9 @@ def code_server_proxy():
                 argv = fd.read().decode(errors="replace").split("\0")
         except OSError:
             continue
-        if not any("code-server" in a for a in argv[:2]):
+        if not any("code-server" in a for a in argv[:2]) or any(vscode_server_program(a) for a in argv[:2]):
             continue
+        found = True
         for i, a in enumerate(argv):
             if a == "--bind-addr" and i + 1 < len(argv):
                 bind = argv[i + 1]
@@ -1550,6 +1550,12 @@ def code_server_proxy():
                 bind = a.split("=", 1)[1]
         if bind:
             break
+    if not found:
+        return None
+    # the address of code-server as the browser sees it, given by code-server to its terminals
+    uri = os.environ.get("VSCODE_PROXY_URI", "")
+    if "{{port}}" in uri and uri.startswith("http"):
+        return uri
     if not bind:
         return None
     return "http://%s/proxy/{{port}}/" % bind

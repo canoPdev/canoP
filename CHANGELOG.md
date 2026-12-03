@@ -4,6 +4,17 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
 
 ## Unreleased
 
+- New model `porousflow`: compressible flow in a porous medium of variable porosity, port of the model
+  PorousFluid of canoP 2.x (branch 38-correct-diffusion-flux-discretization-SEL). All-regime flux on
+  the superficial velocity with the Darcy-Forchheimer drag in the interface velocity and three low Mach
+  corrections; Darcy-Forchheimer drag as a relaxation solved exactly after the time step, or as a
+  source at each stage as in canoP 2.x; gravity, viscous and thermal fluxes; initial and boundary
+  conditions of a porous block in a channel, Beavers-Joseph, a porous backward facing step, a porous
+  plug and a porous cylinder; four examples. Its hyperbolic flux and sources match canoP 2.x to
+  1e-14 on porous shock tubes; its diffusion fluxes use the compact gradients of canoP. A Riemann
+  solver may take the cell size `h` (`riemann(qL, qR, uL, uR, p, h, dim, GL, GR)`), a relaxation the
+  time step `dt` (`relaxation(w, qn, p, dt, dim)`: relaxation of finite rate).
+
 - canoP studio with VS Code Remote-SSH, where code-server is not allowed: the user guide describes the
   installation, the canoP icon and Claude Code (proxy of the Claude API); `open_studio` of the MCP
   bridge recognises a Remote-SSH window and points to the canoP icon or the Ports panel of VS Code

@@ -644,7 +644,8 @@ PARAMETER_DESCRIPTIONS = {
                                     "``none``.",
     ("physics", "diffusion_flux"): "Diffusion flux (viscosity, heat conduction): a file of "
                                    "``physics/<model>/diffusion_fluxes/``, or ``none``.",
-    ("physics", "relaxation"): "Instantaneous relaxation: a file of ``physics/<model>/relaxations/``, or ``none``.",
+    ("physics", "relaxation"): "Relaxation after the time step (projection on an equilibrium, or stiff source "
+                               "solved exactly): a file of ``physics/<model>/relaxations/``, or ``none``.",
     ("physics", "source"): "Source term: a file of ``physics/<model>/sources/``, or ``none``.",
     ("diagnostic", "conservativity_checks"): "Print the volume integrals of the conservative variables at the "
                                              "beginning and at the end of the run.",

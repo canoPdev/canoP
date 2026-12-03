@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 # Models
 
-The three models share the finite volume solver of canoP; each one is a directory of `physics/`. The
+The four models share the finite volume solver of canoP; each one is a directory of `physics/`. The
 {doc}`../physics-guide/reference` gives, for each model, its variables, its parameters and every value
 of its options with the parameters it reads.
 
@@ -39,6 +39,23 @@ Seven-equation Baer-Nunziato model: each phase has its velocity, pressure and en
 - instantaneous pressure and velocity relaxations after each time step (`pressure_relaxation`,
   `velocity_relaxation`, `pressure_velocity_relaxation`);
 - viscous and thermal fluxes, gravity.
+
+## porousflow
+
+Compressible flow of a fluid in a porous medium of porosity `eps(x)`, fixed in time: the equations of
+onephase for the fluid in the pores, weighted by the porosity, with the pressure term `eps grad P` as
+a non-conservative product, and the Darcy-Forchheimer drag of the Kozeny-Carman permeability
+`k = eps^3 / ((1 - eps)^2 rp_2C)`. Port of the model PorousFluid of canoP 2.x.
+
+- conservative variables: mass, energy and momentum per unit volume of the medium `em`, `emE`,
+  `emV_x`, `emV_y` (`emV_z`), porosity `eps`;
+- flux: all-regime on the superficial velocity `eps V`, with the Darcy-Forchheimer drag in the
+  interface velocity (`darcy_correction_enabled`) and low Mach corrections;
+- Darcy-Forchheimer drag: relaxation `darcy`, solved exactly after the time step (first order in
+  time where it acts, exact for any stiffness), or source `darcy`, at each stage as in canoP 2.x;
+- source gravity; viscous and thermal fluxes times the porosity;
+- examples: a porous block in a channel, the Beavers-Joseph flow over a porous layer, a backward
+  facing step whose step is porous, and a shock tube into a porous medium.
 
 ## Common numerics
 

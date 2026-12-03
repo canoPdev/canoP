@@ -26,7 +26,8 @@ kernels. `physics/jit.py` configures CMake once per compiler and options, uses a
 and calls the compiler directly: about 10 s per kernel on CPUs, plus about one minute the first time.
 Each compilation prints `pykokkos: <model>/<kernel> compiled` in the log.
 
-On GPUs the kernels are compiled by nvcc during the first run on a GPU node (about 20 to 45 s each).
+On GPUs the kernels are compiled by nvcc (Cuda) or hipcc (HIP) during the first run on a GPU node
+(about 20 to 45 s each with nvcc).
 
 ## Errors
 

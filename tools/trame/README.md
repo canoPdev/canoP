@@ -153,6 +153,9 @@ direct:          http://localhost:8090/index.html?secret=...
   application, and asks for its own login first. This only works when the
   application runs on the node of code-server (one login node of several): start it
   from a code-server terminal. The address is only printed in that case.
+- In VS Code with Remote-SSH (where code-server is not allowed), use the
+  canoP icon (below), or the second address at the local port that VS Code
+  forwards to it (Ports panel; it may differ from the port of the node).
 - Otherwise, open an ssh tunnel from your machine, then open the second
   address:
 

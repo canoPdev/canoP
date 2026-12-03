@@ -10,6 +10,19 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
   pressure work conservative across AMR levels; well-balanced gravity with walls and AMR. Options
   `simulation.gru_coarsen`, `gru_omega0`, `gru_omega0_amr`. `settings_twophase5eq_gru_square.ini`,
   whose `gru_enabled = 1` was ignored, now runs with GRU.
+- canoP studio with VS Code Remote-SSH, where code-server is not allowed: the user guide describes the
+  installation, the canoP icon and Claude Code (proxy of the Claude API); `open_studio` of the MCP
+  bridge recognises a Remote-SSH window and points to the canoP icon or the Ports panel of VS Code
+  instead of an ssh tunnel.
+- HIP backend for AMD GPUs (e.g. MI250X, MI300A): the shared Kokkos, pykokkos-base and the kernels of
+  the physics are compiled with hipcc. canoP studio offers HIP in its Kokkos backends, keeps the GPU
+  architecture per backend, and pre-fills the modules and Slurm constraints of Adastra (CINES) for
+  OpenMP and HIP.
+- canoP studio: GPUs can also be requested with `--gpus-per-node` (Slurm request `gpus-per-node`), as
+  Adastra requires.
+- canoP studio in VS Code Remote-SSH: the studio no longer takes the server of VS Code
+  (`~/.vscode-server/.../bin/code-server`) for code-server, whose address the canoP icon opened instead
+  of the port of the studio that VS Code forwards (extension 0.1.3).
 - canoP studio in English or in French: a FR/EN switch in the top bar, saved in the settings. New
   installations start in English; studios set up before keep French.
 - Tutorial of canoP studio in the documentation: the build, a run of the blast example, and a

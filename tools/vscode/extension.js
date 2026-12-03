@@ -114,8 +114,9 @@ class Panel {
 }
 
 async function browserUrl(info) {
-  if (info.url_code_server) return info.url_code_server;
-  // VS Code (remote SSH or local): let it forward the port
+  // code-server: its port proxy; VS Code (Remote-SSH or local): let VS Code forward the port of the
+  // studio, even when the studio found a code-server address
+  if (info.url_code_server && vscode.env.remoteName !== "ssh-remote") return info.url_code_server;
   const uri = await vscode.env.asExternalUri(vscode.Uri.parse(info.url_direct));
   return uri.toString(true);
 }

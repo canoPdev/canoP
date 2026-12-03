@@ -74,6 +74,45 @@ tools/start-code-server.sh
 
 It starts code-server in the background unless it already runs, and prints its address again.
 
+### In VS Code with Remote-SSH
+
+Where code-server is not allowed but VS Code Remote-SSH is (for example on some national computing
+centres), use VS Code on your computer with its Remote-SSH extension. VS Code forwards the ports of
+the node through its own connection: no `ssh -L` tunnel is needed.
+
+1. Connect the window to one fixed login node (`<host>01`, not an alias that picks one of several):
+   the studio, its builds and Claude Code run on the node of the window. When ssh keys are not
+   allowed, a `ControlMaster` in `~/.ssh/config` of your computer asks the password once.
+2. In a terminal of the window, once:
+
+   ```bash
+   tools/trame/canop-studio --setup            # Python environment of the studio (pip: needs PyPI)
+   tools/trame/canop-studio --install-vscode   # canoP icon in the activity bar
+   ```
+
+   then *Developer: Reload Window*. Behind the web proxy of a centre, give it to pip first
+   (`export https_proxy=http://<proxy>:<port>`).
+3. The canoP icon starts the studio and opens it in the Simple Browser, at the address that VS Code
+   forwards. VS Code forwards the port of the studio on the node (8090 or the next free one) to the
+   same port of your computer when it is free, else to another one, which changes from one session to
+   the next: the *Ports* panel shows it and opens the studio in the browser of your computer. Keep the
+   path and the key of the address (`/index.html?secret=...`): without the key the page does not
+   connect.
+
+Claude Code: install its VS Code extension in the Remote-SSH window. It runs on the node, reads the
+`.mcp.json` of the repository and drives the studio of that node with its MCP tools; `open_studio`
+points to the canoP icon or to the *Ports* panel. The node must reach the Claude API over HTTPS. Behind a web
+proxy, check that it lets the API through, then give it to Claude Code in `~/.claude/settings.json`
+on the node:
+
+```bash
+curl -sI -x http://<proxy>:<port> https://api.anthropic.com | head -1
+```
+
+```json
+{ "env": { "HTTPS_PROXY": "http://<proxy>:<port>" } }
+```
+
 ### From a terminal
 
 ```bash
@@ -91,9 +130,9 @@ via code-server: http://127.0.0.1:8080/proxy/8090/index.html?secret=...
 direct:          http://localhost:8090/index.html?secret=...
 ```
 
-From code-server on the same node, open the first one. Otherwise open an ssh tunnel
-(`ssh -L 8090:localhost:8090 <login node>`) and the second one. The server keeps running without a
-browser; Ctrl-C stops it.
+From code-server on the same node, open the first one. In VS Code with Remote-SSH, open the second
+one at the local port that VS Code forwards to it (the *Ports* panel). Otherwise open an ssh tunnel (`ssh -L 8090:localhost:8090 <login
+node>`) and the second one. The server keeps running without a browser; Ctrl-C stops it.
 
 ### VS Code button
 

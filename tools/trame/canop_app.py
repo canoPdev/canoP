@@ -47,7 +47,7 @@ from vtkmodules.vtkFiltersGeometry import vtkDataSetSurfaceFilter  # noqa: E402
 from vtkmodules.vtkFiltersParallel import vtkMergeBlocks  # noqa: E402
 from vtkmodules.vtkIOXdmf2 import vtkXdmfReader  # noqa: E402
 
-from canop_launch import CONFIG_DIR  # noqa: E402  (in the clone or for the account)
+from canop_launch import CONFIG_DIR, vscode_server_program  # noqa: E402  (CONFIG_DIR: in the clone or for the account)
 SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.json")
 
 # arrays written by kalypsso for debugging the mesh, hidden from the field list
@@ -354,7 +354,7 @@ def on_settings(**_):
     state.kokkos_is_gpu = current_settings().gpu
 
 
-# the backend whose environment, CMake options and Slurm lines are shown (core.BACKEND_FIELDS)
+# the backend whose environment, CMake options, Slurm lines and GPU architecture are shown (core.PROFILE_FIELDS)
 _backend_shown = {"backend": None}
 
 
@@ -371,7 +371,7 @@ def select_backend(backend):
         return
     s = current_settings(kokkos_backend=previous)
     s.switch_backend(backend)
-    for k in core.BACKEND_FIELDS + ("backend_profiles", "kokkos_backend"):
+    for k in core.PROFILE_FIELDS + ("backend_profiles", "kokkos_backend"):
         state["s_" + k] = getattr(s, k)
 
 
@@ -1221,7 +1221,8 @@ def settings_panel():
                 v3.VTextarea(label=tr("Options Slurm de la compilation (#SBATCH)"), v_model=("s_build_slurm_options",),
                              rows=2, auto_grow=True, density="compact", hide_details=True, classes="mb-2 mono",
                              v_show="s_build_launcher === 'sbatch'")
-                html.Div(tr("Un job d'une tâche avec « Jobs de compilation » cœurs ; Cuda se compile sans GPU."),
+                html.Div(tr("Un job d'une tâche avec « Jobs de compilation » cœurs ; "
+                            "Cuda et HIP se compilent sans GPU."),
                          classes="text-caption mb-2", v_show="s_build_launcher === 'sbatch'")
                 with html.Div(classes="d-flex ga-2"):
                     v3.VBtn(tr("Configurer"), click=ctrl.configure, variant="tonal", size="small",
@@ -1246,7 +1247,7 @@ def settings_panel():
                 with html.Div(classes="d-flex ga-2 mb-2", v_if="kokkos_is_gpu"):
                     v3.VTextField(label=tr("GPU par processus"), v_model=("s_gpus_per_task",), type="number",
                                   density="compact", hide_details=True,
-                                  title=tr("avec --gres : GPU par nœud"))
+                                  title=tr("avec --gres ou --gpus-per-node : GPU par nœud"))
                     v3.VSelect(label=tr("Demande Slurm"), v_model=("s_gpu_request",), items=("gpu_requests",),
                                density="compact", hide_details=True)
                 v3.VTextField(label=tr("Arguments supplémentaires"), v_model=("s_extra_args",), density="compact",
@@ -1523,12 +1524,11 @@ def code_server_proxy():
     """URL pattern of the code-server port proxy ('.../proxy/{{port}}/'), or None.
 
     None when no code-server of this user runs on this node: its proxy only reaches ports of the node
-    it runs on.
+    it runs on. The server of VS Code Remote-SSH (~/.vscode-server/.../bin/code-server) is not one: it
+    has no proxy, and VS Code forwards the port of the studio instead.
     """
-    uri = os.environ.get("VSCODE_PROXY_URI", "")
-    if "{{port}}" in uri and uri.startswith("http"):
-        return uri
     bind = None
+    found = False
     # a running code-server of this user, given --bind-addr on its command line
     for pid in os.listdir("/proc") if os.path.isdir("/proc") else []:
         if not pid.isdigit():
@@ -1540,8 +1540,9 @@ def code_server_proxy():
                 argv = fd.read().decode(errors="replace").split("\0")
         except OSError:
             continue
-        if not any("code-server" in a for a in argv[:2]):
+        if not any("code-server" in a for a in argv[:2]) or any(vscode_server_program(a) for a in argv[:2]):
             continue
+        found = True
         for i, a in enumerate(argv):
             if a == "--bind-addr" and i + 1 < len(argv):
                 bind = argv[i + 1]
@@ -1549,6 +1550,12 @@ def code_server_proxy():
                 bind = a.split("=", 1)[1]
         if bind:
             break
+    if not found:
+        return None
+    # the address of code-server as the browser sees it, given by code-server to its terminals
+    uri = os.environ.get("VSCODE_PROXY_URI", "")
+    if "{{port}}" in uri and uri.startswith("http"):
+        return uri
     if not bind:
         return None
     return "http://%s/proxy/{{port}}/" % bind

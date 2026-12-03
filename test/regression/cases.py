@@ -56,8 +56,9 @@ CONSERVATIVE = {
     "onephase": ["m", "mE", "mV"],
     "twophase5eq": ["mg", "ml", "mV", "mE", "ag"],
     "twophase7eq": ["mg", "mgVg", "mgEg", "ml", "mlVl", "mlEl", "ag"],
+    "porousflow": ["em", "emE", "emV", "eps"],
 }
-VECTORS = {"mV", "mgVg", "mlVl"}
+VECTORS = {"mV", "mgVg", "mlVl", "emV"}
 
 #: two different phases (the two-phase settings files use two identical phases)
 TWO_PHASE = {
@@ -122,6 +123,25 @@ def _b5(name):
 
 def _b7(name):
     return "settings_twophase7eq_" + name
+
+
+def _pf(name):
+    return "settings_porousflow_" + name
+
+
+#: porous shock tube with porosities 0.8 and 0.5 and a transverse velocity, periodic along y
+POROUS_TUBE = {
+    "amr.periodic_y": 1,
+    "riemann_problem.eps_left": 0.8,
+    "riemann_problem.Vx_left": 0.3,
+    "riemann_problem.Vy_left": 0.2,
+    "riemann_problem.Vy_right": -0.1,
+}
+#: Darcy-Forchheimer drag in the flux and as a relaxation after the time step
+DARCY = {"param.darcy_correction_enabled": 1, "physics.relaxation": "darcy", "param.eosFluid.mu": 0.001,
+         "param.eosFluid.rp_2C": 10000.0}
+#: the drag as a source at each stage, as in canoP 2.x
+DARCY_SOURCE = dict(DARCY, **{"physics.relaxation": "none", "physics.source": "darcy"})
 
 
 CASES = [
@@ -225,6 +245,54 @@ CASES = [
     # refinement criterion on a primitive variable
     Case("onephase_blast_amr_pressure", _mono("blast"), (4, 6), 0.05,
          {"physics.refine_condition": "P_gradient"}, reference="canop"),
+] + [
+    # ---- porousflow. The hyperbolic flux, the Darcy correction, the low Mach corrections and the
+    #      sources match canoP 2.x (porousfluid of the branch 38-correct-diffusion-flux-discretization-SEL,
+    #      with the porosities eps_left, eps_right in its riemann_problem) to 1e-14 on these shock
+    #      tubes at time_order = 1, the drag being the source darcy; the references are by canoP.
+    Case("porousflow_riemann_problem", _pf("riemann_problem"), 5, 0.1, POROUS_TUBE, reference="canop"),
+    Case("porousflow_riemann_problem_first_order", _pf("riemann_problem"), 5, 0.1,
+         dict(POROUS_TUBE, **{"simulation.space_order": 1, "simulation.time_order": 1}), reference="canop"),
+    Case("porousflow_riemann_problem_darcy", _pf("riemann_problem"), 5, 0.1, dict(POROUS_TUBE, **DARCY),
+         reference="canop"),
+    Case("porousflow_riemann_problem_darcy_source", _pf("riemann_problem"), 5, 0.1,
+         dict(POROUS_TUBE, **DARCY_SOURCE, **{"simulation.time_order": 1}), reference="canop"),
+] + [
+    Case("porousflow_riemann_problem_darcy_lowmach%d" % k, _pf("riemann_problem"), 5, 0.1,
+         dict(POROUS_TUBE, **DARCY, **{"param.lowmach_correction_enabled": 1, "param.lowmach_correction_scheme": k}),
+         reference="canop")
+    for k in (1, 2, 3)
+] + [
+    Case("porousflow_riemann_problem_walls_gravity", _pf("riemann_problem"), 5, 0.15,
+         dict(POROUS_TUBE, **WALLS, **{"physics.boundary_condition": "noslip", "physics.source": "gravity",
+                                       "param.gravity_x": -1.0, "param.gravity_y": 0.5,
+                                       "physics.diffusion_flux": "conductivity", "param.eosFluid.kappa": 0.001}),
+         reference="canop"),
+    Case("porousflow_riemann_problem_dirichlet", _pf("riemann_problem"), 5, 0.1,
+         dict(POROUS_TUBE, **WALLS, **{"physics.boundary_condition": "dirichlet",
+                                       "simulation.space_order": 1, "simulation.time_order": 1,
+                                       "dirichlet.face0.m": 1.2, "dirichlet.face0.P": 1.5, "dirichlet.face0.Vx": 0.4,
+                                       "dirichlet.face0.eps": 0.8, "dirichlet.face1.m": 0.125,
+                                       "dirichlet.face1.P": 0.1, "dirichlet.face1.eps": 0.5,
+                                       "dirichlet.face2.eps": 0.8, "dirichlet.face3.eps": 0.8}),
+         reference="canop"),
+    Case("porousflow_poiseuille", _pf("poiseuille"), 4, 2.0, reference="canop"),
+    Case("porousflow_beavers_joseph", _pf("beavers_joseph"), 4, 1.0, reference="canop"),
+    Case("porousflow_backward_facing_step", _pf("backward_facing_step"), 3, 1.0, reference="canop"),
+    Case("porousflow_plug_flow", _pf("poiseuille"), 4, 0.5,
+         {"physics.initial_condition": "plug_flow", "physics.boundary_condition": "plug_flow",
+          "plug_flow.m0": 0.2, "plug_flow.P0": 1.0, "plug_flow.Vx_in": 0.05}, reference="canop"),
+    Case("porousflow_flow_around_cylinder", _pf("backward_facing_step"), 4, 0.5,
+         {"amr.ntree_x": 4, "amr.ltree": 1, "physics.initial_condition": "flow_around_cylinder",
+          "physics.boundary_condition": "flow_around_cylinder", "flow_around_cylinder.x_c": 1.0,
+          "flow_around_cylinder.y_c": 0.5, "flow_around_cylinder.radius": 0.2}, reference="canop"),
+    Case("porousflow_riemann_problem_amr", _pf("riemann_problem"), (3, 6), 0.1,
+         dict(POROUS_TUBE, **DARCY, **{"simulation.time_order": 2, "physics.refine_condition": "any_gradient"}),
+         reference="canop"),
+    Case("porousflow_riemann_problem_3d", _pf("riemann_problem"), 4, 0.1, dict(POROUS_TUBE, **DARCY,
+         **{"amr.periodic_z": 1, "riemann_problem.Vz_left": 0.1}), dim=3, reference="canop"),
+    Case("porousflow_poiseuille_amr", _pf("poiseuille"), (3, 5), 1.0,
+         {"physics.refine_condition": "eps_gradient"}, reference="canop"),
 ]
 
 CASES_BY_NAME = {c.name: c for c in CASES}

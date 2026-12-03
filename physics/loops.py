@@ -155,14 +155,14 @@ def sources_kernel(i: int, Uin: pk.View3D[pk.double], Uout: pk.View3D[pk.double]
 
 @pk.workunit
 def relaxations_kernel(i: int, Unew: pk.View3D[pk.double], par: pk.View1D[pk.double], ncells: int, dim: int,
-                       relaxation: int) -> None:
-    """Apply the instantaneous relaxation to the cell i of Unew, after the time step."""
+                       dt: float, relaxation: int) -> None:
+    """Apply the relaxation to the cell i of Unew, after the time step dt."""
     iOct: int = i // ncells
     ic: int = i % ncells
     mp: ModelParameters = model_parameters(par)
     p: Params = make_params(mp)
     w: Cons = load_cons(Unew, iOct, ic, dim)
-    relaxations(relaxation, w, p, dim)
+    relaxations(relaxation, w, p, dt, dim)
     store_cons(Unew, iOct, ic, dim, w)
 
 
@@ -402,7 +402,7 @@ def fluxes_kernel(i: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], Sx
         rotate_cons(uR, dr)
     GL: Cons = zero_cons()
     GR: Cons = zero_cons()
-    riemann(hyperbolic, qL, qR, uL, uR, p, dim, GL, GR)
+    riemann(hyperbolic, qL, qR, uL, uR, p, h, dim, GL, GR)
 
     if diffusion != 0:
         # State and gradients rotated: components, then directions (g0 along the normal)

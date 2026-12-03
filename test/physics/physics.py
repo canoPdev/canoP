@@ -12,6 +12,9 @@
   physics.py energy --exe-2d canoP_2d [--workdir DIR]
       the relaxations of the 7-equation model conserve the masses and the total energy in a
       closed domain
+  physics.py gru --exe-2d canoP_2d [--workdir DIR]
+      the GRU scheme keeps the interface sharp and translates it exactly at a uniform velocity and
+      pressure, with AMR
 
 Exit code 77 (CTest SKIP_RETURN_CODE) when numpy or h5py is missing.
 """
@@ -121,15 +124,66 @@ def energy(args):
     return check("relative change of the total energy", abs(E1 - E0) / E0, 1e-13) and ok
 
 
+def outputs(final):
+    """the outputs of a run, in the order of the time steps"""
+    d = os.path.dirname(final)
+    return [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".h5") and "_iter" in f]
+
+
+def cell_sizes(path):
+    """the sizes of the cells of an output"""
+    with h5py.File(path, "r") as f:
+        xyz = f["unstructured_mesh/coordinates"][()][f["unstructured_mesh/connectivity"][()]]
+    return xyz[:, :, 0].max(axis=1) - xyz[:, :, 0].min(axis=1)
+
+
+def gru(args):
+    """GRU scheme (twophase5eq): sharp colour and exact translation of a square at uniform velocity and
+    pressure, with AMR"""
+    ok = True
+    names = ["ag", "mg", "ml", "m", "P", "V_x", "V_y"]
+
+    # square of gas in liquid at V = (0.5, 0.25), P = 10, periodic, AMR
+    case = Case("gru_square", "settings_twophase5eq_gru_square", (4, 6), 0.5, {"io.save_count": 10}, reference=None)
+    final = reg.run_canop(case, args.exe_2d, os.path.join(args.workdir, case.name))
+    print(case.name + ": square transported at a uniform velocity and pressure, AMR")
+    area0 = centroid0 = None
+    worst = {"colour": 0.0, "P": 0.0, "V": 0.0, "area": 0.0, "centroid": 0.0}
+    for path in outputs(final):
+        keys, d = read(path, names)
+        h = cell_sizes(path)
+        with h5py.File(path, "r") as f:
+            t = f["run"].attrs["time"]
+        vol = h * h
+        x = keys / 2.0**20
+        area = np.sum(d["ag"] * vol)
+        centroid = np.sum((d["ag"] * vol)[:, None] * x, axis=0) / area
+        if area0 is None:
+            area0, centroid0 = area, centroid
+        exact = (centroid0 + np.array([0.5, 0.25]) * t) % 1.0
+        worst["colour"] = max(worst["colour"], np.abs(d["ag"] - np.round(d["ag"])).max())
+        worst["P"] = max(worst["P"], np.abs(d["P"] - 10.0).max() / 10.0)
+        worst["V"] = max(worst["V"], np.abs(d["V_x"] - 0.5).max(), np.abs(d["V_y"] - 0.25).max())
+        worst["area"] = max(worst["area"], abs(area - area0) / area0)
+        worst["centroid"] = max(worst["centroid"], np.abs(centroid - exact).max() / h.min())
+    ok = check("max |ag - round(ag)|", worst["colour"], 0.0) and ok
+    ok = check("max |P - P0| / P0", worst["P"], 1e-13) and ok
+    ok = check("max |V - V0| / |V0|", worst["V"] / 0.5, 1e-13) and ok
+    ok = check("relative change of the area of the gas", worst["area"], 1e-14) and ok
+    # the interface moves by whole cells (random choice): within about one cell of the exact position
+    ok = check("distance of the centroid to the exact one / smallest cell", worst["centroid"], 1.5) and ok
+    return ok
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("check", choices=["outflow", "mirror", "energy"])
+    p.add_argument("check", choices=["outflow", "mirror", "energy", "gru"])
     p.add_argument("--exe-2d", required=True)
     p.add_argument("--workdir", default=os.path.join(os.getcwd(), "physics_runs"))
     args = p.parse_args()
     args.exe_2d = os.path.abspath(args.exe_2d)
     try:
-        ok = {"outflow": outflow, "mirror": mirror, "energy": energy}[args.check](args)
+        ok = {"outflow": outflow, "mirror": mirror, "energy": energy, "gru": gru}[args.check](args)
     except RuntimeError as e:
         print(e)
         return 1

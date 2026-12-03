@@ -16,8 +16,8 @@ and the options whose results differ from canoP 2.x (see README.md).
 
 The cases cover every hyperbolic flux of every model, every limiter, the space and time orders,
 every boundary condition, the source terms, the diffusion fluxes, the interface closures of the
-7-equation model, two-phase states (different equations of state, volume fraction jumps), 3D and
-AMR.
+7-equation model, two-phase states (different equations of state, volume fraction jumps), the GRU
+scheme (sharp interface), 3D and AMR.
 """
 
 
@@ -72,6 +72,8 @@ WALLS = {"amr.periodic_x": 0, "amr.periodic_y": 0, "amr.periodic_z": 0}
 
 #: the pressure relaxation, then the velocity relaxation (twophase7eq)
 RELAXATIONS = {"physics.relaxation": "pressure_velocity_relaxation"}
+#: the settings files of the GRU scheme without it (scheme of the hyperbolic flux)
+NO_GRU = {"simulation.gru_enabled": 0}
 
 #: two-phase shock tube with a volume fraction jump and a shear (transverse velocity jump), periodic
 #: along y (test/physics/physics.py checks the outflow faces)
@@ -172,7 +174,9 @@ CASES = [
     for k in range(1, 6)
 ] + [
     # ---- volume fraction transport (Abgrall), without the GRU scheme
-    Case("twophase5eq_square_transport", _b5("gru_square"), 5, 0.1, reference="canop"),
+    Case("twophase5eq_square_transport", _b5("gru_square"), 5, 0.1, NO_GRU, reference="canop"),
+    # ---- GRU scheme: transport of a sharp interface (AMR cases below)
+    Case("twophase5eq_gru_square", _b5("gru_square"), 5, 0.3, reference="canop"),
     # ---- onephase options on the blast with reflective walls
     Case("onephase_blast_walls", _mono("blast"), 5, 0.15, WALLS),
     Case("onephase_blast_hll", _mono("blast"), 5, 0.15,
@@ -219,7 +223,9 @@ CASES = [
     Case("twophase7eq_jet_3d", _b7("jet"), 4, 1e-3, dim=3, reference="canop"),
     # ---- AMR (reference produced by canoP)
     Case("twophase5eq_blast_amr", _b5("blast"), (4, 6), 0.05, reference="canop"),
-    Case("twophase5eq_square_transport_amr", _b5("gru_square"), (4, 6), 0.1, reference="canop"),
+    Case("twophase5eq_square_transport_amr", _b5("gru_square"), (4, 6), 0.1, NO_GRU, reference="canop"),
+    Case("twophase5eq_gru_square_amr", _b5("gru_square"), (4, 6), 0.3, reference="canop"),
+    Case("twophase5eq_gru_square_amr_3d", _b5("gru_square"), (3, 4), 0.2, dim=3, reference="canop"),
     Case("twophase7eq_jet_amr", _b7("jet"), (4, 6), 1e-3, reference="canop"),
     Case("onephase_blast_amr_3d", _mono("blast"), (3, 4), 0.05, dim=3, reference="canop"),
     # refinement criterion on a primitive variable

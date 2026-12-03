@@ -80,6 +80,15 @@ struct SchemeOptions
   real_t  cfl = 0.9;                 //!< CFL number
   Limiter limiter = Limiter::MINMOD; //!< limiter of the slopes (space_order = 2)
 
+  //! `gru_enabled`: all-regime GRU scheme for a sharp material colour (scheme/GRU.h), first order
+  bool gru = false;
+  //! `gru_coarsen`: draw among the children when coarsening across the interface (default: gru)
+  bool gru_coarsen = false;
+  //! `gru_omega0`, `gru_omega0_amr`: first values of the samples of the transport and of the AMR
+  double gru_omega0 = 0.05, gru_omega0_amr = 0.35;
+  //! The input file asked for space_order or time_order 2 with GRU (forced to 1).
+  bool gru_forced_order = false;
+
   //! Read and check the options; throws std::runtime_error on an invalid value.
   static SchemeOptions
   read(Settings const & cm)
@@ -96,6 +105,17 @@ struct SchemeOptions
     o.cfl = cm.getReal("simulation", "cfl", 0.9);
     o.limiter = from_name(LIMITERS, cm.getString("simulation", "scalar_limiter", "minmod"),
                           "simulation.scalar_limiter");
+
+    o.gru = cm.getInteger("simulation", "gru_enabled", 0) != 0;
+    o.gru_coarsen = cm.getInteger("simulation", "gru_coarsen", o.gru ? 1 : 0) != 0;
+    o.gru_omega0 = cm.getReal("simulation", "gru_omega0", 0.05);
+    o.gru_omega0_amr = cm.getReal("simulation", "gru_omega0_amr", 0.35);
+    if (o.gru and (o.space_order != 1 or o.time_order != 1))
+    {
+      o.gru_forced_order = true;
+      o.space_order = 1;
+      o.time_order = 1;
+    }
     return o;
   }
 };

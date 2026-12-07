@@ -30,7 +30,9 @@ and compiled for the CPU or the GPU at run time.
 - **twophase5eq**: five-equation model of two phases in mechanical equilibrium
   ([Padioleau 2021](https://theses.hal.science/tel-03130146));
 - **twophase7eq**: seven-equation Baer-Nunziato model with pressure and velocity relaxations
-  ([Chen 2019](https://www.theses.fr/2019AIXM0380)).
+  ([Chen 2019](https://www.theses.fr/2019AIXM0380));
+- **porousflow**: compressible flow in a porous medium of variable porosity, with the
+  Darcy-Forchheimer drag of a Kozeny-Carman permeability.
 
 HLL, HLLC and all-regime fluxes with non-conservative products, MUSCL reconstruction with scalar
 limiters, forward Euler or SSP Runge-Kutta 2, viscous and thermal fluxes, gravity, block-based AMR

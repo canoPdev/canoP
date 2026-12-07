@@ -179,6 +179,16 @@ def option_path(model, category, name):
     return os.path.join(MODELS_DIR, model, category, name + ".py")
 
 
+def function_arguments(path, name):
+    """Return the names of the arguments of the function name of a file, [] when it is not defined."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    for node in ast.parse(text, filename=path).body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return [a.arg for a in node.args.args]
+    return []
+
+
 # =============================================================================
 # Views
 # =============================================================================
@@ -584,11 +594,14 @@ class Physics:
                 k: ["bp%d: BCParameters_%s = bc_parameters_%s(bpar)" % (k, n, n),
                     "kind = wall_kind_bc_%s(face, x, y, z, h, bp%d, dim)" % (n, k)]
                 for k, n in enumerate(o["boundary_conditions"])}) + ["return kind"])
+        # The size h of the cells is given to the Riemann solvers that take it (argument h)
+        def riemann_call(n):
+            h = "h, " if "h" in function_arguments(option_path(m, "hyperbolic_fluxes", n), "riemann") else ""
+            return "riemann_hyp_%s(qL, qR, uL, uR, p, %sdim, GL, GR)" % (n, h)
         riemann = _function(
-            "riemann(hyperbolic: int, qL: Prim, qR: Prim, uL: Cons, uR: Cons, p: Params, dim: int, GL: Cons, "
-            "GR: Cons) -> None",
-            _switch("hyperbolic", {k + 1: ["riemann_hyp_%s(qL, qR, uL, uR, p, dim, GL, GR)" % n]
-                                   for k, n in enumerate(o["hyperbolic_fluxes"])}))
+            "riemann(hyperbolic: int, qL: Prim, qR: Prim, uL: Cons, uR: Cons, p: Params, h: float, dim: int, "
+            "GL: Cons, GR: Cons) -> None",
+            _switch("hyperbolic", {k + 1: [riemann_call(n)] for k, n in enumerate(o["hyperbolic_fluxes"])}))
         diffusion_flux = _function(
             "diffusion_flux(diffusion: int, p: Params, %s, dim: int, F: Cons) -> None" % _GRADIENTS,
             _switch("diffusion", {k + 1: ["diffusion_flux_diff_%s(p, %s, dim, F)" % (n, _GRADIENT_NAMES)]
@@ -607,11 +620,14 @@ class Physics:
         sources = _function(
             "sources(source: int, w: Cons, q: Prim, p: Params, dt: float, dim: int) -> None",
             _switch("source", {k + 1: ["source_src_%s(w, q, p, dt, dim)" % n] for k, n in enumerate(o["sources"])}))
+        # The time step is given to the relaxations that take it (argument dt): finite rate relaxations
+        def relaxation_call(n):
+            dt = "dt, " if "dt" in function_arguments(option_path(m, "relaxations", n), "relaxation") else ""
+            return "relaxation_relax_%s(w, qn, p, %sdim)" % (n, dt)
         relaxations = _function(
-            "relaxations(relaxation: int, w: Cons, p: Params, dim: int) -> None",
+            "relaxations(relaxation: int, w: Cons, p: Params, dt: float, dim: int) -> None",
             ["qn: Prim = cons_to_prim(w, p, dim)"]
-            + _switch("relaxation", {k + 1: ["relaxation_relax_%s(w, qn, p, dim)" % n]
-                                     for k, n in enumerate(o["relaxations"])}))
+            + _switch("relaxation", {k + 1: [relaxation_call(n)] for k, n in enumerate(o["relaxations"])}))
         indicator = _function(
             "indicator(criterion: int, Ug: pk.View3D[pk.double], Qg: pk.View3D[pk.double], iOct: int, ia: int, "
             "ib: int, dim: int) -> float",
@@ -731,10 +747,10 @@ class Physics:
                 ncells=self.ncells, dim=self.dim, dt=dt, source=self.source)
 
     def relaxations(self, Uold, Unew, num_owned, dt):
-        """Apply the instantaneous relaxation to Unew in the owned octants, after the time step."""
+        """Apply the relaxation to Unew in the owned octants, after the time step dt."""
         if self.relaxation != 0 and num_owned > 0:
             run(num_owned * self.ncells, self.K["relaxations_kernel"], Unew=view(Unew), par=self.par,
-                ncells=self.ncells, dim=self.dim, relaxation=self.relaxation)
+                ncells=self.ncells, dim=self.dim, dt=dt, relaxation=self.relaxation)
 
     def refine_flags(self, Ug, Qg, flags, num_owned, level_min, level_max):
         """Compute the refinement flags of the owned octants: -1 coarsen, 0 keep, 1 refine.

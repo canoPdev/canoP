@@ -24,7 +24,7 @@ build in `_build`, a Cuda build for an A100 in `_build_cuda_ampere80`, so that s
 keeps both builds.
 
 **Dimension** chooses the executable, `canoP_2d` or `canoP_3d`; a build compiles the one chosen. The
-model (`onephase`, `twophase5eq`, `twophase7eq`) is not chosen here but in the input file
+model (`onephase`, `twophase5eq`, `twophase7eq`, `porousflow`) is not chosen here but in the input file
 (`simulation.model`): the physics is written in Python and compiled at run time, so a new model,
 initial condition or flux needs no new build of canoP.
 

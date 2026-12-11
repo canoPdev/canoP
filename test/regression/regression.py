@@ -18,8 +18,8 @@
       (provenance "canoP VERSION")
 
 The comparison checks the number of time steps, the mesh (cell centres) and every conservative
-variable: max|new - ref| / max|ref| <= tol (case.tol, 1e-8 by default; the scale of a vector
-component is the maximum of the whole vector). The pressures and the other derived variables are
+variable: max|new - ref| / max|ref| <= tol (case.tol, 1e-8 by default; the scale of a component of
+a vector or of a tensor is the maximum of all its components). The pressures and the other derived variables are
 not compared: with stiffened gases (pinf ~ 1e9) they amplify the round-off errors of the
 conservative variables.
 
@@ -43,7 +43,7 @@ except ImportError:  # pragma: no cover
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from cases import CASES, CASES_BY_NAME, CONSERVATIVE, VECTORS  # noqa: E402
+from cases import CASES, CASES_BY_NAME, CONSERVATIVE, SYM_TENSORS, VECTORS  # noqa: E402
 
 SOURCE_DIR = os.path.dirname(os.path.dirname(HERE))
 SETTINGS_DIR = os.path.join(SOURCE_DIR, "settings")
@@ -199,18 +199,22 @@ def sort_cells(c):
 
 
 def expand(names, dim):
-    """names with the vectors replaced by their components (mV -> mV_x, mV_y)"""
+    """names with the vectors and the symmetric tensors replaced by their components (mV -> mV_x,
+    mV_y; M2 -> M2_xx, M2_xy, M2_yy: the lower triangle, row by row, as in the outputs)"""
     out = []
     for n in names:
         if n in VECTORS:
             out += ["%s_%s" % (n, AXES[d]) for d in range(dim)]
+        elif n in SYM_TENSORS:
+            out += ["%s_%s%s" % (n, AXES[j], AXES[i]) for i in range(dim) for j in range(i + 1)]
         else:
             out.append(n)
     return out
 
 
 def read_canop(path, names, dim):
-    """cell centres, variables (vectors expanded) and number of time steps of a canoP output"""
+    """cell centres, variables (vectors and tensors expanded) and number of time steps of a canoP
+    output"""
     with h5py.File(path, "r") as f:
         c = centres(f["unstructured_mesh/connectivity"][()], f["unstructured_mesh/coordinates"][()], dim)
         data = {n: f["celldata/" + n][()] for n in expand(names, dim)}
@@ -263,8 +267,8 @@ def compare(case, output, reference):
         for n in names:
             ref = f["data/" + n][()]
             new = data[n][order]
-            # components of a vector: scale of the whole vector
-            group = [m for m in names if re.sub("_[xyz]$", "", m) == re.sub("_[xyz]$", "", n)]
+            # components of a vector or a tensor: scale of all its components
+            group = [m for m in names if re.sub("_[xyz]+$", "", m) == re.sub("_[xyz]+$", "", n)]
             scale = max(max(np.abs(f["data/" + m][()]).max() for m in group), 1e-300)
             err = np.abs(new - ref).max() / scale
             status = "ok" if err <= case.tol else "FAILED"

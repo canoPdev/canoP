@@ -17,7 +17,9 @@ and the options whose results differ from canoP 2.x (see README.md).
 The cases cover every hyperbolic flux of every model, every limiter, the space and time orders,
 every boundary condition, the source terms, the diffusion fluxes, the interface closures of the
 7-equation model, two-phase states (different equations of state, volume fraction jumps), 3D and
-AMR.
+AMR. The cases of the model particleflow cover its initial, boundary and refinement conditions, its
+relaxations and its option energy_preserving; their references are produced by canoP (see
+README.md).
 """
 
 
@@ -51,14 +53,19 @@ class Case:
         self.tol = tol
 
 
-#: conservative variables of each model, compared with the reference output (vectors not expanded)
+#: conservative variables of each model, compared with the reference output (vectors and tensors
+#: not expanded)
 CONSERVATIVE = {
     "onephase": ["m", "mE", "mV"],
     "twophase5eq": ["mg", "ml", "mV", "mE", "ag"],
     "twophase7eq": ["mg", "mgVg", "mgEg", "ml", "mlVl", "mlEl", "ag"],
     "porousflow": ["em", "emE", "emV", "eps"],
+    "particleflow": ["M0", "M1", "M2", "M3", "Uf"],
 }
-VECTORS = {"mV", "mgVg", "mlVl", "emV"}
+#: vectors: one component per direction (mV_x, mV_y)
+VECTORS = {"mV", "mgVg", "mlVl", "emV", "M1", "M3", "Uf"}
+#: symmetric tensors, stored as their lower triangle (M2_xx, M2_xy, M2_yy in 2D)
+SYM_TENSORS = {"M2"}
 
 #: two different phases (the two-phase settings files use two identical phases)
 TWO_PHASE = {
@@ -142,6 +149,14 @@ DARCY = {"param.darcy_correction_enabled": 1, "physics.relaxation": "darcy", "pa
          "param.eosFluid.rp_2C": 10000.0}
 #: the drag as a source at each stage, as in canoP 2.x
 DARCY_SOURCE = dict(DARCY, **{"physics.relaxation": "none", "physics.source": "darcy"})
+
+
+def _qmom(name):
+    return "settings_particleflow_" + name
+
+
+#: Taylor-Green vortices with tau = 1: the particles cross the vortices, two-node states from t ~ 0.75
+PF_CROSSING = {"param.tau": 1.0}
 
 
 CASES = [
@@ -293,6 +308,50 @@ CASES = [
          **{"amr.periodic_z": 1, "riemann_problem.Vz_left": 0.1}), dim=3, reference="canop"),
     Case("porousflow_poiseuille_amr", _pf("poiseuille"), (3, 5), 1.0,
          {"physics.refine_condition": "eps_gradient"}, reference="canop"),
+    # ---- particleflow: the moments of a spray closed on two velocity nodes (reference produced by
+    #      canoP, see README.md)
+    # drag towards the Taylor-Green vortices (tau = 0.1), periodic, second order
+    Case("particleflow_taylor_green", _qmom("taylor_green"), 5, 1.0, reference="canop"),
+    # tau = 1: two-node states where the particles cross; first order; energy-preserving inversion
+    Case("particleflow_taylor_green_crossing", _qmom("taylor_green"), 5, 1.5, PF_CROSSING, reference="canop"),
+    Case("particleflow_taylor_green_first_order", _qmom("taylor_green"), 5, 1.5,
+         dict(PF_CROSSING, **{"simulation.space_order": 1, "simulation.time_order": 1}), reference="canop"),
+    Case("particleflow_taylor_green_energy_preserving", _qmom("taylor_green"), 5, 1.5,
+         dict(PF_CROSSING, **{"param.energy_preserving": 1}), reference="canop"),
+    # free particles crossing at the centre (reprojection alone), outflow faces
+    Case("particleflow_focusing_ring", _qmom("focusing_ring"), 4, 0.6, reference="canop"),
+    # walls (specular reflection) and the gravity alone
+    Case("particleflow_focusing_ring_walls_gravity", _qmom("focusing_ring"), 4, 0.6,
+         {"physics.boundary_condition": "reflective", "physics.relaxation": "gravity",
+          "param.gravity_x": 0.5, "param.gravity_y": -2.0}, reference="canop"),
+    # particles at rest in a carrier flow in solid rotation, walls
+    Case("particleflow_rotational_channel", _qmom("focusing_ring"), 4, 0.5,
+         {"physics.initial_condition": "rotational_channel", "physics.boundary_condition": "reflective",
+          "physics.relaxation": "drag", "param.tau": 0.2, "param.cfl_velocity": 1.5,
+          "rotational_channel.radius": 0.4}, reference="canop"),
+    # two jets through xmin crossing in a converging carrier flow with a background of particles,
+    # drag and BGK relaxation
+    Case("particleflow_confining_channel", _qmom("focusing_ring"), 4, 0.8,
+         {"physics.initial_condition": "confining_channel", "physics.boundary_condition": "left_inlet",
+          "physics.relaxation": "drag_bgk", "param.tau": 0.5, "param.tau_BGK": 0.3, "param.cfl_velocity": 1.0,
+          "confining_channel.rho": 0.5, "left_inlet.rho": 0.5,
+          "left_inlet.y1_c": 1.3, "left_inlet.radius1": 0.1, "left_inlet.v1y_in": -0.5,
+          "left_inlet.y2_c": 0.7, "left_inlet.radius2": 0.1, "left_inlet.v2y_in": 0.5}, reference="canop"),
+    # AMR: two crossing jets in vacuum; two annular jets with the gravity, drag and BGK relaxation
+    Case("particleflow_jet_crossing_amr", _qmom("jet_crossing"), (4, 6), 0.6, reference="canop"),
+    Case("particleflow_top_inlet_amr", _qmom("jet_crossing"), (4, 6), 0.6,
+         {"physics.boundary_condition": "top_inlet", "physics.refine_condition": "any_gradient",
+          "physics.relaxation": "drag_bgk", "param.tau": 0.5, "param.tau_BGK": 0.2, "param.gravity_y": -1.0},
+         reference="canop"),
+    # 3D: two annular jets (two-node states in 3D); jets in a uniform carrier flow with a background
+    Case("particleflow_top_inlet_3d", _qmom("jet_crossing"), 4, 0.6,
+         {"physics.boundary_condition": "top_inlet", "physics.relaxation": "drag", "param.tau": 0.5},
+         dim=3, reference="canop"),
+    Case("particleflow_straight_channel_3d", _qmom("jet_crossing"), 4, 0.5,
+         {"physics.initial_condition": "straight_channel", "physics.boundary_condition": "left_inlet",
+          "physics.relaxation": "drag", "param.tau": 0.2, "straight_channel.rho": 0.5, "left_inlet.rho": 0.5,
+          "left_inlet.y1_c": 0.7, "left_inlet.z1_c": 0.5, "left_inlet.radius1": 0.1,
+          "left_inlet.y2_c": 0.3, "left_inlet.z2_c": 0.5, "left_inlet.radius2": 0.1}, dim=3, reference="canop"),
 ]
 
 CASES_BY_NAME = {c.name: c for c in CASES}

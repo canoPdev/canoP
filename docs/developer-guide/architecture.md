@@ -11,7 +11,7 @@ src/
 ├── canoP.cpp            main program, compiled once per dimension (canoP_2d, canoP_3d)
 ├── Simulation.h         the solver: mesh, ghost cells, time integration, AMR, outputs
 ├── Simulation_impl.h
-├── scheme/              finite volume kernels: slopes, update, Runge-Kutta, scheme options, limiters
+├── scheme/              finite volume kernels: slopes, update, Runge-Kutta, scheme options, limiters, GRU
 ├── python/              embedded interpreter and the model seen by the solver
 └── settings/            parameters of a run and their translation for kalypsso-core
 physics/                 the models, in Python with pykokkos (see the physics guide)
@@ -37,6 +37,11 @@ cells. A time step:
    (`scheme/Update.h`), with the left and right fluxes of non-conservative models;
 4. for `time_order = 2`, does a second stage and averages (`scheme/RungeKutta.h`);
 5. applies the relaxations of the model.
+
+With `simulation.gru_enabled = 1`, steps 2 to 4 are the GRU scheme (`scheme/GRU.h`): the interface
+states of the faces (model), the upwind transport with a random draw at the material interface, the
+end of the update (model); after an AMR cycle, refined cells copy their parent and coarsened cells
+crossed by the interface take the state of one child (`gru::RemapFunctor`).
 
 The mesh is adapted with the refinement criterion of the model every `amr.cycle_frequency` steps (every
 step by default), and the load is balanced between the MPI processes every

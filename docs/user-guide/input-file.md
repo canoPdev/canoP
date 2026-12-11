@@ -49,6 +49,8 @@ P_in = 10.0
   first or second order in space (MUSCL reconstruction of the primitive variables with a scalar
   limiter) and in time (forward Euler or SSP Runge-Kutta 2). Use `time_order = 2` with
   `space_order = 2`: forward Euler with the MUSCL reconstruction is only held by the limiter.
+  `gru_enabled = 1` selects the GRU scheme, for a sharp interface between two fluids (see
+  {doc}`models`).
 
 `[amr]`
 : The mesh: a brick of `ntree_x` x `ntree_y` (x `ntree_z`) trees of length `ltree`, each one refined

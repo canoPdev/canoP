@@ -14,7 +14,8 @@ loop of `loops.py`, in `<build>/pykokkos_cache/sources/<model>/<kernel>_<hash>.p
 the option files are renamed (`initial_state` of `blast.py` becomes `initial_state_ic_blast`) and the
 kernel calls the option of the run through its index. A file of options is therefore in the kernels of
 its category whatever the option of the run: an error in `blast.py` stops the runs of the model with
-another initial condition too.
+another initial condition too. The kernels of the GRU scheme (`gru_*_kernel`, with `gru.py` of the
+model) are assembled only for the runs with `simulation.gru_enabled = 1`.
 
 ## Compilation and cache
 

@@ -94,4 +94,6 @@ define its own helper functions with `@pk.function`; they are visible only in it
 
 A model is a directory of `physics/` with `__init__.py` (`variables(dim)`, `params(dim)`),
 `model.py` and the directories of its options; `simulation.model = <directory>` selects it. Copy the
-closest model and change its variables, states and equation of state.
+closest model and change its variables, states and equation of state. A model may add `gru.py`, what
+it gives to the GRU scheme (`simulation.gru_enabled`): its colour variable `COLOUR` and the functions
+`gru_star`, `gru_gravity`, `gru_hydrostatic` and `gru_finish` (see `physics/twophase5eq/gru.py`).

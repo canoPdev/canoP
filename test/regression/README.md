@@ -61,6 +61,9 @@ Treatments checked by canoP references
 * the ``dirichlet`` boundary condition at second order or with diffusion fluxes: the ghost cells hold
   the imposed state;
 * the bulk viscosity of the gas of the 5 equations model: ``param.eos_g.eta``.
+* the GRU scheme (``simulation.gru_enabled``, ``twophase5eq_gru_*``): transport of a sharp square,
+  random draws with the low-discrepancy samples, copy on refinement, 2D and 3D; ``test/physics`` (``gru``) checks its exact translation. The cases
+  ``twophase5eq_square_transport`` run the settings file of GRU without it (``NO_GRU``).
 
 The limiters ``maxmod`` and ``charm``, outside the TVD region, give NaN on the blast test case after
 a few steps.

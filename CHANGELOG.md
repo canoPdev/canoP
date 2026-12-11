@@ -14,7 +14,12 @@ The user-visible changes of canoP, by version (see `CONTRIBUTING.md` for the ver
   1e-14 on porous shock tubes; its diffusion fluxes use the compact gradients of canoP. A Riemann
   solver may take the cell size `h` (`riemann(qL, qR, uL, uR, p, h, dim, GL, GR)`), a relaxation the
   time step `dt` (`relaxation(w, qn, p, dt, dim)`: relaxation of finite rate).
-
+- All-regime GRU scheme (Glimm Random Upwind) for a sharp material interface, ported from the branch
+  implem-gru: `simulation.gru_enabled = 1`, for the model `twophase5eq` (`physics/twophase5eq/gru.py`,
+  impedance factor `param.K`). First order; the volume fraction stays exactly 0 or 1; transport and
+  pressure work conservative across AMR levels; well-balanced gravity with walls and AMR. Options
+  `simulation.gru_coarsen`, `gru_omega0`, `gru_omega0_amr`. `settings_twophase5eq_gru_square.ini`,
+  whose `gru_enabled = 1` was ignored, now runs with GRU.
 - canoP studio with VS Code Remote-SSH, where code-server is not allowed: the user guide describes the
   installation, the canoP icon and Claude Code (proxy of the Claude API); `open_studio` of the MCP
   bridge recognises a Remote-SSH window and points to the canoP icon or the Ports panel of VS Code
